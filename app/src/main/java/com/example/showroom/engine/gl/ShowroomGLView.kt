@@ -1,6 +1,7 @@
 package com.example.showroom.engine.gl
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.util.AttributeSet
@@ -56,7 +57,9 @@ class ShowroomGLView @JvmOverloads constructor(
     )
 
     init {
-        setEGLContextClientVersion(2)
+        val supportsEs3 = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+            ?.deviceConfigurationInfo?.reqGlEsVersion?.let { it >= 0x30000 } == true
+        setEGLContextClientVersion(if (supportsEs3) 3 else 2)
         // RGBA8888 + 16-bit depth + 8-bit stencil for crisp planar floor reflections!
         setEGLConfigChooser(8, 8, 8, 8, 16, 8)
         setRenderer(showroomRenderer)

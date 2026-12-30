@@ -1,6 +1,7 @@
 package com.example.showroom.engine.race
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Handler
@@ -120,7 +121,9 @@ class RaceGLView(
     private var activeSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
 
     init {
-        setEGLContextClientVersion(2)
+        val supportsEs3 = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+            ?.deviceConfigurationInfo?.reqGlEsVersion?.let { it >= 0x30000 } == true
+        setEGLContextClientVersion(if (supportsEs3) 3 else 2)
         // RGBA8888 + 16-bit depth + 8-bit stencil for exact car-silhouette cast shadows!
         setEGLConfigChooser(8, 8, 8, 8, 16, 8)
         setRenderer(raceRenderer)

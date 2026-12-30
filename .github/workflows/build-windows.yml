@@ -1,0 +1,196 @@
+name: Build Windows EXE (Parallel)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Nome da Versão (opcional, ex.: 1.7.0)"
+        required: false
+        type: string
+      release_notes:
+        description: "Notas de Atualização manuais (opcional)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21 (Temurin, includes jpackage)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle 9.3.1 with cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Resolve version metadata (keeps Android APK tags untouched)
+        id: version
+        shell: pwsh
+        env:
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if ($env:INPUT_VERSION_NAME -and $env:INPUT_VERSION_NAME.Trim().Length -gt 0) {
+            $rawVersion = $env:INPUT_VERSION_NAME.Trim()
+          } else {
+            $gradleText = Get-Content "app/build.gradle.kts" -Raw
+            $matches = [regex]::Matches($gradleText, 'versionName\s*=.*?"([0-9A-Za-z._-]+)"')
+            if ($matches.Count -gt 0) {
+              $rawVersion = $matches[$matches.Count - 1].Groups[1].Value
+            } else {
+              $rawVersion = "1.6.0"
+            }
+          }
+
+          $versionName = ($rawVersion -replace '[^0-9A-Za-z._-]', '')
+          # jpackage on Windows requires a numeric X.Y.Z app-version
+          $numMatch = [regex]::Match($versionName, '^(\d+)(\.\d+)?(\.\d+)?')
+          $appVersion = if ($numMatch.Success) { $numMatch.Value } else { "1.0.0" }
+          if (($appVersion.Split('.')).Count -eq 1) { $appVersion = "$appVersion.0.0" }
+          if (($appVersion.Split('.')).Count -eq 2) { $appVersion = "$appVersion.0" }
+
+          $buildNumber = $env:RUN_NUMBER
+          $tagName = "win-v$versionName-build.$buildNumber"
+          $zipName = "ApexGarage-Windows-v$versionName-build$buildNumber.zip"
+
+          "version_name=$versionName" >> $env:GITHUB_OUTPUT
+          "app_version=$appVersion" >> $env:GITHUB_OUTPUT
+          "build_number=$buildNumber" >> $env:GITHUB_OUTPUT
+          "tag_name=$tagName" >> $env:GITHUB_OUTPUT
+          "zip_name=$zipName" >> $env:GITHUB_OUTPUT
+          Write-Host "Windows build: v$versionName (app-version=$appVersion, build=$buildNumber)"
+
+      - name: Build Windows desktop JAR & runtime dependencies
+        env:
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: gradle -p desktop prepareJpackageInput --no-daemon
+
+      - name: Prepare optional Windows .ico icon from app artwork
+        id: icon
+        shell: pwsh
+        run: |
+          $src = "app/src/main/res/drawable/ic_app_foreground_1798558294264.jpg"
+          $dst = "desktop/app_icon.ico"
+          $hasIcon = "false"
+          if (Test-Path $src) {
+            try {
+              python -m pip install --quiet pillow | Out-Null
+              python -c "from PIL import Image; img = Image.open('$src').convert('RGBA'); img.save('$dst', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+              if (Test-Path $dst) { $hasIcon = "true" }
+            } catch {
+              Write-Warning "Icon conversion skipped; jpackage will use default executable icon."
+            }
+          }
+          "has_icon=$hasIcon" >> $env:GITHUB_OUTPUT
+
+      - name: Package standalone Windows .exe (app-image with bundled JVM)
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          HAS_ICON: ${{ steps.icon.outputs.has_icon }}
+        run: |
+          if (Test-Path "desktop/dist") { Remove-Item -Recurse -Force "desktop/dist" }
+          New-Item -ItemType Directory -Force -Path "desktop/dist" | Out-Null
+
+          $argsList = @(
+            "--type", "app-image",
+            "--name", "ApexGarage",
+            "--app-version", $env:APP_VERSION,
+            "--input", "desktop/build/jpackage-input",
+            "--main-jar", "apex-garage-desktop.jar",
+            "--main-class", "com.example.desktop.MainKt",
+            "--dest", "desktop/dist",
+            "--vendor", "Apex Garage",
+            "--java-options", "-Dorg.lwjgl.util.NoChecks=true"
+          )
+
+          if ($env:HAS_ICON -eq "true" -and (Test-Path "desktop/app_icon.ico")) {
+            $argsList += @("--icon", "desktop/app_icon.ico")
+          }
+
+          & jpackage @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (-not (Test-Path "desktop/dist/ApexGarage/ApexGarage.exe")) {
+            throw "Expected executable desktop/dist/ApexGarage/ApexGarage.exe was not generated."
+          }
+
+          Get-ChildItem "desktop/dist/ApexGarage" | Format-Table Name, Length
+
+      - name: Create portable Windows ZIP package
+        id: zip
+        shell: pwsh
+        env:
+          ZIP_NAME: ${{ steps.version.outputs.zip_name }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist-win" | Out-Null
+          $zipPath = "dist-win/$env:ZIP_NAME"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Compress-Archive -Path "desktop/dist/ApexGarage\*" -DestinationPath $zipPath -CompressionLevel Optimal
+          $size = (Get-Item $zipPath).Length / 1MB
+          Write-Host ("Created {0} ({1:N2} MB)" -f $zipPath, $size)
+          "zip_path=$zipPath" >> $env:GITHUB_OUTPUT
+
+      - name: Generate Windows Release Notes
+        shell: pwsh
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          ZIP_NAME: ${{ steps.version.outputs.zip_name }}
+          MANUAL_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          $notes = @(
+            "## Apex Garage Windows v$($env:VERSION_NAME) (Build $($env:BUILD_NUMBER))",
+            "",
+            "**Arquivo:** ``$($env:ZIP_NAME)``",
+            "",
+            "### Como jogar no Windows",
+            "1. Baixe e extraia o arquivo ``.zip`` em qualquer pasta.",
+            "2. Execute **ApexGarage.exe** (Java já incluído no pacote — nenhuma instalação necessária).",
+            "",
+            "### Controles principais",
+            "- **Showroom:** Mouse (girar/zoom), ``Setas/A/D`` (carro), ``P`` (cor), ``W`` (rodas), ``S`` (asa), ``L`` (luz), ``C`` (câmera), ``M`` (modo), ``R`` (acelerar), ``Enter`` (correr)",
+            "- **Corrida:** ``WASD/Setas`` (dirigir), ``Espaço/B`` (freio/drift), ``Shift/N`` (nitro), ``C`` (câmera), ``P`` (pausa), ``R`` (reiniciar), ``Esc`` (garagem), ``F11`` (tela cheia)",
+            "- **Combat Road:** ``Q/E`` ou ``1/2/3`` (selecionar item), ``F`` (disparar frente), ``G`` (disparar trás)",
+            ""
+          )
+          if ($env:MANUAL_NOTES) {
+            $notes += "### Notas"
+            $notes += $env:MANUAL_NOTES
+          }
+          $notes | Set-Content -Path "RELEASE_NOTES_WIN.md" -Encoding UTF8
+
+      - name: Publish Windows GitHub Release (does NOT override Android latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: "Apex Garage Windows v${{ steps.version.outputs.version_name }} • Build #${{ steps.version.outputs.build_number }}"
+          body_path: RELEASE_NOTES_WIN.md
+          draft: false
+          prerelease: false
+          make_latest: "false"
+          files: |
+            ${{ steps.zip.outputs.zip_path }}
+
+      - name: Upload Windows EXE workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.zip_name }}
+          path: ${{ steps.zip.outputs.zip_path }}
+          retention-days: 90
