@@ -559,15 +559,16 @@ class RaceRenderer(
     private fun updateCamera(dt: Float) {
         val targetPos = physics.renderPosition
         if (physics.isCrashing) {
-            // Dramatic Burnout Paradise-style low-angle orbiting slow-motion Crash-Cam!
+            // Crisp Wreckfest-style tracking Crash-Cam: snappy arc around the real impact point
             val t = physics.crashRealTimer
-            val orbitAngle = t * 0.85f + 0.55f
-            val orbitDist = 8.4f - (t / physics.crashDuration).coerceIn(0f, 1f) * 1.4f
-            val camY = maxOf(physics.renderGroundY + 1.5f, targetPos.y + 1.9f + sin(t * 1.8f) * 0.65f)
+            val frac = (t / physics.crashDuration.coerceAtLeast(0.5f)).coerceIn(0f, 1f)
+            val orbitAngle = frac * 1.45f + 0.55f
+            val orbitDist = 7.6f - frac * 1.1f
+            val camY = maxOf(physics.renderGroundY + 1.45f, targetPos.y + 1.75f + sin(frac * 3.14f) * 0.55f)
             val shakeAmt = physics.collisionCameraShake
             val crashShake = Vec3(
-                sin(t * 88f) * 0.34f * shakeAmt,
-                cos(t * 73f) * 0.28f * shakeAmt,
+                sin(t * 92f) * 0.24f * shakeAmt,
+                cos(t * 78f) * 0.18f * shakeAmt,
                 0f
             )
             camPos = Vec3(
@@ -575,8 +576,8 @@ class RaceRenderer(
                 camY,
                 targetPos.z + sin(orbitAngle) * orbitDist
             ) + crashShake
-            camLook = Vec3(targetPos.x, targetPos.y + 0.45f, targetPos.z)
-            camFov += (50f - camFov) * (1f - kotlin.math.exp(-dt * 6.0)).toFloat()
+            camLook = Vec3(targetPos.x, targetPos.y + 0.42f, targetPos.z)
+            camFov += (51f - camFov) * (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
             return
         }
         val carYaw = physics.renderYawDeg

@@ -212,12 +212,13 @@ class RacePhysicsEngine(
     var airSpinRollDeg: Float = 0f
         private set
 
-    // Dramatic Burnout-style slow-motion Crash-Cam & 3D Rollover physics state
+    // Dramatic Wreckfest/Burnout-style Crash-Cam & 3D Rollover physics state
     var isCrashing: Boolean = false
         private set
     var crashRealTimer: Float = 0f
         private set
-    val crashDuration: Float = 2.65f
+    var crashDuration: Float = 1.35f
+        private set
     var crashReason: String = ""
         private set
     var timeScale: Float = 1.0f
@@ -569,13 +570,13 @@ class RacePhysicsEngine(
         currentAutoThrottle = input.autoThrottle
         if (input.nitroRequested) triggerNitro()
 
-        // Dramatic Burnout-style slow-motion Crash-Cam time dilation curve
+        // Crisp Wreckfest-style slow-motion curve: brief emphasis right at impact, then snaps back to real time!
         if (isCrashing) {
             crashRealTimer += frameDt
             timeScale = when {
-                crashRealTimer < 0.22f -> 0.24f // Ultra-punchy impact freeze accent
-                crashRealTimer < 1.55f -> 0.26f + ((crashRealTimer - 0.22f) / 1.33f) * 0.16f // Slow-mo rollover!
-                else -> 0.42f + ((crashRealTimer - 1.55f) / (crashDuration - 1.55f)).coerceIn(0f, 1f) * 0.26f
+                crashRealTimer < 0.14f -> 0.40f
+                crashRealTimer < 0.58f -> 0.40f + ((crashRealTimer - 0.14f) / 0.44f) * 0.60f
+                else -> 1.0f
             }
             val scaledDt = frameDt * timeScale
             lastScaledDt = scaledDt
@@ -977,12 +978,17 @@ class RacePhysicsEngine(
             val vn = velX * nx + velZ * nz
             val vt = velX * tx + velZ * tz
             val tangSpeed = abs(vt)
-            val cosImpact = abs(nFwdX * nx + nFwdZ * nz)
-            val isGlancing = cosImpact < 0.62f
+            val totalSpeed = maxOf(speedAbs, 0.1f)
+            val impactSpeed = (-vn).coerceAtLeast(0f)
+            // True velocity angle into barrier: 0° = parallel scrape, 90° = dead perpendicular slam!
+            val impactAngleDeg = asin((impactSpeed / totalSpeed).coerceIn(0f, 1f)) * RAD_TO_DEG
+            // Car orientation relative to inward normal: -1 = nose-first, +1 = rear-first, ~0 = broadside
+            val frontAlign = nFwdX * nx + nFwdZ * nz
+            val isGlancing = impactAngleDeg < 22f || impactSpeed < 10.5f
 
             // Emit sparks & build corner scratches on wall contact
-            if (tangSpeed > 2.5f || -vn > 1.2f) {
-                val strength = ((tangSpeed / 26f) + (-vn.coerceAtMost(0f) / 14f)).coerceIn(0.24f, 1.0f)
+            if (tangSpeed > 2.5f || impactSpeed > 1.2f) {
+                val strength = ((tangSpeed / 30f) + (impactSpeed / 18f)).coerceIn(0.20f, 1.0f)
                 scrapeIntensity = maxOf(scrapeIntensity, strength)
                 scrapeWorldPos = Vec3(position.x + hitRX, playerProj.groundY + 0.42f, position.z + hitRZ)
                 scrapeNormalX = nx
@@ -991,7 +997,7 @@ class RacePhysicsEngine(
                 scrapeTangentX = tx * moveDir
                 scrapeTangentZ = tz * moveDir
 
-                val wear = dt * (0.50f + strength * 1.4f)
+                val wear = dt * (0.45f + strength * 1.2f)
                 when {
                     hitLZ > 0f && hitLX < 0f -> scratchFL = (scratchFL + wear).coerceAtMost(1f)
                     hitLZ > 0f && hitLX > 0f -> scratchFR = (scratchFR + wear).coerceAtMost(1f)
@@ -1001,59 +1007,97 @@ class RacePhysicsEngine(
             }
 
             if (vn < 0f) {
-                val impactSpeed = -vn
-                val hardFrontalCrash = !isRespawnGhost && !isFinished && (
-                    (!isGlancing && impactSpeed >= 13.5f) ||
-                        (cosImpact >= 0.35f && impactSpeed >= 24.0f)
+                // Only severe high-angle impacts (or lethal HP = 0) trigger Crash-Cam!
+                val isHeadOn = frontAlign < -0.68f && impactAngleDeg >= 36f
+                val isRearSlam = frontAlign > 0.60f && impactAngleDeg >= 38f
+                val isBroadsideSlam = abs(frontAlign) <= 0.48f && impactAngleDeg >= 44f
+                val severeBarrierCrash = !isRespawnGhost && !isFinished && (
+                    (isHeadOn && impactSpeed >= 24.5f) ||
+                        (isRearSlam && impactSpeed >= 28.0f) ||
+                        (isBroadsideSlam && impactSpeed >= 27.0f) ||
+                        (impactAngleDeg >= 42f && impactSpeed >= 28.5f) ||
+                        (impactSpeed >= 36.0f)
                     )
-                if (hardFrontalCrash) {
-                    // Dramatic Burnout-style slow-motion impact, launch, rollover & destruction!
+
+                // Moderate impact damages HP based on normal velocity & angle — glancing scrapes deal minimal damage!
+                val contactDamage = if (isGlancing) {
+                    (impactSpeed * 0.18f).coerceAtMost(3f)
+                } else {
+                    ((impactSpeed - 8f) * 1.05f * (0.55f + (impactAngleDeg / 90f) * 0.65f)).coerceIn(3f, 52f)
+                }
+                val wouldBeLethal = !isRespawnGhost && !isFinished && contactDamage >= 4f && (playerHealth - contactDamage) <= 0f
+
+                if (severeBarrierCrash || wouldBeLethal) {
                     val contactWorld = Vec3(position.x + hitRX, playerProj.groundY + 0.55f, position.z + hitRZ)
-                    playerHealth = (playerHealth - (impactSpeed * 1.45f).coerceIn(24f, 65f)).coerceAtLeast(0f)
-                    val reason = if (playerHealth <= 0f) "DESTRUÍDO!" else "CAPOTOU!"
+                    playerHealth = (playerHealth - contactDamage.coerceAtLeast(18f)).coerceAtLeast(0f)
+                    val endNorm = (hitLZ / halfBodyL).coerceIn(-1f, 1f)
+                    val sideNorm = (hitLX / halfBodyW).coerceIn(-1f, 1f)
+                    val reason = when {
+                        playerHealth <= 0f -> "DESTRUÍDO!"
+                        isHeadOn && abs(sideNorm) < 0.45f -> "IMPACTO FRONTAL"
+                        isRearSlam || endNorm < -0.45f -> "IMPACTO TRASEIRO"
+                        isBroadsideSlam && impactSpeed >= 29f -> "CAPOTOU!"
+                        isBroadsideSlam -> "IMPACTO LATERAL"
+                        else -> "COLISÃO FORTE"
+                    }
                     triggerDramaticCrash(
                         reason = reason,
                         impactPos = contactWorld,
                         normalX = nx,
                         normalZ = nz,
                         impactSpeed = impactSpeed,
+                        impactAngleDeg = impactAngleDeg,
+                        frontAlign = frontAlign,
                         hitLX = hitLX,
                         hitLZ = hitLZ,
-                        isExplosive = false
+                        isExplosive = playerHealth <= 0f && impactSpeed >= 32f
                     )
                     return
                 } else {
+                    if (contactDamage >= 1.5f && !isRespawnGhost && !isFinished) {
+                        playerHealth = (playerHealth - contactDamage).coerceAtLeast(1f)
+                    }
                     if (isGlancing) {
                         // Clean rail scrape: deflect gently off barrier, retain momentum, ZERO wild spin!
                         val bounce = 0.08f
                         velX -= (1f + bounce) * vn * nx
                         velZ -= (1f + bounce) * vn * nz
-                        velX -= vt * tx * (dt * 0.65f).coerceAtMost(0.08f)
-                        velZ -= vt * tz * (dt * 0.65f).coerceAtMost(0.08f)
+                        velX -= vt * tx * (dt * 0.55f).coerceAtMost(0.06f)
+                        velZ -= vt * tz * (dt * 0.55f).coerceAtMost(0.06f)
                         omegaRad *= exp(-dt * 12.0).toFloat()
-                        driftFactor *= exp(-dt * 5.0).toFloat()
+                        driftFactor *= exp(-dt * 4.5).toFloat()
                     } else {
-                        // Solid moderate impact: realistic damped rebound + weight jolt
-                        val bounce = if (impactSpeed > 6f) 0.22f else 0.10f
+                        // Moderate angled/corner hit: realistic lever-arm yaw whip + dust/chips (NO fireball!)
+                        val bounce = (0.14f + (impactSpeed / 50f) * 0.16f).coerceIn(0.14f, 0.30f)
                         velX -= (1f + bounce) * vn * nx
                         velZ -= (1f + bounce) * vn * nz
-                        velX *= 0.78f
-                        velZ *= 0.78f
-                        omegaRad *= 0.35f
-                        driftFactor = 0f
+                        val damp = (0.90f - (impactAngleDeg / 90f) * 0.16f).coerceIn(0.72f, 0.90f)
+                        velX *= damp
+                        velZ *= damp
+                        // Physical torque = corner lever arm × impact force!
+                        val leverSign = if (hitLZ >= 0f) -hitSide else hitSide
+                        omegaRad += leverSign * (impactSpeed / 24f).coerceIn(0.15f, 1.0f) * 1.15f
+                        driftFactor *= 0.4f
+
+                        if (impactSpeed > 14f) {
+                            val contactPt = Vec3(position.x + hitRX, playerProj.groundY + 0.45f, position.z + hitRZ)
+                            combat.spawnDebrisBurst(contactPt, velX * 0.5f, velZ * 0.5f, 4 + (impactSpeed / 6f).toInt(), 0.48f)
+                            combat.spawnSmokeBurst(contactPt, 3, includeFire = false)
+                        }
                     }
 
-                    if (impactSpeed > 1.8f || (isGlancing && tangSpeed > 7f)) {
+                    if (impactSpeed > 2.0f || (isGlancing && tangSpeed > 8f)) {
                         val intensity = if (isGlancing) {
-                            ((impactSpeed / 22f) + (tangSpeed / 58f)).coerceIn(0.14f, 0.52f)
+                            ((impactSpeed / 26f) + (tangSpeed / 68f)).coerceIn(0.10f, 0.38f)
                         } else {
-                            (impactSpeed / 16f).coerceIn(0.22f, 1.0f)
+                            (impactSpeed / 22f).coerceIn(0.20f, 0.72f)
                         }
                         collisionCameraShake = maxOf(collisionCameraShake, intensity)
-                        suspVelY += intensity * 0.45f
-                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 8f else 20f)
-                        suspRollVel += -hitSide * intensity * (if (isGlancing) 10f else 18f)
-                        if (impactSpeed > 2.5f && collisionSoundCooldown <= 0f) {
+                        combat.events.damageFlash = maxOf(combat.events.damageFlash, if (isGlancing) 0f else intensity * 0.38f)
+                        suspVelY += intensity * 0.40f
+                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 6f else 18f)
+                        suspRollVel += -hitSide * intensity * (if (isGlancing) 8f else 16f)
+                        if (impactSpeed > 3.0f && collisionSoundCooldown <= 0f) {
                             collisionEventSeq++
                             lastCollisionIntensity = intensity
                             collisionSoundCooldown = 0.22f
@@ -1239,6 +1283,8 @@ class RacePhysicsEngine(
         normalX: Float,
         normalZ: Float,
         impactSpeed: Float,
+        impactAngleDeg: Float,
+        frontAlign: Float,
         hitLX: Float,
         hitLZ: Float,
         isExplosive: Boolean
@@ -1250,43 +1296,105 @@ class RacePhysicsEngine(
         crashImpactPoint = impactPos
         crashBounceCount = 0
         crashLastProgress = lastProgress
-        timeScale = 0.24f
+        timeScale = 0.40f
 
-        val speedFactor = (speedMs / 65f).coerceIn(0.65f, 1.55f)
-        val launchUp = (if (isExplosive) 10.5f else 6.8f) * speedFactor + (impactSpeed * 0.14f)
-        crashVelX = velX * 0.42f + normalX * (6.5f + impactSpeed * 0.36f)
-        crashVelY = launchUp.coerceIn(7.2f, 15.5f)
-        crashVelZ = velZ * 0.42f + normalZ * (6.5f + impactSpeed * 0.36f)
+        val normalFrac = (impactSpeed / 36f).coerceIn(0.45f, 1.45f)
+        val angleFrac = (impactAngleDeg / 90f).coerceIn(0.35f, 1.0f)
+        val sideNorm = (hitLX / halfBodyW).coerceIn(-1f, 1f)
+        val endNorm = (hitLZ / halfBodyL).coerceIn(-1f, 1f)
 
-        // Violent pitch-pole / barrel-roll angular velocities for cinematic tragedy!
-        val sideSign = if (hitLX >= 0f) -1f else 1f
-        val noseSign = if (hitLZ >= 0f) 1f else -1f
-        crashAngVelX = noseSign * (240f + speedFactor * 165f)     // Pitch-over nose flip
-        crashAngVelZ = sideSign * (310f + speedFactor * 195f)     // Dramatic barrel roll
-        crashAngVelY = sideSign * (115f + speedFactor * 85f)      // Chaotic yaw tumble
+        // Tangential momentum stays proportional to glancing angle (never stops dead on an angled corner clip!)
+        val keepFactor = if (isExplosive) 0.52f else (0.78f - angleFrac * 0.44f).coerceIn(0.26f, 0.72f)
+        val reboundSpeed = if (isExplosive) 4.0f else (impactSpeed * 0.28f + 3.2f).coerceIn(3.5f, 13.5f)
+        crashVelX = velX * keepFactor + normalX * reboundSpeed
+        crashVelZ = velZ * keepFactor + normalZ * reboundSpeed
+
+        // Vertical lift depends strictly on impact type, normal speed & explosive impulse
+        val isHeadOn = frontAlign < -0.68f
+        val isRearHit = frontAlign > 0.58f
+        val isBroadside = abs(frontAlign) <= 0.48f
+        val rawUp = when {
+            isExplosive -> 6.8f + normalFrac * 3.8f
+            isBroadside && impactSpeed >= 28f -> 3.6f + normalFrac * 2.8f
+            isHeadOn -> 2.8f + normalFrac * 2.6f
+            else -> 2.2f + normalFrac * 2.2f
+        }
+        crashVelY = rawUp.coerceIn(2.4f, 11.2f)
+
+        // Angular velocity driven strictly by WHERE the car was struck (lever arm r × impulse!)
+        val torqueYaw = (-sideNorm * endNorm).let { if (abs(it) < 0.15f) (if (sideNorm >= 0f) -0.25f else 0.25f) else it }
+        when {
+            isExplosive -> {
+                crashAngVelX = 165f * normalFrac
+                crashAngVelZ = (if (sideNorm >= 0f) -1f else 1f) * (240f * normalFrac)
+                crashAngVelY = (if (sideNorm >= 0f) -1f else 1f) * 95f
+                crashDuration = 1.48f
+            }
+            isBroadside -> {
+                // Side-slam tips car over its outer wheels (rollover!) with almost no fake nose pitch
+                val rollDir = if (sideNorm >= 0f) -1f else 1f
+                crashAngVelZ = rollDir * (if (impactSpeed >= 28f) 245f * normalFrac else 95f * normalFrac)
+                crashAngVelX = 25f * endNorm
+                crashAngVelY = torqueYaw * 165f * normalFrac
+                crashDuration = if (impactSpeed >= 28f) 1.42f else 1.18f
+            }
+            isRearHit -> {
+                // Tail hit lifts the rear up & whips the nose around (NEVER flips nose-first!)
+                crashAngVelX = -105f * normalFrac
+                crashAngVelZ = (if (sideNorm >= 0f) -1f else 1f) * 75f * normalFrac
+                crashAngVelY = torqueYaw * 240f * normalFrac
+                crashDuration = 1.20f
+            }
+            isHeadOn -> {
+                // Dead-center nose hit pitches forward/up & compresses; off-center corner whips sideways!
+                val offCenter = abs(sideNorm)
+                crashAngVelX = (145f * normalFrac) * (1.1f - offCenter * 0.35f)
+                crashAngVelZ = if (offCenter > 0.45f) (if (sideNorm >= 0f) -1f else 1f) * (120f * normalFrac) else 0f
+                crashAngVelY = -sideNorm * (140f + normalFrac * 90f)
+                crashDuration = if (impactSpeed >= 33f) 1.45f else 1.24f
+            }
+            else -> {
+                // Angled corner clip: spin/whip around the struck corner with modest roll
+                crashAngVelX = endNorm * 88f * normalFrac
+                crashAngVelZ = (if (sideNorm >= 0f) -1f else 1f) * 115f * normalFrac
+                crashAngVelY = torqueYaw * 220f * normalFrac
+                crashDuration = 1.22f
+            }
+        }
 
         nitroActive = false
         oilSlipTimer = 0f
         driftFactor = 0f
-        collisionCameraShake = 1.0f
-        combat.events.damageFlash = 1.0f
+        val shakeScale = (if (isExplosive) 1.0f else (impactSpeed / 34f).coerceIn(0.45f, 0.90f))
+        collisionCameraShake = shakeScale
+        combat.events.damageFlash = if (isExplosive) 0.95f else (0.35f + shakeScale * 0.35f)
         combat.events.crashSeq++
-        combat.events.explosionSeq++
-        combat.events.explosionIntensity = 1.0f
 
-        combat.spawnExplosion(
-            if (isExplosive) ExplosionKind.FIREBALL else ExplosionKind.IMPACT_FLASH,
-            impactPos,
-            if (isExplosive) 9.0f else 5.8f,
-            0.78f
-        )
-        combat.spawnDebrisBurst(impactPos, crashVelX, crashVelZ, 28, speedFactor)
-        combat.spawnSmokeBurst(impactPos, 18, includeFire = true)
+        if (isExplosive) {
+            // TRUE explosion ONLY for Mines, lethal Energy Bolts, or total fuel-tank destruction!
+            combat.events.explosionSeq++
+            combat.events.explosionIntensity = 1.0f
+            combat.spawnExplosion(ExplosionKind.FIREBALL, impactPos, 7.6f, 0.65f)
+            combat.spawnDebrisBurst(impactPos, crashVelX, crashVelZ, 24, normalFrac)
+            combat.spawnSmokeBurst(impactPos, 14, includeFire = true)
+        } else {
+            // Non-explosive barrier impact: crisp white spark flash, car paint/glass shards, dusty smoke (ZERO fireball!)
+            combat.spawnExplosion(ExplosionKind.IMPACT_FLASH, impactPos, 2.2f, 0.20f)
+            combat.spawnDebrisBurst(impactPos, crashVelX, crashVelZ, 12 + (normalFrac * 8).toInt(), 0.72f * normalFrac)
+            combat.spawnSmokeBurst(impactPos, 7, includeFire = false)
+            scrapeIntensity = 1.0f
+            scrapeWorldPos = impactPos
+            scrapeNormalX = normalX
+            scrapeNormalZ = normalZ
+            scrapeTangentX = -normalZ
+            scrapeTangentZ = normalX
+            crashBounceEventSeq++
+        }
 
         if (collisionSoundCooldown <= 0f) {
             collisionEventSeq++
-            lastCollisionIntensity = 1.0f
-            collisionSoundCooldown = 0.25f
+            lastCollisionIntensity = shakeScale
+            collisionSoundCooldown = 0.22f
         }
     }
 
@@ -1357,18 +1465,18 @@ class RacePhysicsEngine(
                 scrapeNormalZ = 1f
                 scrapeTangentX = if (abs(crashVelX) > 0.1f) -crashVelX / (abs(crashVelX) + abs(crashVelZ)) else 0f
                 scrapeTangentZ = if (abs(crashVelZ) > 0.1f) -crashVelZ / (abs(crashVelX) + abs(crashVelZ)) else -1f
-                combat.spawnDebrisBurst(scrapeWorldPos, crashVelX, crashVelZ, 8, 0.75f)
-                combat.spawnSmokeBurst(scrapeWorldPos, 5, includeFire = crashBounceCount <= 2)
+                combat.spawnDebrisBurst(scrapeWorldPos, crashVelX, crashVelZ, 6, 0.60f)
+                combat.spawnSmokeBurst(scrapeWorldPos, 3, includeFire = false)
                 crashBounceEventSeq++
                 collisionEventSeq++
-                lastCollisionIntensity = impact * 0.85f
+                lastCollisionIntensity = impact * 0.72f
             } else {
                 crashVelY = 0f
-                crashVelX *= exp(-dt * 2.2).toFloat()
-                crashVelZ *= exp(-dt * 2.2).toFloat()
-                crashAngVelX *= exp(-dt * 2.8).toFloat()
-                crashAngVelZ *= exp(-dt * 2.8).toFloat()
-                crashAngVelY *= exp(-dt * 2.6).toFloat()
+                crashVelX *= exp(-dt * 2.6).toFloat()
+                crashVelZ *= exp(-dt * 2.6).toFloat()
+                crashAngVelX *= exp(-dt * 3.2).toFloat()
+                crashAngVelZ *= exp(-dt * 3.2).toFloat()
+                crashAngVelY *= exp(-dt * 3.0).toFloat()
             }
         }
 
@@ -1377,9 +1485,9 @@ class RacePhysicsEngine(
         velZ = crashVelZ
         speedMs = sqrt(crashVelX * crashVelX + crashVelZ * crashVelZ)
         forwardSpeedMs = speedMs
-        // Emit trailing smoke/sparks from tumbling wreck
-        if (crashRealTimer < 2.2f && ((crashRealTimer * 24f).toInt() != ((crashRealTimer - rawDt) * 24f).toInt())) {
-            combat.spawnSmokeBurst(position, 1, includeFire = crashRealTimer < 0.9f)
+        // Emit subtle trailing gray smoke (fire only if vehicle was actually destroyed/exploded!)
+        if (crashRealTimer < 1.1f && ((crashRealTimer * 18f).toInt() != ((crashRealTimer - rawDt) * 18f).toInt())) {
+            combat.spawnSmokeBurst(position, 1, includeFire = playerHealth <= 0f && crashRealTimer < 0.45f)
         }
     }
 
@@ -1450,60 +1558,62 @@ class RacePhysicsEngine(
             },
             onPlayerMineHit = { impactPos, spd ->
                 playerHealth = (playerHealth - 38f).coerceAtLeast(0f)
-                combat.events.damageFlash = 1.0f
+                combat.events.damageFlash = 0.90f
                 combat.events.explosionSeq++
-                combat.events.explosionIntensity = 1.0f
-                collisionCameraShake = 1.0f
-                val launchVel = (4.8f + (spd / 65f) * 7.8f).coerceIn(4.8f, 13.0f)
-                if (playerHealth <= 0f || spd >= 62f) {
+                combat.events.explosionIntensity = 0.95f
+                collisionCameraShake = 0.95f
+                val launchVel = (3.8f + (spd / 70f) * 6.2f).coerceIn(3.8f, 9.8f)
+                if (playerHealth <= 0f || spd >= 72f) {
                     val yawRad = headingYawDeg * DEG_TO_RAD
                     triggerDramaticCrash(
-                        reason = if (playerHealth <= 0f) "DESTRUÍDO!" else "EXPLOSÃO!",
+                        reason = if (playerHealth <= 0f) "DESTRUÍDO!" else "MINA!",
                         impactPos = impactPos,
                         normalX = -sin(yawRad) * 0.4f,
                         normalZ = -cos(yawRad) * 0.4f,
-                        impactSpeed = spd * 0.55f,
-                        hitLX = if ((combat.events.explosionSeq % 2) == 0) 1f else -1f,
-                        hitLZ = 0.8f,
+                        impactSpeed = spd * 0.50f,
+                        impactAngleDeg = 70f,
+                        frontAlign = -0.8f,
+                        hitLX = if ((combat.events.explosionSeq % 2) == 0) 0.8f else -0.8f,
+                        hitLZ = 0.7f,
                         isExplosive = true
                     )
                 } else {
                     airVelY = maxOf(airVelY, launchVel)
-                    airSpinPitchDeg = -28f
-                    airSpinRollDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 34f
-                    airSpinYawDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 42f
-                    velX *= 0.72f
-                    velZ *= 0.72f
+                    airSpinPitchDeg = -22f
+                    airSpinRollDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 26f
+                    airSpinYawDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 32f
+                    velX *= 0.76f
+                    velZ *= 0.76f
                     combat.showToast("MINA! -38%", 1.4f)
                 }
             },
             onPlayerOilHit = {
                 oilSlipTimer = 3.4f
-                combat.events.damageFlash = maxOf(combat.events.damageFlash, 0.35f)
-                collisionCameraShake = maxOf(collisionCameraShake, 0.35f)
+                combat.events.damageFlash = maxOf(combat.events.damageFlash, 0.25f)
+                collisionCameraShake = maxOf(collisionCameraShake, 0.28f)
             },
             onPlayerBoltHit = { impactPos ->
                 playerHealth = (playerHealth - 30f).coerceAtLeast(0f)
-                combat.events.damageFlash = 0.9f
+                combat.events.damageFlash = 0.80f
                 combat.events.explosionSeq++
-                combat.events.explosionIntensity = 0.85f
-                collisionCameraShake = 0.85f
+                combat.events.explosionIntensity = 0.80f
+                collisionCameraShake = 0.80f
                 if (playerHealth <= 0f) {
-                    triggerDramaticCrash("DESTRUÍDO!", impactPos, 0f, -1f, 26f, 0.7f, 0.6f, true)
+                    triggerDramaticCrash("DESTRUÍDO!", impactPos, 0f, -1f, 24f, 65f, -0.5f, 0.6f, 0.5f, true)
                 } else {
-                    airVelY = maxOf(airVelY, 5.2f)
-                    airSpinRollDeg = 22f
-                    velX *= 0.62f
-                    velZ *= 0.62f
+                    airVelY = maxOf(airVelY, 4.4f)
+                    airSpinRollDeg = 18f
+                    velX *= 0.68f
+                    velZ *= 0.68f
                     combat.showToast("DESCARGA ATINGIU!", 1.4f)
                 }
             },
             onPlayerBulletHit = { _ ->
                 playerHealth = (playerHealth - 12f).coerceAtLeast(0f)
-                combat.events.damageFlash = maxOf(combat.events.damageFlash, 0.45f)
-                collisionCameraShake = maxOf(collisionCameraShake, 0.35f)
+                combat.events.damageFlash = maxOf(combat.events.damageFlash, 0.35f)
+                collisionCameraShake = maxOf(collisionCameraShake, 0.28f)
                 if (playerHealth <= 0f) {
-                    triggerDramaticCrash("DESTRUÍDO!", position, 0f, -1f, 18f, -0.5f, 0.5f, true)
+                    triggerDramaticCrash("DESTRUÍDO!", position, 0f, -1f, 18f, 55f, -0.4f, -0.5f, 0.4f, true)
                 }
             },
             onPlayerShellshockHit = { pushX, pushZ ->

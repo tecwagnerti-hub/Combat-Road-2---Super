@@ -848,8 +848,10 @@ fun RaceHudOverlay(
                         .background(Color.Black.copy(alpha = 0.88f)),
                     contentAlignment = Alignment.Center
                 ) {
+                    val reasonLabel = hud.crashReason.ifEmpty { stringResource(R.string.label_crash_slowmo) }
+                    val showSlowTag = hud.crashSlowMoFactor < 0.78f
                     Text(
-                        text = "${hud.crashReason.ifEmpty { stringResource(R.string.label_crash_slowmo) }}  •  CÂMERA LENTA",
+                        text = if (showSlowTag) "$reasonLabel  •  SLOW-MO" else reasonLabel,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 2.4.sp
