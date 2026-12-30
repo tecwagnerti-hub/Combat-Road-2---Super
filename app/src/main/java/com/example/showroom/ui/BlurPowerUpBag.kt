@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -50,11 +51,8 @@ import com.example.R
 import com.example.showroom.engine.race.PowerUpSlot
 import com.example.showroom.engine.race.PowerUpType
 import com.example.ui.theme.AsphaltObsidian
-import com.example.ui.theme.CarbonPanelGlass
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.RaceAmber
-import com.example.ui.theme.SteelBorder
-import com.example.ui.theme.TelemetrySubtle
 import com.example.ui.theme.TelemetryWhite
 import com.example.ui.theme.TrackGreen
 import kotlin.math.PI
@@ -63,14 +61,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Floating Blur-style 3-slot Power-Up Bag anchored behind/below the player's car.
+ * Truly frameless floating Blur-style 3-orb Power-Up Bag projected directly behind the car's tail.
  *
  * Gesture grammar:
  *  - Swipe LEFT / RIGHT: select previous / next slot
  *  - Tap a slot: select that slot immediately
  *  - Swipe UP: deploy selected power-up FORWARD
  *  - Swipe DOWN: deploy selected power-up BACKWARD
- * Includes an integrated compact vehicle health bar right underneath the slots.
+ * Includes a slim translucent floating HP bar suspended directly underneath the orbs.
  */
 @Composable
 fun BlurPowerUpBag(
@@ -85,8 +83,8 @@ fun BlurPowerUpBag(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val horizThresholdPx = with(density) { 30.dp.toPx() }
-    val vertThresholdPx = with(density) { 26.dp.toPx() }
+    val horizThresholdPx = with(density) { 28.dp.toPx() }
+    val vertThresholdPx = with(density) { 24.dp.toPx() }
 
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -143,15 +141,15 @@ fun BlurPowerUpBag(
                         dragX += amount.x
                         dragY += amount.y
                         if (!firedThisGesture) {
-                            if (abs(dragX) >= horizThresholdPx * 1.15f && abs(dragX) > abs(dragY) * 1.3f) {
+                            if (abs(dragX) >= horizThresholdPx * 1.1f && abs(dragX) > abs(dragY) * 1.25f) {
                                 onCycleSlot(if (dragX > 0f) 1 else -1)
                                 dragX = 0f
                                 firedThisGesture = true
-                            } else if (dragY <= -vertThresholdPx * 1.25f && abs(dragY) > abs(dragX)) {
+                            } else if (dragY <= -vertThresholdPx * 1.2f && abs(dragY) > abs(dragX)) {
                                 onFire(true)
                                 dragY = 0f
                                 firedThisGesture = true
-                            } else if (dragY >= vertThresholdPx * 1.25f && abs(dragY) > abs(dragX)) {
+                            } else if (dragY >= vertThresholdPx * 1.2f && abs(dragY) > abs(dragX)) {
                                 onFire(false)
                                 dragY = 0f
                                 firedThisGesture = true
@@ -162,43 +160,33 @@ fun BlurPowerUpBag(
             }
             .testTag("combat_powerup_bag"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Live swipe directional hint pill (appears cleanly as soon as player drags up/down)
+        // Live swipe directional hint pill (appears cleanly only while dragging up/down)
         AnimatedVisibility(
             visible = selectedSlot != null && dragDirection != 0,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(slantButtonShape(10f))
-                    .background(AsphaltObsidian.copy(alpha = 0.88f))
-                    .border(
-                        1.dp,
-                        Color(selectedSlot?.type?.colorHex ?: 0xFFFFFFFFL),
-                        slantButtonShape(10f)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = if (dragDirection > 0) {
-                        "▲ ${stringResource(R.string.label_fire_forward)}"
-                    } else {
-                        "▼ ${stringResource(R.string.label_fire_back)}"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
-                    ),
-                    color = Color(selectedSlot?.type?.colorHex ?: 0xFFFFFFFFL)
-                )
-            }
+            val accent = Color(selectedSlot?.type?.colorHex ?: 0xFFFFFFFFL)
+            Text(
+                text = if (dragDirection > 0) {
+                    "▲ ${stringResource(R.string.label_fire_forward)}"
+                } else {
+                    "▼ ${stringResource(R.string.label_fire_back)}"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.2.sp,
+                    shadow = Shadow(color = Color.Black, offset = Offset(0f, 1.5f), blurRadius = 6f)
+                ),
+                color = accent
+            )
         }
 
-        // Small name badge + lock-on distance if Machine Gun has a rival within 100m
-        if (selectedSlot != null) {
+        // Minimalist floating power-up name right above the glowing orb (no heavy box!)
+        if (selectedSlot != null && dragDirection == 0) {
             val accent = Color(selectedSlot.type.colorHex)
             val labelText = if (selectedSlot.type == PowerUpType.MACHINE_GUN && lockedRivalDistM > 0) {
                 "${selectedSlot.type.shortLabel} • ${lockedRivalDistM}m"
@@ -210,56 +198,34 @@ fun BlurPowerUpBag(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.1.sp
+                    letterSpacing = 1.1.sp,
+                    shadow = Shadow(color = Color.Black, offset = Offset(0f, 1.5f), blurRadius = 5f)
                 ),
                 color = accent
             )
         }
 
-        // Floating Blur-style 3-slot dock
+        // Frameless floating Blur-style 3 translucent orbs hovering directly over the track/car tail!
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(chamferShape(14f))
-                .background(CarbonPanelGlass.copy(alpha = 0.68f))
-                .border(1.dp, SteelBorder.copy(alpha = 0.65f), chamferShape(14f))
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             safeSlots.forEachIndexed { idx, slot ->
                 val isSelected = idx == selectedIndex
-                val slotColor = slot?.let { Color(it.type.colorHex) } ?: SteelBorder
-                val boxSize = if (isSelected) 54.dp else 46.dp
+                val hasItem = slot != null
+                val slotColor = slot?.let { Color(it.type.colorHex) } ?: TelemetryWhite
+                val visualSize = when {
+                    isSelected && hasItem -> 50.dp
+                    hasItem -> 40.dp
+                    isSelected -> 40.dp
+                    else -> 34.dp
+                }
+
+                // Touch area always >=48dp while keeping floating orb silhouette sleek & frameless
                 Box(
                     modifier = Modifier
-                        .size(boxSize)
-                        .clip(chamferShape(12f))
-                        .background(
-                            if (slot != null) {
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        slotColor.copy(alpha = if (isSelected) 0.42f else 0.20f),
-                                        AsphaltObsidian.copy(alpha = 0.82f)
-                                    )
-                                )
-                            } else {
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        AsphaltObsidian.copy(alpha = 0.48f),
-                                        AsphaltObsidian.copy(alpha = 0.72f)
-                                    )
-                                )
-                            }
-                        )
-                        .border(
-                            width = if (isSelected) 2.2.dp else 1.dp,
-                            color = if (isSelected) {
-                                if (slot != null) slotColor else RaceAmber.copy(alpha = 0.7f)
-                            } else {
-                                slotColor.copy(alpha = if (slot != null) 0.55f else 0.35f)
-                            },
-                            shape = chamferShape(12f)
-                        )
+                        .minimumInteractiveComponentSize()
+                        .size(if (isSelected) 54.dp else 48.dp)
                         .pointerInput(idx) {
                             detectTapGestures(
                                 onTap = { onSelectSlot(idx) }
@@ -268,84 +234,120 @@ fun BlurPowerUpBag(
                         .testTag("powerup_slot_$idx"),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (slot != null) {
-                        PowerUpIconGlyph(
-                            type = slot.type,
-                            color = slotColor,
-                            modifier = Modifier.size(if (isSelected) 30.dp else 24.dp)
-                        )
-                        // Charge counter pill (shows 3x -> 2x -> 1x on Machine Gun!)
-                        if (slot.type.maxCharges > 1 || slot.charges > 1) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(2.dp)
-                                    .clip(CircleShape)
-                                    .background(AsphaltObsidian.copy(alpha = 0.92f))
-                                    .border(1.dp, slotColor, CircleShape)
-                                    .padding(horizontal = 4.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = "${slot.charges}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = TelemetryWhite
-                                )
-                            }
-                        }
-                    } else {
+                    // Outer neon halo glow ring for active filled slot (pure Blur vibe!)
+                    if (isSelected && hasItem) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(54.dp)
                                 .clip(CircleShape)
-                                .background(TelemetrySubtle.copy(alpha = 0.28f))
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            slotColor.copy(alpha = 0.36f),
+                                            slotColor.copy(alpha = 0.0f)
+                                        )
+                                    )
+                                )
                         )
+                    }
+
+                    // Translucent floating glass ring/orb directly over the 3D scene
+                    Box(
+                        modifier = Modifier
+                            .size(visualSize)
+                            .clip(CircleShape)
+                            .background(
+                                if (hasItem) {
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            slotColor.copy(alpha = if (isSelected) 0.44f else 0.24f),
+                                            AsphaltObsidian.copy(alpha = if (isSelected) 0.42f else 0.26f)
+                                        )
+                                    )
+                                } else {
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            AsphaltObsidian.copy(alpha = if (isSelected) 0.24f else 0.14f)
+                                        )
+                                    )
+                                }
+                            )
+                            .border(
+                                width = when {
+                                    isSelected && hasItem -> 2.2.dp
+                                    hasItem -> 1.4.dp
+                                    isSelected -> 1.4.dp
+                                    else -> 1.dp
+                                },
+                                color = when {
+                                    isSelected && hasItem -> slotColor
+                                    hasItem -> slotColor.copy(alpha = 0.65f)
+                                    isSelected -> TelemetryWhite.copy(alpha = 0.58f)
+                                    else -> TelemetryWhite.copy(alpha = 0.24f)
+                                },
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (slot != null) {
+                            PowerUpIconGlyph(
+                                type = slot.type,
+                                color = slotColor,
+                                modifier = Modifier.size(if (isSelected) 27.dp else 21.dp)
+                            )
+                            // Compact floating charge dot (shows 3 -> 2 -> 1 on Machine Gun!)
+                            if (slot.type.maxCharges > 1 || slot.charges > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(AsphaltObsidian.copy(alpha = 0.85f))
+                                        .border(1.dp, slotColor, CircleShape)
+                                        .padding(horizontal = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "${slot.charges}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        color = TelemetryWhite
+                                    )
+                                }
+                            }
+                        } else {
+                            // Subtle hollow center pip showing slot is empty and ready for track pickup
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelected) 5.dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(TelemetryWhite.copy(alpha = if (isSelected) 0.45f else 0.18f))
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Integrated compact chassis health bar right below the Blur bag
-        Row(
+        // Ultra-slim translucent floating HP strip right under the orbs (zero bulky frame!)
+        Box(
             modifier = Modifier
-                .width(172.dp)
-                .clip(chamferShape(6f))
-                .background(AsphaltObsidian.copy(alpha = 0.80f))
-                .border(1.dp, healthColor.copy(alpha = 0.65f), chamferShape(6f))
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .width(126.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(AsphaltObsidian.copy(alpha = 0.42f))
         ) {
-            Text(
-                text = "HP",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.ExtraBold
-                ),
-                color = healthColor
-            )
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(5.dp)
-                    .background(SteelBorder.copy(alpha = 0.45f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(healthNorm)
-                        .fillMaxHeight()
-                        .background(healthColor)
-                )
-            }
-            Text(
-                text = "${health.toInt()}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = TelemetryWhite
+                    .fillMaxWidth(healthNorm)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(healthColor.copy(alpha = 0.72f), healthColor)
+                        )
+                    )
             )
         }
     }

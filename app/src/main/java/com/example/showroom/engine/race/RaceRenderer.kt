@@ -12,6 +12,7 @@ import com.example.showroom.engine.math.MeshBuilder
 import com.example.showroom.engine.math.Vec3
 import com.example.showroom.engine.math.VertexMaterial
 import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
@@ -89,6 +90,7 @@ private class GlCarBundle(meshes: GeneratedCarMeshes) {
 class RaceRenderer(
     private val playerBuild: CarBuildConfig,
     private val totalLaps: Int = 3,
+    private val raceMode: RaceMode = RaceMode.CIRCUIT,
     private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
     private val onAudioTick: (RaceHudSnapshot, Int, Int, Float) -> Unit = { _, _, _, _ -> },
     private val onCombatEvents: (CombatEventState, Float) -> Unit = { _, _ -> }
@@ -96,7 +98,7 @@ class RaceRenderer(
 
     private val shader = ShaderProgram()
     val track = InterlagosTrack()
-    val physics = RacePhysicsEngine(track, playerBuild.carId, playerBuild.spoilerStyle, totalLaps)
+    val physics = RacePhysicsEngine(track, playerBuild.carId, playerBuild.spoilerStyle, totalLaps, raceMode)
 
     // Reusable matrices (zero per-frame heap allocations)
     private val projMatrix = FloatArray(16)
@@ -111,6 +113,11 @@ class RaceRenderer(
     private val baseCarMatrix = FloatArray(16)
     private val roadCarMatrix = FloatArray(16)
     private val suspCarMatrix = FloatArray(16)
+    private val bagWorldAnchor = FloatArray(4)
+    private val bagClipPos = FloatArray(4)
+    private var bagScreenX = 0.5f
+    private var bagScreenY = 0.58f
+    private var bagScreenVisible = true
 
     // Scene GPU buffers (chunk-streamed around player!)
     private var horizonBuffer: GlMeshBuffer? = null
@@ -262,14 +269,17 @@ class RaceRenderer(
     }
 
     fun selectPowerUpSlot(index: Int) {
+        if (!physics.isCombatMode) return
         pendingCombatActions.offer { physics.selectPowerUpSlot(index) }
     }
 
     fun cyclePowerUpSlot(delta: Int) {
+        if (!physics.isCombatMode) return
         pendingCombatActions.offer { physics.cyclePowerUpSlot(delta) }
     }
 
     fun firePowerUp(isForward: Boolean) {
+        if (!physics.isCombatMode) return
         pendingCombatActions.offer { physics.firePowerUp(isForward) }
     }
 
@@ -508,12 +518,47 @@ class RaceRenderer(
         // 6. Draw bright 3D scrape spark streaks bursting off the guardrail / roof impact
         drawSparks()
 
+        // 6b. Project live 3D floating Blur power-up bag anchor right above/behind the player's car tail!
+        if (physics.isCombatMode) {
+            if (cameraMode == RaceCameraMode.HOOD) {
+                bagScreenX += (0.50f - bagScreenX) * 0.25f
+                bagScreenY += (0.76f - bagScreenY) * 0.25f
+                bagScreenVisible = true
+            } else {
+                val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
+                val carFwdX = sin(yawRad)
+                val carFwdZ = cos(yawRad)
+                // Hover cleanly behind & just above the car's rear spoiler in world space
+                bagWorldAnchor[0] = pPos.x - carFwdX * 1.95f
+                bagWorldAnchor[1] = pPos.y + (if (cameraMode == RaceCameraMode.HELI) 2.25f else 1.56f)
+                bagWorldAnchor[2] = pPos.z - carFwdZ * 1.95f
+                bagWorldAnchor[3] = 1.0f
+                Matrix.multiplyMV(bagClipPos, 0, vpMatrix, 0, bagWorldAnchor, 0)
+                if (bagClipPos[3] > 0.08f) {
+                    val ndcX = bagClipPos[0] / bagClipPos[3]
+                    val ndcY = bagClipPos[1] / bagClipPos[3]
+                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.24f, 0.76f)
+                    val targetY = ((1f - ndcY) * 0.5f).coerceIn(0.24f, 0.78f)
+                    bagScreenX += (targetX - bagScreenX) * 0.30f
+                    bagScreenY += (targetY - bagScreenY) * 0.30f
+                    bagScreenVisible = true
+                } else {
+                    bagScreenVisible = false
+                }
+            }
+        }
+
         onCombatEvents(physics.combat.events, physics.scrapeIntensity)
 
         hudTimer += rawDt
-        if (hudTimer >= 0.066f) {
+        if (hudTimer >= 0.045f) {
             hudTimer = 0f
-            val snap = physics.buildHudSnapshot(cameraMode)
+            val snap = physics.buildHudSnapshot(
+                cameraMode = cameraMode,
+                bagAnchorX = bagScreenX,
+                bagAnchorY = bagScreenY,
+                bagAnchorVisible = bagScreenVisible
+            )
             onHudSnapshot(snap)
             onAudioTick(snap, physics.shiftEventSeq, physics.collisionEventSeq, physics.lastCollisionIntensity)
         }

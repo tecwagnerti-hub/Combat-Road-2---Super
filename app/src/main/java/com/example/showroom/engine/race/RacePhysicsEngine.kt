@@ -1,6 +1,7 @@
 package com.example.showroom.engine.race
 
 import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
 import kotlin.math.PI
@@ -115,7 +116,11 @@ data class RaceHudSnapshot(
     val incomingBoltWarning: Boolean = false,
     val lockedRivalDistM: Int = 0,
     val combatToast: String = "",
-    val repairAuraActive: Boolean = false
+    val repairAuraActive: Boolean = false,
+    val isCombatMode: Boolean = false,
+    val bagAnchorX: Float = 0.5f,
+    val bagAnchorY: Float = 0.72f,
+    val bagAnchorVisible: Boolean = false
 )
 
 /**
@@ -141,8 +146,10 @@ class RacePhysicsEngine(
     val track: InterlagosTrack,
     val playerCarId: ShowroomCarId,
     val spoilerStyle: SpoilerStyle = SpoilerStyle.GT_WING,
-    val totalLaps: Int = 3
+    val totalLaps: Int = 3,
+    val raceMode: RaceMode = RaceMode.CIRCUIT
 ) {
+    val isCombatMode: Boolean get() = raceMode == RaceMode.COMBAT_ROAD
     // Public state read by RaceRenderer
     var position: Vec3 = Vec3.ZERO
         private set
@@ -430,7 +437,7 @@ class RacePhysicsEngine(
         scratchRL = 0f
         scratchRR = 0f
         wheelSpinDeg = 0f
-        nitro = 0.25f
+        nitro = if (isCombatMode) 0.20f else 0.65f
         nitroActive = false
         nitroCooldown = 0f
         playerHealth = 100f
@@ -536,7 +543,7 @@ class RacePhysicsEngine(
     }
 
     fun firePowerUp(isForward: Boolean): Boolean {
-        if (!isRaceStarted || isFinished || isCrashing) return false
+        if (!isCombatMode || !isRaceStarted || isFinished || isCrashing) return false
         return combat.consumeAndFireSelected(
             isForward = isForward,
             playerPos = position,
@@ -679,7 +686,7 @@ class RacePhysicsEngine(
         // Visual front-wheel angle is computed after angular velocity & slip angle update
         // so the front tires always match the exact path the car is curving/traveling.
 
-        // Nitro consumption & VERY SLOW passive recharge (pick up glowing Nitro orbs for instant 100%!)
+        // Nitro consumption: Combat Road charges very slowly (grab glowing Nitro orbs for 100%!); classic modes recharge naturally!
         if (nitroActive) {
             nitro -= dt * 0.24f
             if (nitro <= 0.01f) {
@@ -689,7 +696,8 @@ class RacePhysicsEngine(
             }
         } else if (!isFinished) {
             val speedCharge = (abs(forwardSpeedMs) / 78f).coerceIn(0f, 1f)
-            nitro = (nitro + dt * speedCharge * 0.0045f).coerceAtMost(1f)
+            val chargeRate = if (isCombatMode) 0.0045f else 0.025f
+            nitro = (nitro + dt * speedCharge * chargeRate).coerceAtMost(1f)
         }
 
         // --- 2. BASIS VECTORS & LOCAL VELOCITY DECOMPOSITION ---
@@ -1242,11 +1250,12 @@ class RacePhysicsEngine(
         }
         steerVisualDeg += (targetSteerVisualDeg - steerVisualDeg) * (1f - exp(-dt * 22.0).toFloat())
 
-        // Drift score & very slow nitro recharge
+        // Drift score & nitro recharge
         isDrifting = abs(slipAngleDeg) > 7.5f && speedMs > 14f && !isOffTrack && !onOil
         if (isDrifting && !isFinished) {
             activeDriftPoints += abs(slipAngleDeg) * (speedMs / 34f).coerceIn(0.45f, 1.85f) * 15f * dt
-            nitro = (nitro + dt * 0.025f).coerceAtMost(1f)
+            val driftNitroRate = if (isCombatMode) 0.025f else 0.16f
+            nitro = (nitro + dt * driftNitroRate).coerceAtMost(1f)
         } else if (activeDriftPoints > 0f) {
             if (activeDriftPoints >= 45f) totalDriftScore += activeDriftPoints.toInt()
             activeDriftPoints = 0f
@@ -1268,7 +1277,8 @@ class RacePhysicsEngine(
             } else {
                 lap += 1
                 currentLapTimeMs = 0L
-                nitro = (nitro + 0.08f).coerceAtMost(1f)
+                val lapNitroBonus = if (isCombatMode) 0.08f else 0.30f
+                nitro = (nitro + lapNitroBonus).coerceAtMost(1f)
             }
         }
         lastProgress = currProg
@@ -1542,6 +1552,7 @@ class RacePhysicsEngine(
         combat.updateDebrisFloor(groundY)
         combat.step(
             dt = dt,
+            combatEnabled = isCombatMode,
             isRaceStarted = isRaceStarted,
             isFinished = isFinished,
             playerPos = position,
@@ -1747,7 +1758,12 @@ class RacePhysicsEngine(
         return rank
     }
 
-    fun buildHudSnapshot(cameraMode: RaceCameraMode): RaceHudSnapshot {
+    fun buildHudSnapshot(
+        cameraMode: RaceCameraMode,
+        bagAnchorX: Float = 0.5f,
+        bagAnchorY: Float = 0.72f,
+        bagAnchorVisible: Boolean = false
+    ): RaceHudSnapshot {
         val dots = ArrayList<MinimapCarDot>(rivals.size + 1)
         for (r in rivals) {
             val (mx, my) = track.getMinimapCoord(r.position)
@@ -1794,10 +1810,14 @@ class RacePhysicsEngine(
             damageFlash = combat.events.damageFlash,
             collisionShake = collisionCameraShake,
             oilSlipActive = oilSlipTimer > 0f,
-            incomingBoltWarning = combat.events.incomingBoltWarning,
-            lockedRivalDistM = if (combat.events.lockedRivalIndex >= 0) combat.events.lockedRivalDist.toInt() else 0,
-            combatToast = if (combat.events.toastTimer > 0f) combat.events.lastToast else "",
-            repairAuraActive = repairAuraTimer > 0f
+            incomingBoltWarning = isCombatMode && combat.events.incomingBoltWarning,
+            lockedRivalDistM = if (isCombatMode && combat.events.lockedRivalIndex >= 0) combat.events.lockedRivalDist.toInt() else 0,
+            combatToast = if (isCombatMode && combat.events.toastTimer > 0f) combat.events.lastToast else "",
+            repairAuraActive = isCombatMode && repairAuraTimer > 0f,
+            isCombatMode = isCombatMode,
+            bagAnchorX = bagAnchorX,
+            bagAnchorY = bagAnchorY,
+            bagAnchorVisible = bagAnchorVisible && isCombatMode
         )
     }
 

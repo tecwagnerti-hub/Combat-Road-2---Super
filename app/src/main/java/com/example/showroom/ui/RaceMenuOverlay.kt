@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Timer
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -138,33 +140,68 @@ fun RaceMenuOverlay(
             ) {
                 items(RaceMode.entries) { mode ->
                     val selected = mode == selectedMode
+                    val isCombat = mode == RaceMode.COMBAT_ROAD
                     val shape = chamferShape(12f)
-                    Column(
+                    val combatAccent = Color(0xFFA855F7)
+                    val combatEdge = Color(0xFF00E5FF)
+                    val bgColor = when {
+                        selected && isCombat -> combatAccent
+                        selected -> RaceOrange
+                        isCombat -> Color(0xFF231634)
+                        else -> CarbonPanel
+                    }
+                    val borderColor = when {
+                        selected && isCombat -> combatEdge
+                        selected -> RaceAmber
+                        isCombat -> combatAccent.copy(alpha = 0.85f)
+                        else -> SteelBorder
+                    }
+                    Row(
                         modifier = Modifier
                             .height(50.dp)
                             .clip(shape)
-                            .background(if (selected) RaceOrange else CarbonPanel)
-                            .border(1.dp, if (selected) RaceAmber else SteelBorder, shape)
+                            .background(bgColor)
+                            .border(if (isCombat) 1.5.dp else 1.dp, borderColor, shape)
                             .clickable { onSelectMode(mode) }
                             .testTag("race_mode_${mode.name.lowercase()}")
                             .padding(horizontal = 14.dp),
-                        verticalArrangement = Arrangement.Center
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            ),
-                            color = if (selected) AsphaltObsidian else TelemetryWhite,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = mode.shortDesc,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = if (selected) AsphaltObsidian.copy(alpha = 0.8f) else TelemetrySubtle,
-                            maxLines = 1
-                        )
+                        if (isCombat) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = null,
+                                tint = if (selected) Color.White else combatEdge,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.Center) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                ),
+                                color = when {
+                                    selected && isCombat -> Color.White
+                                    selected -> AsphaltObsidian
+                                    else -> TelemetryWhite
+                                },
+                                maxLines = 1
+                            )
+                            Text(
+                                text = mode.shortDesc,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = when {
+                                    selected && isCombat -> Color.White.copy(alpha = 0.88f)
+                                    selected -> AsphaltObsidian.copy(alpha = 0.8f)
+                                    isCombat -> Color(0xFFD8B4FE)
+                                    else -> TelemetrySubtle
+                                },
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

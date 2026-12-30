@@ -31,6 +31,7 @@ class CombatEffects3D(playerPaintHex: Long) {
 
     private var pickupRingBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupPodBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupBeaconBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var mineBodyBuffer: GlMeshBuffer? = null
     private var mineBeaconBuffer: GlMeshBuffer? = null
     private var oilSlickBuffer: GlMeshBuffer? = null
@@ -55,13 +56,16 @@ class CombatEffects3D(playerPaintHex: Long) {
     fun initGl() {
         val rings = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
         val pods = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+        val beacons = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
         for (type in PowerUpType.entries) {
             val col = Color4.fromHex(type.colorHex)
-            rings[type] = GlMeshBuffer(buildHaloRingMesh(radius = 1.45f, tube = 0.085f, segments = 20, color = col.withAlpha(0.72f), emissive = 1.7f))
-            pods[type] = GlMeshBuffer(buildOctaDiamondMesh(radius = 0.56f, height = 0.86f, color = col.withAlpha(0.95f), emissive = 2.0f))
+            rings[type] = GlMeshBuffer(buildHaloRingMesh(radius = 1.72f, tube = 0.13f, segments = 22, color = col.withAlpha(0.88f), emissive = 2.3f))
+            pods[type] = GlMeshBuffer(buildOctaDiamondMesh(radius = 0.72f, height = 1.12f, color = col.withAlpha(0.98f), emissive = 2.6f))
+            beacons[type] = GlMeshBuffer(buildBeaconColumnMesh(radius = 0.62f, height = 4.6f, color = col))
         }
         pickupRingBuffers = rings
         pickupPodBuffers = pods
+        pickupBeaconBuffers = beacons
 
         mineBodyBuffer = GlMeshBuffer(buildMineBodyMesh())
         mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.16f, latSteps = 6, lonSteps = 10, color = Color4.fromHex(0xFF2200, 0.96f), emissive = 2.8f))
@@ -105,6 +109,7 @@ class CombatEffects3D(playerPaintHex: Long) {
     fun releaseReferences() {
         pickupRingBuffers = emptyMap()
         pickupPodBuffers = emptyMap()
+        pickupBeaconBuffers = emptyMap()
         mineBodyBuffer = null
         mineBeaconBuffer = null
         oilSlickBuffer = null
@@ -133,17 +138,20 @@ class CombatEffects3D(playerPaintHex: Long) {
         elapsedTime: Float
     ) {
         val combat = physics.combat
+        val isCombat = physics.isCombatMode
 
-        // 1. Opaque solid objects (mines & tumbling debris shards)
-        mineBodyBuffer?.let { mineMesh ->
-            for (h in combat.hazards) {
-                if (!h.active || h.kind != HazardKind.MINE) continue
-                if (!isWithinRange(h.position, camPos, 240f)) continue
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y, h.position.z)
-                Matrix.rotateM(modelMatrix, 0, elapsedTime * (if (h.armTimer > 0f) 180f else 48f), 0f, 1f, 0f)
-                upload(shader, vpMatrix)
-                mineMesh.draw(shader)
+        // 1. Opaque solid objects (mines only in Combat Road; tumbling crash debris always!)
+        if (isCombat) {
+            mineBodyBuffer?.let { mineMesh ->
+                for (h in combat.hazards) {
+                    if (!h.active || h.kind != HazardKind.MINE) continue
+                    if (!isWithinRange(h.position, camPos, 240f)) continue
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y, h.position.z)
+                    Matrix.rotateM(modelMatrix, 0, elapsedTime * (if (h.armTimer > 0f) 180f else 48f), 0f, 1f, 0f)
+                    upload(shader, vpMatrix)
+                    mineMesh.draw(shader)
+                }
             }
         }
 
@@ -166,58 +174,70 @@ class CombatEffects3D(playerPaintHex: Long) {
         // 2. Translucent & glowing pass (no depth writes so spheres & rings blend crisply!)
         GLES20.glDepthMask(false)
 
-        // 2a. Oil slick puddles (shrink smoothly as they dry up over 16s!)
-        oilSlickBuffer?.let { oilMesh ->
-            for (h in combat.hazards) {
-                if (!h.active || h.kind != HazardKind.OIL_SLICK) continue
-                if (!isWithinRange(h.position, camPos, 240f)) continue
-                val dryFrac = (h.lifeTimer / h.maxLife).coerceIn(0f, 1f)
-                val sc = 0.45f + 0.65f * sqrt(dryFrac)
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.065f, h.position.z)
-                Matrix.scaleM(modelMatrix, 0, sc, 1f, sc)
-                upload(shader, vpMatrix)
-                oilMesh.draw(shader)
+        if (isCombat) {
+            // 2a. Oil slick puddles (shrink smoothly as they dry up over 16s!)
+            oilSlickBuffer?.let { oilMesh ->
+                for (h in combat.hazards) {
+                    if (!h.active || h.kind != HazardKind.OIL_SLICK) continue
+                    if (!isWithinRange(h.position, camPos, 240f)) continue
+                    val dryFrac = (h.lifeTimer / h.maxLife).coerceIn(0f, 1f)
+                    val sc = 0.45f + 0.65f * sqrt(dryFrac)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.065f, h.position.z)
+                    Matrix.scaleM(modelMatrix, 0, sc, 1f, sc)
+                    upload(shader, vpMatrix)
+                    oilMesh.draw(shader)
+                }
             }
-        }
 
-        // 2b. Track pickup pods & road halo rings
-        for (p in combat.pickups) {
-            if (p.respawnTimer > 0f) continue
-            if (!isWithinRange(p.position, camPos, 235f)) continue
-            val ringBuf = pickupRingBuffers[p.type] ?: continue
-            val podBuf = pickupPodBuffers[p.type] ?: continue
-            val bob = sin(elapsedTime * 3.8f + p.id * 1.1f) * 0.16f
-            val spin = (elapsedTime * 95f + p.id * 37f) % 360f
-            val ringScale = 0.92f + 0.10f * sin(elapsedTime * 5.0f + p.id)
+            // 2b. Track pickup pods, pulsing road halo rings & tall translucent beacons
+            for (p in combat.pickups) {
+                if (p.respawnTimer > 0f) continue
+                if (!isWithinRange(p.position, camPos, 320f)) continue
+                val ringBuf = pickupRingBuffers[p.type] ?: continue
+                val podBuf = pickupPodBuffers[p.type] ?: continue
+                val beaconBuf = pickupBeaconBuffers[p.type]
+                val bob = sin(elapsedTime * 3.8f + p.id * 1.1f) * 0.20f
+                val spin = (elapsedTime * 110f + p.id * 37f) % 360f
+                val ringScale = 0.90f + 0.14f * sin(elapsedTime * 5.2f + p.id)
 
-            // Halo on road plane
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.80f, p.position.z)
-            Matrix.scaleM(modelMatrix, 0, ringScale, 1f, ringScale)
-            upload(shader, vpMatrix)
-            ringBuf.draw(shader)
-
-            // Floating rotating diamond power-up orb
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y + bob, p.position.z)
-            Matrix.rotateM(modelMatrix, 0, spin, 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, 14f, 1f, 0f, 0f)
-            upload(shader, vpMatrix)
-            podBuf.draw(shader)
-        }
-
-        // 2c. Pulsing mine warning beacons
-        mineBeaconBuffer?.let { beacon ->
-            val pulse = 0.75f + 0.55f * (0.5f + 0.5f * sin(elapsedTime * 16f))
-            for (h in combat.hazards) {
-                if (!h.active || h.kind != HazardKind.MINE) continue
-                if (!isWithinRange(h.position, camPos, 240f)) continue
+                // Halo on road plane
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.24f, h.position.z)
-                Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.95f, p.position.z)
+                Matrix.scaleM(modelMatrix, 0, ringScale, 1f, ringScale)
                 upload(shader, vpMatrix)
-                beacon.draw(shader)
+                ringBuf.draw(shader)
+
+                // Soft vertical light beacon so every lane orb reads from far down the straight
+                if (beaconBuf != null) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.95f, p.position.z)
+                    Matrix.rotateM(modelMatrix, 0, -spin * 0.45f, 0f, 1f, 0f)
+                    upload(shader, vpMatrix)
+                    beaconBuf.draw(shader)
+                }
+
+                // Floating rotating diamond power-up orb
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y + 0.15f + bob, p.position.z)
+                Matrix.rotateM(modelMatrix, 0, spin, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, 14f, 1f, 0f, 0f)
+                upload(shader, vpMatrix)
+                podBuf.draw(shader)
+            }
+
+            // 2c. Pulsing mine warning beacons
+            mineBeaconBuffer?.let { beacon ->
+                val pulse = 0.75f + 0.55f * (0.5f + 0.5f * sin(elapsedTime * 16f))
+                for (h in combat.hazards) {
+                    if (!h.active || h.kind != HazardKind.MINE) continue
+                    if (!isWithinRange(h.position, camPos, 240f)) continue
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.24f, h.position.z)
+                    Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                    upload(shader, vpMatrix)
+                    beacon.draw(shader)
+                }
             }
         }
 
@@ -235,50 +255,51 @@ class CombatEffects3D(playerPaintHex: Long) {
             }
         }
 
-        // 2e. Locked-on rival diamond reticle (Machine Gun 100m auto-lock!)
-        val lockIdx = combat.events.lockedRivalIndex
-        if (lockIdx in physics.rivals.indices && !physics.isCrashing) {
-            lockDiamondBuffer?.let { diamond ->
-                val r = physics.rivals[lockIdx]
-                val pulse = 0.85f + 0.22f * sin(elapsedTime * 12f)
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, r.position.x, r.position.y + 2.35f, r.position.z)
-                Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
-                Matrix.rotateM(modelMatrix, 0, elapsedTime * 140f, 0f, 0f, 1f)
-                Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
-                upload(shader, vpMatrix)
-                diamond.draw(shader)
+        if (isCombat) {
+            // 2e. Locked-on rival diamond reticle (Machine Gun 100m auto-lock!)
+            val lockIdx = combat.events.lockedRivalIndex
+            if (lockIdx in physics.rivals.indices && !physics.isCrashing) {
+                lockDiamondBuffer?.let { diamond ->
+                    val r = physics.rivals[lockIdx]
+                    val pulse = 0.85f + 0.22f * sin(elapsedTime * 12f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, r.position.x, r.position.y + 2.35f, r.position.z)
+                    Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, elapsedTime * 140f, 0f, 0f, 1f)
+                    Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                    upload(shader, vpMatrix)
+                    diamond.draw(shader)
+                }
             }
-        }
 
-        // 2f. Active semi-transparent PURPLE SHELLSHOCK spheres! (Drawn with normal alpha first for crisp purple glass body)
-        val swSphere = shellshockSphereBuffer
-        val swRing = shellshockRingBuffer
-        if (swSphere != null && swRing != null) {
-            for (sw in combat.shockwaves) {
-                if (!sw.active) continue
-                val r = sw.radius
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, sw.center.x, sw.center.y, sw.center.z)
-                Matrix.scaleM(modelMatrix, 0, r, r, r)
-                upload(shader, vpMatrix)
-                swSphere.draw(shader)
+            // 2f. Active semi-transparent PURPLE SHELLSHOCK spheres!
+            val swSphere = shellshockSphereBuffer
+            val swRing = shellshockRingBuffer
+            if (swSphere != null && swRing != null) {
+                for (sw in combat.shockwaves) {
+                    if (!sw.active) continue
+                    val r = sw.radius
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, sw.center.x, sw.center.y, sw.center.z)
+                    Matrix.scaleM(modelMatrix, 0, r, r, r)
+                    upload(shader, vpMatrix)
+                    swSphere.draw(shader)
 
-                // Twin glowing neon-purple shock rings sweeping around the dome
-                Matrix.rotateM(modelMatrix, 0, elapsedTime * 160f, 0f, 1f, 0f)
-                upload(shader, vpMatrix)
-                swRing.draw(shader)
+                    Matrix.rotateM(modelMatrix, 0, elapsedTime * 160f, 0f, 1f, 0f)
+                    upload(shader, vpMatrix)
+                    swRing.draw(shader)
 
-                Matrix.rotateM(modelMatrix, 0, 58f, 1f, 0f, 0f)
-                upload(shader, vpMatrix)
-                swRing.draw(shader)
+                    Matrix.rotateM(modelMatrix, 0, 58f, 1f, 0f, 0f)
+                    upload(shader, vpMatrix)
+                    swRing.draw(shader)
+                }
             }
         }
 
         // 2g. Additive emissive pass: Energy Bolts, Bullet Tracers, Repair Aura, Explosions & Fire puffs
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
-        if (physics.repairAuraTimer > 0f && !physics.isCrashing) {
+        if (isCombat && physics.repairAuraTimer > 0f && !physics.isCrashing) {
             repairRingBuffer?.let { ring ->
                 val p = physics.renderPosition
                 val lift = (1f - (physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)) * 1.4f
@@ -290,7 +311,7 @@ class CombatEffects3D(playerPaintHex: Long) {
             }
         }
 
-        for (pr in combat.projectiles) {
+        if (isCombat) for (pr in combat.projectiles) {
             if (!pr.active) continue
             if (pr.kind == ProjectileKind.ENERGY_BOLT) {
                 val auraSc = 0.85f + 0.30f * sin(elapsedTime * 28f + pr.id)
@@ -388,6 +409,28 @@ class CombatEffects3D(playerPaintHex: Long) {
             val j = (i + 1) % 6
             addTri(top, ring[j], ring[i], if (i % 2 == 0) bright else color, mat)
             addTri(bot, ring[i], ring[j], color, mat)
+        }
+    }.build()
+
+    private fun buildBeaconColumnMesh(radius: Float, height: Float, color: Color4) = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0.1f, emissive = 2.1f, clearCoat = 0f)
+        val sides = 6
+        val botCol = color.withAlpha(0.24f)
+        val topCol = color.withAlpha(0.0f)
+        for (i in 0 until sides) {
+            val a0 = i * (PI.toFloat() * 2f / sides)
+            val a1 = (i + 1) * (PI.toFloat() * 2f / sides)
+            val x0 = cos(a0) * radius; val z0 = sin(a0) * radius
+            val x1 = cos(a1) * radius; val z1 = sin(a1) * radius
+            val p0 = Vec3(x0, 0f, z0)
+            val p1 = Vec3(x1, 0f, z1)
+            val p2 = Vec3(x1 * 0.55f, height, z1 * 0.55f)
+            val p3 = Vec3(x0 * 0.55f, height, z0 * 0.55f)
+            // Tapered translucent energy pillar fading smoothly upward
+            addTri(p0, p1, p2, botCol, mat)
+            addTri(p0, p2, p3, topCol, mat)
+            addTri(p0, p2, p1, botCol, mat)
+            addTri(p0, p3, p2, topCol, mat)
         }
     }.build()
 

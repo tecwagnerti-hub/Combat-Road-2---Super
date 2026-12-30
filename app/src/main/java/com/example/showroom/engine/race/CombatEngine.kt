@@ -29,7 +29,7 @@ class CombatEngine(
 
     val events = CombatEventState()
 
-    // Blur-style 3-slot floating bag (player starts with 1 MACHINE_GUN(3) + 1 SHELLSHOCK so it shines immediately!)
+    // Blur-style 3-slot floating bag (starts completely EMPTY — drive through glowing track orbs to fill!)
     val bagSlots: Array<PowerUpSlot?> = arrayOfNulls(3)
     var selectedSlotIndex: Int = 0
         private set
@@ -70,13 +70,16 @@ class CombatEngine(
 
     private fun buildTrackPickups() {
         pickups.clear()
-        val rowCount = 22
+        // Anchor first row exactly 42m ahead of the real start grid position so orbs are unmistakably visible off the line!
+        val startGridPos = track.getStartGridTransform(0).first
+        val startProg = track.project(startGridPos).progress
+        val firstRowProg = 42f / track.totalLength.coerceAtLeast(100f)
+        val rowCount = (track.totalLength / 195f).toInt().coerceIn(24, 60)
         val laneOffsets = floatArrayOf(-4.8f, 0f, 4.8f)
         var id = 1
         val rs = MutableTrackSample()
         for (row in 0 until rowCount) {
-            // Place first glowing row ~70m ahead of start grid so players scoop power-ups within 2s!
-            val prog = ((0.022f + row.toFloat() / rowCount) % 1f)
+            val prog = (startProg + firstRowProg + row.toFloat() / rowCount) % 1f
             track.sampleInto(prog, rs)
             val baseTypes = when (row % 5) {
                 0 -> arrayOf(PowerUpType.NITRO, PowerUpType.ENERGY_BOLT, PowerUpType.MINE)
@@ -96,7 +99,7 @@ class CombatEngine(
                         lateralOffset = lat,
                         position = Vec3(
                             rs.posX + rs.rightX * lat,
-                            gy + 0.92f,
+                            gy + 1.05f,
                             rs.posZ + rs.rightZ * lat
                         )
                     )
@@ -114,10 +117,10 @@ class CombatEngine(
         for (s in smokePuffs) s.active = false
         for (p in pickups) p.respawnTimer = 0f
 
-        // Give player 2 starter tactical power-ups so the floating Blur bag is immediately interactive!
-        bagSlots[0] = PowerUpSlot(PowerUpType.ENERGY_BOLT, 1)
-        bagSlots[1] = PowerUpSlot(PowerUpType.MACHINE_GUN, 3)
-        bagSlots[2] = PowerUpSlot(PowerUpType.SHELLSHOCK, 1)
+        // Start completely EMPTY — player must pick up power-ups on the track!
+        bagSlots[0] = null
+        bagSlots[1] = null
+        bagSlots[2] = null
         selectedSlotIndex = 0
 
         events.lastToast = ""
@@ -549,6 +552,7 @@ class CombatEngine(
 
     fun step(
         dt: Float,
+        combatEnabled: Boolean = true,
         isRaceStarted: Boolean,
         isFinished: Boolean,
         playerPos: Vec3,
@@ -571,12 +575,17 @@ class CombatEngine(
         if (events.toastTimer > 0f) events.toastTimer = (events.toastTimer - dt).coerceAtLeast(0f)
         if (events.damageFlash > 0f) events.damageFlash = (events.damageFlash - dt * 2.2f).coerceAtLeast(0f)
 
-        // Update VFX pools always (even during crash slow-mo!)
+        // Update VFX pools always (even during crash slow-mo & non-combat races!)
         updateExplosions(dt)
         updateDebris(dt)
         updateSmoke(dt)
 
-        if (!isRaceStarted || isFinished) return
+        if (!combatEnabled || !isRaceStarted || isFinished) {
+            events.incomingBoltWarning = false
+            events.lockedRivalIndex = -2
+            events.lockedRivalDist = 0f
+            return
+        }
 
         val yawRad = playerYawDeg * (PI.toFloat() / 180f)
         val fwdX = sin(yawRad)

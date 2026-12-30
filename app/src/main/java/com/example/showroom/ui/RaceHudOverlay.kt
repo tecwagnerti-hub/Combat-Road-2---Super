@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,12 +59,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -127,7 +134,10 @@ fun RaceHudOverlay(
     val shakeY = if (shakeAmp > 0.04f) sin(shakePhase * 4.7f + 1.2f) * shakeAmp * 10f else 0f
     val shakeRot = if (shakeAmp > 0.08f) sin(shakePhase * 2.3f) * shakeAmp * 0.85f else 0f
 
-    Box(
+    var bagSizePx by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -136,6 +146,8 @@ fun RaceHudOverlay(
                 rotationZ = shakeRot
             }
     ) {
+        val screenWpx = with(density) { maxWidth.toPx() }
+        val screenHpx = with(density) { maxHeight.toPx() }
         // 1. Clean low-overhead peripheral speed vignette (zero 60Hz overdraw, zero sky streaks)
         SpeedMotionBlurOverlay(
             speedKmh = hud.speedKmh,
@@ -350,9 +362,9 @@ fun RaceHudOverlay(
                 }
             }
 
-            // Incoming Homing Energy Bolt alert
+            // Incoming Homing Energy Bolt alert (Combat Road only)
             AnimatedVisibility(
-                visible = hud.incomingBoltWarning && !hud.isCrashing,
+                visible = hud.isCombatMode && hud.incomingBoltWarning && !hud.isCrashing,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -374,9 +386,9 @@ fun RaceHudOverlay(
                 }
             }
 
-            // Oil slick low-grip warning
+            // Oil slick low-grip warning (Combat Road only)
             AnimatedVisibility(
-                visible = hud.oilSlipActive && !hud.isCrashing,
+                visible = hud.isCombatMode && hud.oilSlipActive && !hud.isCrashing,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -398,9 +410,9 @@ fun RaceHudOverlay(
                 }
             }
 
-            // Target Lock-On pill for Machine Gun (within 100m ahead)
+            // Target Lock-On pill for Machine Gun (within 100m ahead, Combat Road only)
             AnimatedVisibility(
-                visible = hud.lockedRivalDistM > 0 && !hud.incomingBoltWarning && !hud.oilSlipActive && !hud.isCrashing,
+                visible = hud.isCombatMode && hud.lockedRivalDistM > 0 && !hud.incomingBoltWarning && !hud.oilSlipActive && !hud.isCrashing,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -422,9 +434,9 @@ fun RaceHudOverlay(
                 }
             }
 
-            // Combat action toast (NITRO 100%, SHELLSHOCK, MINA +150m, NOCAUTE!)
+            // Combat action toast (Combat Road only: NITRO 100%, SHELLSHOCK, MINA +150m, NOCAUTE!)
             AnimatedVisibility(
-                visible = hud.combatToast.isNotEmpty() && !hud.isCrashing,
+                visible = hud.isCombatMode && hud.combatToast.isNotEmpty() && !hud.isCrashing,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -808,8 +820,8 @@ fun RaceHudOverlay(
             }
         }
 
-        // 6b. BOTTOM-CENTER: Floating Blur-style 3-slot Power-Up Bag + Integrated HP Bar
-        if (hud.isRaceStarted && !hud.isFinished && !hud.isCrashing) {
+        // 6b. True 3D-projected frameless floating Blur Power-Up Bag hovering right behind the car!
+        if (hud.isCombatMode && hud.isRaceStarted && !hud.isFinished && !hud.isCrashing && hud.bagAnchorVisible) {
             BlurPowerUpBag(
                 slots = hud.bagSlots,
                 selectedIndex = hud.selectedBagSlot,
@@ -820,8 +832,20 @@ fun RaceHudOverlay(
                 onCycleSlot = onCycleBagSlot,
                 onFire = onFirePowerUp,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
+                    .align(Alignment.TopStart)
+                    .onSizeChanged { bagSizePx = it }
+                    .offset {
+                        val halfW = bagSizePx.width * 0.5f
+                        val halfH = bagSizePx.height * 0.5f
+                        val rawX = screenWpx * hud.bagAnchorX - halfW
+                        val rawY = screenHpx * hud.bagAnchorY - halfH
+                        val maxX = (screenWpx - bagSizePx.width - 12f).coerceAtLeast(12f)
+                        val maxY = (screenHpx - bagSizePx.height - 14f).coerceAtLeast(48f)
+                        IntOffset(
+                            rawX.coerceIn(12f, maxX).roundToInt(),
+                            rawY.coerceIn(48f, maxY).roundToInt()
+                        )
+                    }
             )
         }
 

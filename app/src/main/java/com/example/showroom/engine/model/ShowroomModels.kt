@@ -402,6 +402,7 @@ data class CarBuildConfig(
 
 enum class RaceMode(val label: String, val shortDesc: String) {
     CIRCUIT("CIRCUITO", "3 voltas • Grid completo"),
+    COMBAT_ROAD("COMBAT ROAD", "Power-ups • Estilo Blur"),
     DUEL("DUELO 1V1", "Eliminação • Reta final"),
     TIME_ATTACK("VOLTA RÁPIDA", "Sem tráfego • Recorde"),
     DRIFT("DRIFT", "Pontuação por ângulo")

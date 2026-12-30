@@ -9,6 +9,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.RaceMode
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
@@ -26,10 +27,12 @@ class RaceGLView(
     context: Context,
     playerBuild: CarBuildConfig,
     totalLaps: Int = 3,
+    private val raceMode: RaceMode = RaceMode.CIRCUIT,
     private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
     private val onTogglePause: () -> Unit
 ) : GLSurfaceView(context) {
 
+    private val isCombatMode: Boolean = raceMode == RaceMode.COMBAT_ROAD
     private val audioEngine = RaceAudioEngine(context.applicationContext)
     private val haptics = HapticFeedbackEngine(context.applicationContext)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -48,6 +51,7 @@ class RaceGLView(
     val raceRenderer = RaceRenderer(
         playerBuild = playerBuild,
         totalLaps = totalLaps,
+        raceMode = raceMode,
         onHudSnapshot = { snap ->
             if (pendingHud.getAndSet(snap) == null) {
                 mainHandler.post(dispatchHudRunnable)
@@ -171,16 +175,19 @@ class RaceGLView(
     }
 
     fun selectPowerUpSlot(index: Int) {
+        if (!isCombatMode) return
         haptics.triggerUiTick()
         raceRenderer.selectPowerUpSlot(index)
     }
 
     fun cyclePowerUpSlot(delta: Int) {
+        if (!isCombatMode) return
         haptics.triggerUiTick()
         raceRenderer.cyclePowerUpSlot(delta)
     }
 
     fun firePowerUp(isForward: Boolean) {
+        if (!isCombatMode) return
         raceRenderer.firePowerUp(isForward)
     }
 
@@ -269,22 +276,30 @@ class RaceGLView(
                 return true
             }
             KeyEvent.KEYCODE_Q -> {
-                cyclePowerUpSlot(-1)
-                return true
+                if (isCombatMode) {
+                    cyclePowerUpSlot(-1)
+                    return true
+                }
             }
             KeyEvent.KEYCODE_E -> {
-                cyclePowerUpSlot(1)
-                return true
+                if (isCombatMode) {
+                    cyclePowerUpSlot(1)
+                    return true
+                }
             }
             KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_B -> {
-                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
-                firePowerUp(true)
-                return true
+                if (isCombatMode) {
+                    activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                    firePowerUp(true)
+                    return true
+                }
             }
             KeyEvent.KEYCODE_G, KeyEvent.KEYCODE_BUTTON_X -> {
-                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
-                firePowerUp(false)
-                return true
+                if (isCombatMode) {
+                    activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                    firePowerUp(false)
+                    return true
+                }
             }
             KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT -> {
                 raceRenderer.cycleCameraMode()

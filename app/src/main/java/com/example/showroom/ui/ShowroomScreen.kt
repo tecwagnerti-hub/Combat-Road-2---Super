@@ -112,6 +112,7 @@ fun ShowroomScreen(
         RaceScreen(
             playerBuild = uiState.carBuild,
             totalLaps = uiState.selectedTrack.laps,
+            raceMode = uiState.selectedRaceMode,
             onActiveRaceViewChanged = onActiveRaceViewChanged,
             onExitToGarage = { vm.navigateBackToHome() }
         )

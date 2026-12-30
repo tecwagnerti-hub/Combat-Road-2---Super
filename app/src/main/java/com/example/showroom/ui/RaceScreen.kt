@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.race.RaceGLView
 import com.example.showroom.engine.race.RaceHudSnapshot
 
@@ -27,20 +28,29 @@ import com.example.showroom.engine.race.RaceHudSnapshot
 fun RaceScreen(
     playerBuild: CarBuildConfig,
     totalLaps: Int,
+    raceMode: RaceMode = RaceMode.CIRCUIT,
     onActiveRaceViewChanged: (RaceGLView?) -> Unit,
     onExitToGarage: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var hudSnapshot by remember { mutableStateOf(RaceHudSnapshot(totalLaps = totalLaps)) }
+    var hudSnapshot by remember(totalLaps, raceMode) {
+        mutableStateOf(
+            RaceHudSnapshot(
+                totalLaps = totalLaps,
+                isCombatMode = raceMode == RaceMode.COMBAT_ROAD
+            )
+        )
+    }
     var isPaused by remember { mutableStateOf(false) }
 
-    val raceView = remember(playerBuild, totalLaps) {
+    val raceView = remember(playerBuild, totalLaps, raceMode) {
         RaceGLView(
             context = context,
             playerBuild = playerBuild,
             totalLaps = totalLaps,
+            raceMode = raceMode,
             onHudSnapshot = { snap -> hudSnapshot = snap },
             onTogglePause = {
                 isPaused = !isPaused
