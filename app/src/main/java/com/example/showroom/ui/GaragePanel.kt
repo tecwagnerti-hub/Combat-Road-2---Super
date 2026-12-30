@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flare
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SettingsInputComponent
 import androidx.compose.material.icons.filled.WindPower
@@ -69,6 +70,7 @@ fun GarageCustomizationPanel(
     onSelectRim: (RimStyle) -> Unit,
     onSelectSpoiler: (SpoilerStyle) -> Unit,
     onSelectLighting: (GarageLightingPreset) -> Unit,
+    onViewSheet: (ShowroomCarId) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -114,20 +116,55 @@ fun GarageCustomizationPanel(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .clip(chamferShape(10f))
-                    .background(RaceOrange.copy(alpha = 0.16f))
-                    .border(1.dp, RaceOrange.copy(alpha = 0.6f), chamferShape(10f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "${carBuild.carId.horsepower} CV",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = RaceAmber
+                if (carTurnaroundSheetResId(carBuild.carId) != null) {
+                    val btnShape = chamferShape(10f)
+                    Row(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(btnShape)
+                            .background(CarbonPanel)
+                            .border(1.dp, RaceAmber.copy(alpha = 0.7f), btnShape)
+                            .clickable { onViewSheet(carBuild.carId) }
+                            .testTag("garage_turnaround_button")
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = null,
+                            tint = RaceAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.action_turnaround_sheet),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TelemetryWhite
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(chamferShape(10f))
+                        .background(RaceOrange.copy(alpha = 0.16f))
+                        .border(1.dp, RaceOrange.copy(alpha = 0.6f), chamferShape(10f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${carBuild.carId.horsepower} CV",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = RaceAmber
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -193,7 +230,7 @@ fun GarageCustomizationPanel(
                         val shape = chamferShape(16f)
                         Column(
                             modifier = Modifier
-                                .width(168.dp)
+                                .width(184.dp)
                                 .clip(shape)
                                 .background(if (selected) RaceOrange.copy(alpha = 0.22f) else CarbonPanel)
                                 .border(1.5.dp, if (selected) RaceOrange else SteelBorder, shape)
@@ -201,12 +238,21 @@ fun GarageCustomizationPanel(
                                 .testTag("car_option_${car.name.lowercase()}")
                                 .padding(12.dp)
                         ) {
-                            Text(
-                                text = car.carClass,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) RaceAmber else TelemetrySubtle,
-                                maxLines = 1
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = car.carClass,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) RaceAmber else TelemetrySubtle,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                BrandEmblemBadge(carId = car, size = 24.dp)
+                            }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = car.displayName,
@@ -257,7 +303,7 @@ fun GarageCustomizationPanel(
                                     Icon(
                                         imageVector = Icons.Filled.Check,
                                         contentDescription = swatch.label,
-                                        tint = if (swatch.hex == 0xFFDCE3EB) AsphaltObsidian else TelemetryWhite,
+                                        tint = if (swatch.hex == 0xFFDCE3EB || swatch.hex == 0xFFE8E2D5 || swatch.hex == 0xFFB8C2CE || swatch.hex == 0xFFF0B814) AsphaltObsidian else TelemetryWhite,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }

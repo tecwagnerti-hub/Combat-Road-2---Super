@@ -33,6 +33,12 @@ object CarMeshGenerator {
         when (config.carId) {
             ShowroomCarId.FORD_GT_2017 -> FordGt2017Builder.build(mb, config)
             ShowroomCarId.AVENTADOR_SVJ -> AventadorSvjBuilder.build(mb, config)
+            ShowroomCarId.FERATTI_488_GTX -> Feratti488Builder.build(mb, config)
+            ShowroomCarId.PORSCHA_911_RS -> Porscha911Builder.build(mb, config)
+            ShowroomCarId.JAGUARD_FTYPE_R -> JaguardFTypeBuilder.build(mb, config)
+            ShowroomCarId.FERATTI_250_GTR -> Feratti250GtoBuilder.build(mb, config)
+            ShowroomCarId.MERCEDEZ_300_SLX -> Mercedez300SlBuilder.build(mb, config)
+            ShowroomCarId.BMV_507_ROADSTER -> Bmv507Builder.build(mb, config)
             else -> {
                 val paintColor = config.paintColor()
                 val paintMat = VertexMaterial(

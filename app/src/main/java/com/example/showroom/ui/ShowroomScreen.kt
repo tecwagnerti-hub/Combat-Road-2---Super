@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Flare
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewInAr
@@ -64,6 +65,7 @@ import com.example.R
 import com.example.showroom.auth.GoogleAuthManager
 import com.example.showroom.auth.GoogleAuthState
 import com.example.showroom.auth.findHostActivity
+import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.race.RaceGLView
 import com.example.ui.theme.AsphaltObsidian
 import com.example.ui.theme.CarbonPanelGlass
@@ -89,6 +91,7 @@ fun ShowroomScreen(
     val authState by googleAuthManager.authState.collectAsStateWithLifecycle()
 
     var viewportReady by remember { mutableStateOf(false) }
+    var sheetCarId by remember { mutableStateOf<ShowroomCarId?>(null) }
 
     // Wait one rendered Compose frame before starting GLThread & mesh warmup so VRI finishes SurfaceSyncGroup fast
     LaunchedEffect(Unit) {
@@ -232,6 +235,15 @@ fun ShowroomScreen(
                         testTag = "top_orbit_button",
                         onClick = { vm.toggleAutoOrbit() }
                     )
+                    if (carTurnaroundSheetResId(uiState.carBuild.carId) != null) {
+                        TopActionIconButton(
+                            icon = Icons.Filled.GridView,
+                            contentDescription = stringResource(R.string.cd_turnaround_sheet, uiState.carBuild.carId.displayName),
+                            tint = RaceAmber,
+                            testTag = "top_turnaround_button",
+                            onClick = { sheetCarId = uiState.carBuild.carId }
+                        )
+                    }
                     TopActionIconButton(
                         icon = Icons.Filled.Code,
                         contentDescription = stringResource(R.string.cd_export_code),
@@ -319,6 +331,7 @@ fun ShowroomScreen(
                             onSelectRim = vm::selectRim,
                             onSelectSpoiler = vm::selectSpoiler,
                             onSelectLighting = vm::selectLighting,
+                            onViewSheet = { id -> sheetCarId = id },
                             onBack = vm::navigateBackToHome,
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
@@ -362,6 +375,14 @@ fun ShowroomScreen(
                         snackbarHostState.showSnackbar(msg)
                     }
                 }
+            )
+        }
+
+        // 6b. 8-Angle Turnaround Reference Sheet Viewer Modal
+        sheetCarId?.let { targetCar ->
+            TurnaroundSheetDialog(
+                carId = targetCar,
+                onDismiss = { sheetCarId = null }
             )
         }
 
@@ -410,27 +431,37 @@ private fun LandscapeHomeDock(
                 // Left: Car identity + ultra-compact 4-bar telemetry strip
                 Column(modifier = Modifier.weight(1.1f)) {
                     Row(
-                        verticalAlignment = Alignment.Bottom,
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = car.displayName,
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontSize = 28.sp,
-                                lineHeight = 28.sp,
-                                letterSpacing = 1.6.sp
-                            ),
-                            color = TelemetryWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        BrandEmblemBadge(
+                            carId = car,
+                            size = 34.dp,
+                            modifier = Modifier.testTag("home_brand_emblem")
                         )
-                        Text(
-                            text = "${car.manufacturer} • ${car.year}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = RaceAmber,
-                            maxLines = 1,
-                            modifier = Modifier.padding(bottom = 3.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = car.displayName,
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontSize = 28.sp,
+                                    lineHeight = 28.sp,
+                                    letterSpacing = 1.6.sp
+                                ),
+                                color = TelemetryWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${car.manufacturer} • ${car.year}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RaceAmber,
+                                maxLines = 1,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(

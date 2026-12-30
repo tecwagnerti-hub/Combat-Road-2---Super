@@ -88,7 +88,7 @@ data class RaceHudSnapshot(
     val isOffTrack: Boolean = false,
     val isRespawnGhost: Boolean = false,
     val inputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO,
-    val cameraMode: RaceCameraMode = RaceCameraMode.CHASE_DYNAMIC,
+    val cameraMode: RaceCameraMode = RaceCameraMode.CHASE_CLOSE,
     val minimapOutline: List<Pair<Float, Float>> = emptyList(),
     val minimapCars: List<MinimapCarDot> = emptyList(),
     val autoThrottle: Boolean = true,

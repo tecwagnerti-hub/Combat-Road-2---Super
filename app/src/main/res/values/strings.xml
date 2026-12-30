@@ -89,4 +89,8 @@
     <string name="update_error_title">FALHA NA ATUALIZAÇÃO</string>
     <string name="update_error_download">Não foi possível baixar o APK agora. Verifique sua conexão.</string>
     <string name="update_error_installer">Não foi possível abrir o instalador do Android.</string>
+    <string name="action_turnaround_sheet">8 ÂNGULOS</string>
+    <string name="cd_turnaround_sheet">Folha de referência em 8 ângulos de %1$s</string>
+    <string name="turnaround_sheet_subtitle">%1$s • %2$d • REFERÊNCIA 8 ÂNGULOS</string>
+    <string name="turnaround_sheet_caption">Frente, traseira, laterais, 3/4 dianteiro/traseiro, diagonal traseira e vista superior</string>
 </resources>

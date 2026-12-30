@@ -224,7 +224,7 @@ class RaceRenderer(
     private var sparkSeed = 1337u
 
     // Camera state
-    @Volatile var cameraMode: RaceCameraMode = RaceCameraMode.CHASE_DYNAMIC
+    @Volatile var cameraMode: RaceCameraMode = RaceCameraMode.CHASE_CLOSE
     @Volatile var isPaused: Boolean = false
     @Volatile private var inputState: RaceInput = RaceInput()
     @Volatile private var pendingNitroTrigger: Boolean = false
