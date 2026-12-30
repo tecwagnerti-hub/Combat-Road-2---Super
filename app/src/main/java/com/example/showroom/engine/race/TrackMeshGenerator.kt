@@ -33,18 +33,18 @@ data class GeneratedTrackChunk(
 
 /**
  * Chunk-streaming procedural circuit generator for the 2.5x Interlagos-inspired track (~7.0 km).
- * Uses 36 compact chunks (~195m each) with 3D bounding spheres for hitch-free distance streaming,
- * plus dashed centerline stripes and dense roadside bollards/trees for strong high-speed optical flow.
+ * Uses 20 compact chunks (~350m each) with 3D bounding spheres for hitch-free distance streaming,
+ * plus dashed centerline stripes and grounded roadside bollards/trees for crisp high-speed optical flow.
  */
 object TrackMeshGenerator {
 
-    const val NUM_CHUNKS = 36
+    const val NUM_CHUNKS = 20
 
     private const val VALLEY_Y = -10.0f
     private const val FLOODLIGHT_STEP = 26
     private const val FLOODLIGHT_OFFSET = 10.6f
     private const val TREE_STEP = 14
-    private const val BOLLARD_STEP = 6
+    private const val BOLLARD_STEP = 8
 
     fun computeChunkBounds(
         track: InterlagosTrack,
@@ -278,15 +278,16 @@ object TrackMeshGenerator {
                 mbDetails.addStrut(s0.position + r0 * railDist0, rrT0, 0.10f, 4, barrierDark, railMat)
             }
 
-            // Roadside reflective speed bollards flanking both guardrails (strong peripheral rush!)
+            // Grounded guardrail-mounted reflector tabs flanking both Armco barriers
             if (i % BOLLARD_STEP == 0) {
-                val bDist = hw0 + 4.90f
+                val bDist = hw0 + 5.0f
                 val postCol = if ((i / BOLLARD_STEP) % 2 == 0) reflectorOrange else asphaltLine
                 val yawB = atan2(s0.forward.x, s0.forward.z)
-                val bL = s0.position - r0 * bDist + Vec3(0f, 1.24f, 0f)
-                val bR = s0.position + r0 * bDist + Vec3(0f, 1.24f, 0f)
-                mbEmissives.addChamferedPrism(bL, 0.14f, 0.18f, 0.32f, 0.02f, postCol, VertexMaterial.EMISSIVE_STRONG, rotY = yawB)
-                mbEmissives.addChamferedPrism(bR, 0.14f, 0.18f, 0.32f, 0.02f, postCol, VertexMaterial.EMISSIVE_STRONG, rotY = yawB)
+                val bollardMat = VertexMaterial(0f, 0.45f, emissive = 1.05f, clearCoat = 0f)
+                val bL = s0.position - r0 * bDist + Vec3(0f, 1.21f, 0f)
+                val bR = s0.position + r0 * bDist + Vec3(0f, 1.21f, 0f)
+                mbEmissives.addChamferedPrism(bL, 0.09f, 0.13f, 0.22f, 0.02f, postCol, bollardMat, rotY = yawB)
+                mbEmissives.addChamferedPrism(bR, 0.09f, 0.13f, 0.22f, 0.02f, postCol, bollardMat, rotY = yawB)
             }
 
             // Chunk-local floodlight tower + matched glowing lamp face

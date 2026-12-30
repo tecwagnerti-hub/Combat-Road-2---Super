@@ -40,13 +40,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,11 +116,10 @@ fun RaceHudOverlay(
     val nitroReady = hud.nitroNormalized >= 0.16f
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Dynamic 60 FPS Peripheral Motion Blur, Tunnel Vignette & Speed Streaks
+        // 1. Clean low-overhead peripheral speed vignette (zero 60Hz overdraw, zero sky streaks)
         SpeedMotionBlurOverlay(
             speedKmh = hud.speedKmh,
             nitroActive = hud.nitroActive,
-            isPaused = isPaused,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -825,47 +821,32 @@ fun RaceHudOverlay(
 private fun SpeedMotionBlurOverlay(
     speedKmh: Int,
     nitroActive: Boolean,
-    isPaused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val speedFactor = ((speedKmh - 95f) / 185f).coerceIn(0f, 1.25f)
-    val intensity = if (nitroActive) maxOf(speedFactor, 0.92f) else speedFactor
-    if (intensity <= 0.02f) return
+    val speedFactor = ((speedKmh - 125f) / 185f).coerceIn(0f, 1.0f)
+    val targetIntensity = if (nitroActive) maxOf(speedFactor, 0.85f) else speedFactor
+    if (targetIntensity <= 0.03f && !nitroActive) return
 
-    val currentIntensity by androidx.compose.runtime.rememberUpdatedState(intensity)
-    val currentNitro by androidx.compose.runtime.rememberUpdatedState(nitroActive)
-    var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPaused) {
-        if (isPaused) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (lastNanos != 0L) {
-                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val rate = 1.6f + currentIntensity * 4.2f + if (currentNitro) 2.4f else 0f
-                    phase = (phase + dt * rate) % 1000f
-                }
-                lastNanos = now
-            }
-        }
-    }
+    // Quantize slightly so minor 1-2 km/h fluctuations don't redraw the full-screen overlay every tick
+    val qIntensity = ((targetIntensity * 12f).toInt() / 12f).coerceIn(0f, 1f)
+    val vigAlpha = (0.06f + qIntensity * 0.24f).coerceAtMost(0.32f)
+    val edgeAlpha = (qIntensity * 0.07f + if (nitroActive) 0.11f else 0f).coerceAtMost(0.20f)
+    val edgeTint = if (nitroActive) SignalCyan else RaceAmber
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val cx = w * 0.5f
-        val cy = h * 0.52f
-        val maxR = maxOf(w, h) * 0.78f
-        val minR = minOf(w, h) * 0.36f
+        val cy = h * 0.54f
+        val maxR = maxOf(w, h) * 0.80f
 
-        // 1. Peripheral tunnel-vision vignette darkening edges at high speed
-        val vigAlpha = (0.10f + intensity * 0.28f).coerceAtMost(0.46f)
+        // Smooth peripheral tunnel vignette (darkens screen corners at high speed, keeps sky clean)
         drawRect(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
                     0.0f to Color.Transparent,
-                    0.50f to Color.Transparent,
-                    0.82f to AsphaltObsidian.copy(alpha = vigAlpha * 0.55f),
+                    0.56f to Color.Transparent,
+                    0.85f to AsphaltObsidian.copy(alpha = vigAlpha * 0.48f),
                     1.0f to AsphaltObsidian.copy(alpha = vigAlpha)
                 ),
                 center = Offset(cx, cy),
@@ -874,57 +855,25 @@ private fun SpeedMotionBlurOverlay(
             size = size
         )
 
-        // 2. Soft lateral motion-blur wash along left & right edges (GRID 2 / NFS edge blur!)
-        val edgeAlpha = (intensity * 0.14f + if (nitroActive) 0.10f else 0f).coerceAtMost(0.28f)
-        val edgeTint = if (nitroActive) SignalCyan else RaceAmber
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(edgeTint.copy(alpha = edgeAlpha), Color.Transparent),
-                startX = 0f,
-                endX = w * 0.18f
-            ),
-            size = Size(w * 0.18f, h)
-        )
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, edgeTint.copy(alpha = edgeAlpha)),
-                startX = w * 0.82f,
-                endX = w
-            ),
-            topLeft = Offset(w * 0.82f, 0f),
-            size = Size(w * 0.18f, h)
-        )
-
-        // 3. Fast rushing radial motion-blur streaks flying outward from the vanishing point
-        val streakCount = if (nitroActive) 34 else 28
-        for (i in 0 until streakCount) {
-            val baseAngle = (i * (Math.PI * 2.0) / streakCount).toFloat()
-            val jitter = kotlin.math.sin((i * 17.3f).toDouble()).toFloat() * 0.045f
-            val angle = baseAngle + jitter
-            val cosA = kotlin.math.cos(angle.toDouble()).toFloat()
-            val sinA = kotlin.math.sin(angle.toDouble()).toFloat()
-
-            // Stagger travel progress per ray so streaks continuously whip past the edges
-            val rawT = (phase * (0.72f + (i % 5) * 0.11f) + i * 0.37f) % 1f
-            val startR = minR * (0.86f + rawT * 0.65f)
-            val streakLen = (maxR * (0.14f + intensity * 0.24f + (i % 3) * 0.05f)) * (0.45f + rawT * 0.85f)
-            val endR = (startR + streakLen).coerceAtMost(maxR * 1.15f)
-            val fade = kotlin.math.sin(rawT * Math.PI).toFloat()
-
-            val baseAlpha = (if (nitroActive) 0.42f else 0.26f) * intensity.coerceAtMost(1.1f) * fade
-            if (baseAlpha <= 0.02f) continue
-            val color = when {
-                nitroActive && i % 2 == 0 -> SignalCyan.copy(alpha = baseAlpha)
-                nitroActive -> Color(0xFFE0FAFF).copy(alpha = baseAlpha * 0.85f)
-                i % 3 == 0 -> RaceAmber.copy(alpha = baseAlpha * 0.72f)
-                else -> TelemetryWhite.copy(alpha = baseAlpha * 0.78f)
-            }
-            drawLine(
-                color = color,
-                start = Offset(cx + cosA * startR, cy + sinA * startR),
-                end = Offset(cx + cosA * endR, cy + sinA * endR),
-                strokeWidth = (1.6f + intensity * 2.2f) * (if (i % 4 == 0) 1.35f else 0.85f),
-                cap = StrokeCap.Round
+        // Subtle lateral edge glow (warm amber at very high speed, crisp cyan on nitro)
+        if (edgeAlpha > 0.02f) {
+            val bandW = w * 0.13f
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(edgeTint.copy(alpha = edgeAlpha), Color.Transparent),
+                    startX = 0f,
+                    endX = bandW
+                ),
+                size = Size(bandW, h)
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, edgeTint.copy(alpha = edgeAlpha)),
+                    startX = w - bandW,
+                    endX = w
+                ),
+                topLeft = Offset(w - bandW, 0f),
+                size = Size(bandW, h)
             )
         }
     }

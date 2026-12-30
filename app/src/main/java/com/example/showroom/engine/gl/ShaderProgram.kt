@@ -189,32 +189,16 @@ class ShaderProgram {
 
                 vec3 baseColor = vColor.rgb;
 
-                // Crisp matte procedural asphalt aggregate texture with high-speed directional motion blur
+                // Fast, silky-clean world-locked matte asphalt aggregate (no swimming streaks, no blocky stripes!)
                 if (uRoadPass > 0.5) {
                     float distR = length(uCameraPos - vWorldPos);
                     vec3 asphaltCol = baseColor;
-                    if (distR < 420.0) {
+                    if (distR < 185.0) {
                         vec2 wp = vWorldPos.xz;
-                        float blurAmt = smoothstep(0.20, 0.90, uSpeedNorm);
-                        vec2 fwd = uCarForward;
-                        vec2 rgt = vec2(-fwd.y, fwd.x);
-                        float along = dot(wp, fwd);
-                        float across = dot(wp, rgt);
-
-                        float gFine = hash21(floor(wp * 14.0));
-                        float gMed = hash21(floor(wp * 3.8));
-                        float gPatch = sin(wp.x * 0.14) * cos(wp.y * 0.14) * 0.5 + 0.5;
-                        float baseGrain = (gFine - 0.5) * 0.11 + (gMed - 0.5) * 0.07 + (gPatch - 0.5) * 0.04;
-
-                        // Anisotropic longitudinal streak blur stretched along travel direction
-                        float stretch = mix(10.0, 0.85, blurAmt);
-                        float gStreak = hash21(floor(vec2(across * 9.5, along * stretch)));
-                        float streakGrain = (gStreak - 0.5) * (0.16 + 0.11 * blurAmt);
-                        float grain = mix(baseGrain, streakGrain, blurAmt * 0.85);
-
-                        float rushBand = (sin(along * 0.55) * 0.5) * 0.036 * blurAmt * (1.0 - smoothstep(110.0, 340.0, distR));
-                        float grainMask = 1.0 - smoothstep(180.0, 420.0, distR);
-                        asphaltCol = clamp(baseColor + vec3(grain * 0.78 * grainMask + rushBand), 0.04, 0.36);
+                        float gFine = hash21(floor(wp * 6.5));
+                        float grainMask = 1.0 - smoothstep(75.0, 185.0, distR);
+                        float grain = (gFine - 0.5) * 0.055 * grainMask;
+                        asphaltCol = clamp(baseColor + vec3(grain), 0.05, 0.30);
                     }
 
                     vec3 Lsun = normalize(vec3(0.46, 0.80, 0.39));

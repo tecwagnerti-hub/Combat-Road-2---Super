@@ -3,10 +3,13 @@ package com.example.showroom.engine.race
 import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.example.showroom.engine.model.CarBuildConfig
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /**
@@ -28,11 +31,20 @@ class RaceGLView(
 ) : GLSurfaceView(context) {
 
     private val audioEngine = RaceAudioEngine(context.applicationContext)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingHud = AtomicReference<RaceHudSnapshot?>(null)
+    private val dispatchHudRunnable = Runnable {
+        pendingHud.getAndSet(null)?.let(onHudSnapshot)
+    }
 
     val raceRenderer = RaceRenderer(
         playerBuild = playerBuild,
         totalLaps = totalLaps,
-        onHudSnapshot = onHudSnapshot,
+        onHudSnapshot = { snap ->
+            if (pendingHud.getAndSet(snap) == null) {
+                mainHandler.post(dispatchHudRunnable)
+            }
+        },
         onAudioTick = { snap, shiftSeq, colSeq, colIntensity ->
             audioEngine.update(snap, shiftSeq, colSeq, colIntensity)
         }
@@ -80,6 +92,8 @@ class RaceGLView(
     }
 
     override fun onDetachedFromWindow() {
+        mainHandler.removeCallbacks(dispatchHudRunnable)
+        pendingHud.set(null)
         raceRenderer.release()
         audioEngine.release()
         super.onDetachedFromWindow()
