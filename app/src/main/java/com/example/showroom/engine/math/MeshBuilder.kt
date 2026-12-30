@@ -6,12 +6,12 @@ import kotlin.math.sin
 
 /**
  * Packed interleaved vertex buffer data:
- * stride = 14 floats per vertex:
- * [px, py, pz,  nx, ny, nz,  r, g, b, a,  metallic, roughness, emissive, clearCoat]
+ * stride = 16 floats per vertex:
+ * [px, py, pz,  nx, ny, nz,  r, g, b, a,  metallic, roughness, emissive, clearCoat,  u, v]
  */
 class MeshData(val vertices: FloatArray, val vertexCount: Int) {
     companion object {
-        const val FLOATS_PER_VERTEX = 14
+        const val FLOATS_PER_VERTEX = 16
     }
 }
 
@@ -34,7 +34,7 @@ class MeshBuilder {
         }
     }
 
-    fun addVertex(p: Vec3, n: Vec3, c: Color4, m: VertexMaterial) {
+    fun addVertex(p: Vec3, n: Vec3, c: Color4, m: VertexMaterial, u: Float = 0f, v: Float = 0f) {
         ensureCapacity(MeshData.FLOATS_PER_VERTEX)
         val arr = data
         var i = size
@@ -42,6 +42,7 @@ class MeshBuilder {
         arr[i++] = n.x; arr[i++] = n.y; arr[i++] = n.z
         arr[i++] = c.r; arr[i++] = c.g; arr[i++] = c.b; arr[i++] = c.a
         arr[i++] = m.metallic; arr[i++] = m.roughness; arr[i++] = m.emissive; arr[i++] = m.clearCoat
+        arr[i++] = u; arr[i++] = v
         size = i
         vertexCount++
     }
@@ -57,6 +58,24 @@ class MeshBuilder {
     }
 
     /**
+     * Emits a flat-faceted triangle with explicit track-space UV coordinates per corner.
+     */
+    fun addTriUv(
+        a: Vec3, b: Vec3, c: Vec3,
+        ua: Float, va: Float,
+        ub: Float, vb: Float,
+        uc: Float, vc: Float,
+        color: Color4,
+        material: VertexMaterial,
+        customNormal: Vec3? = null
+    ) {
+        val n = customNormal ?: Vec3.computeNormal(a, b, c)
+        addVertex(a, n, color, material, ua, va)
+        addVertex(b, n, color, material, ub, vb)
+        addVertex(c, n, color, material, uc, vc)
+    }
+
+    /**
      * Emits a flat-faceted quad (split cleanly into two co-planar or crisp faceted triangles).
      */
     fun addQuad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color4, material: VertexMaterial, flipDiagonal: Boolean = false) {
@@ -66,6 +85,28 @@ class MeshBuilder {
         } else {
             addTri(a, b, d, color, material)
             addTri(b, c, d, color, material)
+        }
+    }
+
+    /**
+     * Emits a flat-faceted quad with explicit track-space UV coordinates per corner.
+     */
+    fun addQuadUv(
+        a: Vec3, b: Vec3, c: Vec3, d: Vec3,
+        ua: Float, va: Float,
+        ub: Float, vb: Float,
+        uc: Float, vc: Float,
+        ud: Float, vd: Float,
+        color: Color4,
+        material: VertexMaterial,
+        flipDiagonal: Boolean = false
+    ) {
+        if (!flipDiagonal) {
+            addTriUv(a, b, c, ua, va, ub, vb, uc, vc, color, material)
+            addTriUv(a, c, d, ua, va, uc, vc, ud, vd, color, material)
+        } else {
+            addTriUv(a, b, d, ua, va, ub, vb, ud, vd, color, material)
+            addTriUv(b, c, d, ub, vb, uc, vc, ud, vd, color, material)
         }
     }
 

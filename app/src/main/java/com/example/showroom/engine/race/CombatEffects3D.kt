@@ -72,30 +72,31 @@ class CombatEffects3D(playerPaintHex: Long) {
             pickupBeaconBuffers = beacons
             pickupGlowBuffers = glows
 
-            mineBodyBuffer = GlMeshBuffer(buildMineBodyMesh())
-            mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.16f, latSteps = 6, lonSteps = 10, color = Color4.fromHex(0xFF2200, 0.96f), emissive = 2.8f))
+            // Blur-style incandescent solar Mine (white-hot center, solar orange corona, pulsing ray fans)
+            mineBodyBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.52f, latSteps = 10, lonSteps = 16, color = Color4.fromHex(0xFF7B1A, 0.72f), emissive = 3.2f))
+            mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.26f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xFFFDF0, 0.98f), emissive = 4.6f))
             oilSlickBuffer = GlMeshBuffer(buildOilSlickMesh())
-            boltCoreBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.36f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFFE6EE, 0.98f), emissive = 3.0f))
-            boltAuraBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.68f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFF2E63, 0.50f), emissive = 2.4f))
+            // Blur-style Energy Bolt: dark dense core rimmed by blinding solar/radioactive corona & supersonic Mach rings
+            boltCoreBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.34f, latSteps = 10, lonSteps = 14, color = Color4.fromHex(0x160A1E, 0.96f), emissive = 0.08f))
+            boltAuraBuffer = GlMeshBuffer(buildSolarRayBurstMesh(innerR = 0.30f, outerR = 1.65f, rays = 12, coreColor = Color4.fromHex(0xFFF8D6, 0.95f), outerColor = Color4.fromHex(0xFF3B6B, 0.0f), emissive = 4.4f))
             bulletTracerBuffer = GlMeshBuffer(buildBulletTracerMesh())
 
-            // Signature semi-transparent purple SHELLSHOCK sphere + bright neon equator rings
+            // Compact, snappy semi-transparent purple SHELLSHOCK aura right beside the car
             shellshockSphereBuffer = GlMeshBuffer(
-                buildSphereMesh(radius = 1.0f, latSteps = 12, lonSteps = 20, color = Color4.fromHex(0xA855F7, 0.30f), emissive = 1.9f)
+                buildSphereMesh(radius = 1.0f, latSteps = 14, lonSteps = 22, color = Color4.fromHex(0xA855F7, 0.28f), emissive = 2.1f)
             )
             shellshockRingBuffer = GlMeshBuffer(
-                buildHaloRingMesh(radius = 1.0f, tube = 0.042f, segments = 28, color = Color4.fromHex(0xE9D5FF, 0.72f), emissive = 2.5f)
+                buildHaloRingMesh(radius = 1.0f, tube = 0.036f, segments = 28, color = Color4.fromHex(0xF0ABFC, 0.68f), emissive = 2.8f)
             )
 
-            repairRingBuffer = GlMeshBuffer(
-                buildHaloRingMesh(radius = 2.4f, tube = 0.12f, segments = 24, color = Color4.fromHex(0x22C55E, 0.78f), emissive = 2.4f)
-            )
+            // Refreshing cool mist sparkle cloud (replaces rigid geometric green ring!)
+            repairRingBuffer = GlMeshBuffer(buildRefreshSparkleCloudMesh())
             lockDiamondBuffer = GlMeshBuffer(
                 buildHaloRingMesh(radius = 1.15f, tube = 0.10f, segments = 4, color = Color4.fromHex(0xFACC15, 0.92f), emissive = 2.8f)
             )
-            expCyanBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x22D3EE, 0.62f), emissive = 2.6f))
-            expPurpleBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xC084FC, 0.62f), emissive = 2.5f))
-            expGreenBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x4ADE80, 0.56f), emissive = 2.3f))
+            expCyanBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 10, lonSteps = 14, color = Color4.fromHex(0x38F2FF, 0.54f), emissive = 3.2f))
+            expPurpleBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 10, lonSteps = 14, color = Color4.fromHex(0xC084FC, 0.58f), emissive = 2.9f))
+            expGreenBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 10, lonSteps = 14, color = Color4.fromHex(0x67E8F9, 0.42f), emissive = 2.4f))
         } else {
             pickupRingBuffers = emptyMap()
             pickupIconBuffers = emptyMap()
@@ -129,6 +130,35 @@ class CombatEffects3D(playerPaintHex: Long) {
 
         smokeDarkBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 6, lonSteps = 8, color = Color4.fromHex(0x262930, 0.52f), emissive = 0.22f))
         firePuffBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 6, lonSteps = 8, color = Color4.fromHex(0xFF5A00, 0.78f), emissive = 2.8f))
+    }
+
+    fun dispose() {
+        pickupRingBuffers.values.forEach { it.release() }
+        pickupIconBuffers.values.forEach { it.release() }
+        pickupBeaconBuffers.values.forEach { it.release() }
+        pickupGlowBuffers.values.forEach { it.release() }
+        mineBodyBuffer?.release()
+        mineBeaconBuffer?.release()
+        oilSlickBuffer?.release()
+        boltCoreBuffer?.release()
+        boltAuraBuffer?.release()
+        bulletTracerBuffer?.release()
+        shellshockSphereBuffer?.release()
+        shellshockRingBuffer?.release()
+        repairRingBuffer?.release()
+        lockDiamondBuffer?.release()
+        expFireBuffer?.release()
+        expCyanBuffer?.release()
+        expPurpleBuffer?.release()
+        expGreenBuffer?.release()
+        expFlashBuffer?.release()
+        for (i in debrisBuffers.indices) {
+            debrisBuffers[i]?.release()
+            debrisBuffers[i] = null
+        }
+        smokeDarkBuffer?.release()
+        firePuffBuffer?.release()
+        releaseReferences()
     }
 
     fun releaseReferences() {
@@ -166,17 +196,17 @@ class CombatEffects3D(playerPaintHex: Long) {
         val combat = physics.combat
         val isCombat = physics.isCombatMode
 
-        // 1. Opaque solid objects (mines only in Combat Road; tumbling crash debris always!)
+        // 1. Opaque solid objects (tumbling crash debris always; dark Energy Bolt core in Combat Road!)
         if (isCombat) {
-            mineBodyBuffer?.let { mineMesh ->
-                for (h in combat.hazards) {
-                    if (!h.active || h.kind != HazardKind.MINE) continue
-                    if (!isWithinRange(h.position, camPos, 240f)) continue
+            boltCoreBuffer?.let { coreMesh ->
+                for (pr in combat.projectiles) {
+                    if (!pr.active || pr.kind != ProjectileKind.ENERGY_BOLT) continue
+                    val pulse = 0.90f + 0.22f * sin(elapsedTime * 34f + pr.id)
                     Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y, h.position.z)
-                    Matrix.rotateM(modelMatrix, 0, elapsedTime * (if (h.armTimer > 0f) 180f else 48f), 0f, 1f, 0f)
+                    Matrix.translateM(modelMatrix, 0, pr.position.x, pr.position.y, pr.position.z)
+                    Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
                     upload(shader, vpMatrix)
-                    mineMesh.draw(shader)
+                    coreMesh.draw(shader)
                 }
             }
         }
@@ -263,17 +293,17 @@ class CombatEffects3D(playerPaintHex: Long) {
                 iconBuf.draw(shader)
             }
 
-            // 2c. Pulsing mine warning beacons
-            mineBeaconBuffer?.let { beacon ->
-                val pulse = 0.75f + 0.55f * (0.5f + 0.5f * sin(elapsedTime * 16f))
+            // 2c. Solar mine ground glow halo beneath each active mine
+            pickupGlowBuffers[PowerUpType.MINE]?.let { glow ->
                 for (h in combat.hazards) {
                     if (!h.active || h.kind != HazardKind.MINE) continue
                     if (!isWithinRange(h.position, camPos, 240f)) continue
+                    val pulse = 0.85f + 0.28f * sin(elapsedTime * 14f + h.id)
                     Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.24f, h.position.z)
-                    Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.04f, h.position.z)
+                    Matrix.scaleM(modelMatrix, 0, pulse * 1.1f, 1f, pulse * 1.1f)
                     upload(shader, vpMatrix)
-                    beacon.draw(shader)
+                    glow.draw(shader)
                 }
             }
         }
@@ -337,27 +367,94 @@ class CombatEffects3D(playerPaintHex: Long) {
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
         if (isCombat && physics.repairAuraTimer > 0f && !physics.isCrashing) {
-            repairRingBuffer?.let { ring ->
+            repairRingBuffer?.let { sparkles ->
                 val p = physics.renderPosition
-                val lift = (1f - (physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)) * 1.4f
+                val prog = 1f - (physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)
+                val rise = prog * 0.95f
+                val breath = 0.92f + 0.14f * sin(elapsedTime * 14f)
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, p.x, physics.renderGroundY + 0.15f + lift, p.z)
-                Matrix.scaleM(modelMatrix, 0, 1.0f + lift * 0.15f, 1f, 1.0f + lift * 0.15f)
+                Matrix.translateM(modelMatrix, 0, p.x, p.y + 0.32f + rise * 0.45f, p.z)
+                Matrix.rotateM(modelMatrix, 0, elapsedTime * 55f, 0f, 1f, 0f)
+                Matrix.scaleM(modelMatrix, 0, breath, 0.85f + prog * 0.35f, breath)
                 upload(shader, vpMatrix)
-                ring.draw(shader)
+                sparkles.draw(shader)
+            }
+        }
+
+        // Blur-style incandescent solar Mines (additive layered orange sun, white-hot core, pulsing rays!)
+        if (isCombat) {
+            val mineCorona = mineBodyBuffer
+            val mineCore = mineBeaconBuffer
+            val solarRays = boltAuraBuffer
+            for (h in combat.hazards) {
+                if (!h.active || h.kind != HazardKind.MINE) continue
+                if (!isWithinRange(h.position, camPos, 260f)) continue
+                val pulse = 0.88f + 0.24f * sin(elapsedTime * 16f + h.id * 1.7f)
+                val faceYaw = Math.toDegrees(
+                    atan2((camPos.x - h.position.x).toDouble(), (camPos.z - h.position.z).toDouble())
+                ).toFloat()
+
+                if (mineCorona != null) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.12f, h.position.z)
+                    Matrix.scaleM(modelMatrix, 0, pulse * 1.15f, pulse * 1.15f, pulse * 1.15f)
+                    upload(shader, vpMatrix)
+                    mineCorona.draw(shader)
+                }
+                if (solarRays != null) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.12f, h.position.z)
+                    Matrix.rotateM(modelMatrix, 0, faceYaw, 0f, 1f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, elapsedTime * 95f + h.id * 40f, 0f, 0f, 1f)
+                    Matrix.scaleM(modelMatrix, 0, pulse * 0.92f, pulse * 0.92f, 1f)
+                    upload(shader, vpMatrix)
+                    solarRays.draw(shader)
+                }
+                if (mineCore != null) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.12f, h.position.z)
+                    Matrix.scaleM(modelMatrix, 0, pulse * 1.05f, pulse * 1.05f, pulse * 1.05f)
+                    upload(shader, vpMatrix)
+                    mineCore.draw(shader)
+                }
             }
         }
 
         if (isCombat) for (pr in combat.projectiles) {
             if (!pr.active) continue
             if (pr.kind == ProjectileKind.ENERGY_BOLT) {
-                val auraSc = 0.85f + 0.30f * sin(elapsedTime * 28f + pr.id)
+                // Blur-style supersonic Energy Pulse: radiant plasma rays + Mach rings wrapping dark core!
+                val pulse = 0.92f + 0.28f * sin(elapsedTime * 34f + pr.id)
+                val yaw = Math.toDegrees(atan2(pr.velX.toDouble(), pr.velZ.toDouble())).toFloat()
+                val faceYaw = Math.toDegrees(
+                    atan2((camPos.x - pr.position.x).toDouble(), (camPos.z - pr.position.z).toDouble())
+                ).toFloat()
+
+                // Camera-facing blazing radioactive solar corona flare
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, pr.position.x, pr.position.y, pr.position.z)
-                Matrix.scaleM(modelMatrix, 0, auraSc, auraSc, auraSc)
+                Matrix.rotateM(modelMatrix, 0, faceYaw, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, -elapsedTime * 190f, 0f, 0f, 1f)
+                Matrix.scaleM(modelMatrix, 0, pulse * 1.38f, pulse * 1.38f, 1f)
                 upload(shader, vpMatrix)
                 boltAuraBuffer?.draw(shader)
-                boltCoreBuffer?.draw(shader)
+
+                // Twin supersonic Mach shock rings breaking the sound barrier behind the mass
+                shellshockRingBuffer?.let { machRing ->
+                    for (rIdx in 0..1) {
+                        val trail = 0.45f + rIdx * 0.95f
+                        val rad = (0.72f + rIdx * 0.58f) * pulse
+                        val fx = pr.velX / pr.speedMs.coerceAtLeast(1f)
+                        val fz = pr.velZ / pr.speedMs.coerceAtLeast(1f)
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, pr.position.x - fx * trail, pr.position.y, pr.position.z - fz * trail)
+                        Matrix.rotateM(modelMatrix, 0, yaw, 0f, 1f, 0f)
+                        Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+                        Matrix.scaleM(modelMatrix, 0, rad, 1f, rad)
+                        upload(shader, vpMatrix)
+                        machRing.draw(shader)
+                    }
+                }
             } else {
                 val yaw = Math.toDegrees(atan2(pr.velX.toDouble(), pr.velZ.toDouble())).toFloat()
                 val horiz = sqrt(pr.velX * pr.velX + pr.velZ * pr.velZ).coerceAtLeast(0.1f)
@@ -500,9 +597,12 @@ class CombatEffects3D(playerPaintHex: Long) {
                     addStrut(Vec3(0.16f, 0.02f, zf), Vec3(-0.18f, -0.46f, zf), 0.072f, 4, white, glyphMat)
                 }
                 PowerUpType.REPAIR -> {
-                    // Crisp medical/repair cross
-                    addStrut(Vec3(0f, -0.40f, zf), Vec3(0f, 0.40f, zf), 0.125f, 4, white, glyphMat)
-                    addStrut(Vec3(-0.40f, 0f, zf), Vec3(0.40f, 0f, zf), 0.125f, 4, white, glyphMat)
+                    // Crisp diagonal wrench (chave de boca) icon matching the HUD bag
+                    addStrut(Vec3(-0.30f, -0.34f, zf), Vec3(0.18f, 0.16f, zf), 0.088f, 4, white, glyphMat)
+                    addStrut(Vec3(0.08f, 0.28f, zf), Vec3(0.28f, 0.40f, zf), 0.068f, 4, white, glyphMat)
+                    addStrut(Vec3(0.28f, 0.40f, zf), Vec3(0.42f, 0.24f, zf), 0.056f, 4, white, glyphMat)
+                    addStrut(Vec3(0.24f, 0.06f, zf), Vec3(0.38f, 0.18f, zf), 0.062f, 4, white, glyphMat)
+                    addPolygonDisc(Vec3(-0.31f, -0.34f, zf), 0.12f, 8, white, glyphMat)
                 }
                 PowerUpType.MACHINE_GUN -> {
                     // Triple vertical rounds
@@ -597,27 +697,67 @@ class CombatEffects3D(playerPaintHex: Long) {
         }
     }.build()
 
-    private fun buildMineBodyMesh() = MeshBuilder().apply {
-        val metal = Color4.fromHex(0x2F333B)
-        val orange = Color4.fromHex(0xFF6B1A)
-        val metalMat = VertexMaterial(0.85f, 0.30f, 0f, 0.4f)
-        val ringMat = VertexMaterial(0f, 0.2f, 1.9f, 0f)
-        val n = 10
-        val bot = List(n) { i ->
-            val a = i * (PI.toFloat() * 2f / n)
-            Vec3(cos(a) * 0.72f, 0f, sin(a) * 0.72f)
+    private fun buildSolarRayBurstMesh(
+        innerR: Float,
+        outerR: Float,
+        rays: Int,
+        coreColor: Color4,
+        outerColor: Color4,
+        emissive: Float
+    ) = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0.08f, emissive = emissive, clearCoat = 0f)
+        val center = Vec3.ZERO
+        // Soft bright inner disc transitioning smoothly to zero alpha
+        val discSegs = 16
+        for (i in 0 until discSegs) {
+            val a0 = i * (PI.toFloat() * 2f / discSegs)
+            val a1 = (i + 1) * (PI.toFloat() * 2f / discSegs)
+            val midR = innerR * 2.15f
+            val p0 = Vec3(cos(a0) * midR, sin(a0) * midR, 0f)
+            val p1 = Vec3(cos(a1) * midR, sin(a1) * midR, 0f)
+            addTri(center, p0, p1, coreColor.withAlpha(0.75f), mat)
+            addTri(center, p1, p0, outerColor, mat)
         }
-        val top = List(n) { i ->
-            val a = i * (PI.toFloat() * 2f / n)
-            Vec3(cos(a) * 0.56f, 0.24f, sin(a) * 0.56f)
+        // Tapered pulsing solar corona rays fading cleanly outward
+        for (i in 0 until rays) {
+            val a = i * (PI.toFloat() * 2f / rays)
+            val spread = (PI.toFloat() / rays) * (if (i % 2 == 0) 0.56f else 0.34f)
+            val len = outerR * (if (i % 2 == 0) 1.0f else 0.72f)
+            val tip = Vec3(cos(a) * len, sin(a) * len, 0f)
+            val baseL = Vec3(cos(a - spread) * innerR, sin(a - spread) * innerR, 0f)
+            val baseR = Vec3(cos(a + spread) * innerR, sin(a + spread) * innerR, 0f)
+            addTri(baseL, tip, baseR, coreColor.withAlpha(0.55f), mat)
+            addTri(baseR, tip, baseL, outerColor, mat)
         }
-        addLoft(listOf(bot, top), metal, metalMat, closedRing = true, capStart = true, capEnd = true)
-        // Outer glowing orange warning band + 4 metallic spikes
-        for (i in 0 until 4) {
-            val a = i * (PI.toFloat() * 0.5f)
-            val sx = cos(a) * 0.54f
-            val sz = sin(a) * 0.54f
-            addStrut(Vec3(sx, 0.14f, sz), Vec3(sx * 1.45f, 0.30f, sz * 1.45f), radius = 0.05f, sides = 4, color = orange, material = ringMat)
+    }.build()
+
+    private fun buildRefreshSparkleCloudMesh() = MeshBuilder().apply {
+        val coolMint = Color4.fromHex(0x67E8F9, 0.72f)
+        val softGreen = Color4.fromHex(0x5EEAD4, 0.58f)
+        val pureWhite = Color4.fromHex(0xF0FDFA, 0.90f)
+        val mat = VertexMaterial(0f, 0.1f, emissive = 2.6f, clearCoat = 0f)
+        // Delicate floating diamond sparkles & mist wisps drifting smoothly around the car
+        val count = 18
+        for (i in 0 until count) {
+            val a = i * (PI.toFloat() * 2f / count)
+            val r = 1.65f + (i % 3) * 0.42f
+            val y = ((i * 7) % 10) * 0.12f - 0.15f
+            val cx = cos(a) * r
+            val cz = sin(a) * r * 1.25f
+            val sz = 0.08f + (i % 3) * 0.04f
+            val col = when (i % 3) {
+                0 -> pureWhite
+                1 -> coolMint
+                else -> softGreen
+            }
+            val top = Vec3(cx, y + sz * 1.8f, cz)
+            val bot = Vec3(cx, y - sz * 1.8f, cz)
+            val left = Vec3(cx - sz, y, cz)
+            val right = Vec3(cx + sz, y, cz)
+            addTri(top, left, right, col, mat)
+            addTri(bot, right, left, col, mat)
+            addTri(top, right, left, col, mat)
+            addTri(bot, left, right, col, mat)
         }
     }.build()
 

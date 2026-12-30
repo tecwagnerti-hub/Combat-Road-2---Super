@@ -13,6 +13,7 @@ import com.example.showroom.engine.race.ActiveInputSource
 import com.example.showroom.engine.race.RaceHudSnapshot
 import com.example.showroom.engine.race.RaceInput
 import com.example.showroom.engine.race.RaceRenderer
+import com.example.showroom.engine.scene.SceneManager
 import org.lwjgl.glfw.Callbacks
 import org.lwjgl.glfw.GLFW
 import org.lwjgl.glfw.GLFWErrorCallback
@@ -94,19 +95,39 @@ fun main() {
         lighting = lights[lightIdx % lights.size]
     )
 
-    val showroomRenderer = ShowroomRenderer(currentConfig())
-    showroomRenderer.onSurfaceCreated(null, null)
-    showroomRenderer.onSurfaceChanged(null, fbWidth, fbHeight)
+    val sceneManager = SceneManager(runOnGlThread = { block -> block() })
+    sceneManager.onViewportChanged(fbWidth, fbHeight)
 
     val hudOverlay = HudOverlayRenderer()
     val audioEngine = DesktopAudioEngine()
 
-    var raceRenderer: RaceRenderer? = null
     var latestHud = RaceHudSnapshot()
     var raceLoadProgress = 0f
     var raceLoadText = "CARREGANDO..."
     var raceReady = false
     var racePaused = false
+
+    fun activeShowroom(): ShowroomRenderer? = sceneManager.activeScene as? ShowroomRenderer
+    fun activeRace(): RaceRenderer? = sceneManager.activeScene as? RaceRenderer
+
+    fun renderLoadingFrame(progress: Float, text: String) {
+        org.lwjgl.opengl.GL11.glClearColor(0.06f, 0.07f, 0.10f, 1f)
+        org.lwjgl.opengl.GL11.glClear(
+            org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT or
+                org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT or
+                org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT
+        )
+        hudOverlay.drawRaceHud(
+            width = fbWidth,
+            height = fbHeight,
+            hud = latestHud,
+            isPaused = false,
+            loadingProgress = progress,
+            loadingText = text,
+            isReady = false
+        )
+        GLFW.glfwSwapBuffers(window)
+    }
 
     fun toggleFullscreen() {
         val monitor = GLFW.glfwGetPrimaryMonitor()
@@ -125,46 +146,65 @@ fun main() {
         }
     }
 
+    fun enterShowroom() {
+        audioEngine.setPaused(true)
+        racePaused = false
+        raceReady = false
+        latestHud = RaceHudSnapshot()
+        sceneManager.switchSceneSyncOnGlThread(
+            nextFactory = {
+                ShowroomRenderer(initialConfig = currentConfig(), autoWarmup = false).apply {
+                    applyCameraPreset(camPresets[camIdx])
+                }
+            },
+            onProgress = { progress, text ->
+                raceLoadProgress = progress
+                raceLoadText = text
+                renderLoadingFrame(progress, text)
+            }
+        )
+        screen = AppScreen.SHOWROOM
+    }
+
     fun startRace() {
-        raceRenderer?.release()
-        raceLoadProgress = 0.08f
-        raceLoadText = "PREPARANDO PISTA E VEICULOS..."
+        raceLoadProgress = 0.05f
+        raceLoadText = "LIBERANDO SHOWROOM..."
         raceReady = false
         racePaused = false
         latestHud = RaceHudSnapshot(isCombatMode = raceModes[modeIdx] == RaceMode.COMBAT_ROAD)
+        renderLoadingFrame(raceLoadProgress, raceLoadText)
+
+        sceneManager.switchSceneSyncOnGlThread(
+            nextFactory = {
+                RaceRenderer(
+                    playerBuild = currentConfig(),
+                    totalLaps = 3,
+                    raceMode = raceModes[modeIdx],
+                    onHudSnapshot = { snap -> latestHud = snap },
+                    onAudioTick = { snap, shiftSeq, colSeq, colInt ->
+                        audioEngine.update(snap, shiftSeq, colSeq, colInt)
+                    },
+                    autoWarmup = false
+                )
+            },
+            onProgress = { progress, text ->
+                raceLoadProgress = progress
+                raceLoadText = text
+                renderLoadingFrame(progress, text)
+            }
+        )
+        raceReady = true
         audioEngine.resetTracking()
         audioEngine.start()
         audioEngine.setPaused(false)
-
-        val renderer = RaceRenderer(
-            playerBuild = currentConfig(),
-            totalLaps = 3,
-            raceMode = raceModes[modeIdx],
-            onHudSnapshot = { snap -> latestHud = snap },
-            onAudioTick = { snap, shiftSeq, colSeq, colInt ->
-                audioEngine.update(snap, shiftSeq, colSeq, colInt)
-            },
-            onLoadingProgress = { progress, text, ready ->
-                raceLoadProgress = progress
-                raceLoadText = text
-                if (ready) raceReady = true
-            }
-        )
-        renderer.onSurfaceCreated(null, null)
-        renderer.onSurfaceChanged(null, fbWidth, fbHeight)
-        raceRenderer = renderer
         screen = AppScreen.RACE
     }
 
     fun returnToShowroom() {
-        raceRenderer?.release()
-        raceRenderer = null
-        audioEngine.setPaused(true)
-        racePaused = false
-        screen = AppScreen.SHOWROOM
-        showroomRenderer.onSurfaceCreated(null, null)
-        showroomRenderer.onSurfaceChanged(null, fbWidth, fbHeight)
+        enterShowroom()
     }
+
+    enterShowroom()
 
     // Mouse orbit & zoom for the 3D Showroom
     var dragging = false
@@ -174,8 +214,7 @@ fun main() {
     GLFW.glfwSetFramebufferSizeCallback(window) { _, w, h ->
         fbWidth = w.coerceAtLeast(1)
         fbHeight = h.coerceAtLeast(1)
-        showroomRenderer.onSurfaceChanged(null, fbWidth, fbHeight)
-        raceRenderer?.onSurfaceChanged(null, fbWidth, fbHeight)
+        sceneManager.onViewportChanged(fbWidth, fbHeight)
     }
 
     GLFW.glfwSetMouseButtonCallback(window) { _, button, action, _ ->
@@ -192,14 +231,14 @@ fun main() {
             val dx = (x - lastMouseX).toFloat()
             val dy = (y - lastMouseY).toFloat()
             lastMouseX = x; lastMouseY = y
-            showroomRenderer.onOrbitDrag(dx, dy)
+            activeShowroom()?.onOrbitDrag(dx, dy)
         }
     }
 
     GLFW.glfwSetScrollCallback(window) { _, _, yOffset ->
         if (screen == AppScreen.SHOWROOM) {
             val factor = 1.12f.pow(yOffset.toFloat())
-            showroomRenderer.onZoom(factor)
+            activeShowroom()?.onZoom(factor)
         }
     }
 
@@ -212,6 +251,7 @@ fun main() {
         }
 
         if (screen == AppScreen.SHOWROOM) {
+            val sr = activeShowroom()
             when (key) {
                 GLFW.GLFW_KEY_ESCAPE -> GLFW.glfwSetWindowShouldClose(window, true)
                 GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> startRace()
@@ -220,47 +260,47 @@ fun main() {
                     paintIdx = cars[carIdx].defaultPaintIndex
                     rimIdx = rims.indexOf(cars[carIdx].defaultRim).coerceAtLeast(0)
                     spoilerIdx = spoilers.indexOf(cars[carIdx].defaultSpoiler).coerceAtLeast(0)
-                    showroomRenderer.updateCarConfig(currentConfig())
+                    sr?.updateCarConfig(currentConfig())
                 }
                 GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_A -> {
                     carIdx = (carIdx - 1 + cars.size) % cars.size
                     paintIdx = cars[carIdx].defaultPaintIndex
                     rimIdx = rims.indexOf(cars[carIdx].defaultRim).coerceAtLeast(0)
                     spoilerIdx = spoilers.indexOf(cars[carIdx].defaultSpoiler).coerceAtLeast(0)
-                    showroomRenderer.updateCarConfig(currentConfig())
+                    sr?.updateCarConfig(currentConfig())
                 }
                 GLFW.GLFW_KEY_P -> {
                     paintIdx = (paintIdx + 1) % SHOWROOM_PAINTS.size
-                    showroomRenderer.updateCarConfig(currentConfig())
+                    sr?.updateCarConfig(currentConfig())
                 }
                 GLFW.GLFW_KEY_W -> {
                     rimIdx = (rimIdx + 1) % rims.size
-                    showroomRenderer.updateCarConfig(currentConfig())
+                    sr?.updateCarConfig(currentConfig())
                 }
                 GLFW.GLFW_KEY_S -> {
                     spoilerIdx = (spoilerIdx + 1) % spoilers.size
-                    showroomRenderer.updateCarConfig(currentConfig())
+                    sr?.updateCarConfig(currentConfig())
                 }
                 GLFW.GLFW_KEY_L -> {
                     lightIdx = (lightIdx + 1) % lights.size
-                    showroomRenderer.updateCarConfig(currentConfig())
+                    sr?.updateCarConfig(currentConfig())
                 }
                 GLFW.GLFW_KEY_C -> {
                     camIdx = (camIdx + 1) % camPresets.size
-                    showroomRenderer.applyCameraPreset(camPresets[camIdx])
+                    sr?.applyCameraPreset(camPresets[camIdx])
                 }
                 GLFW.GLFW_KEY_M -> {
                     modeIdx = (modeIdx + 1) % raceModes.size
                 }
                 GLFW.GLFW_KEY_O -> {
-                    showroomRenderer.autoOrbit = !showroomRenderer.autoOrbit
+                    if (sr != null) sr.autoOrbit = !sr.autoOrbit
                 }
                 GLFW.GLFW_KEY_R -> {
-                    showroomRenderer.triggerRev()
+                    sr?.triggerRev()
                 }
             }
         } else {
-            val renderer = raceRenderer ?: return@glfwSetKeyCallback
+            val renderer = activeRace() ?: return@glfwSetKeyCallback
             when (key) {
                 GLFW.GLFW_KEY_P -> {
                     racePaused = !racePaused
@@ -308,22 +348,27 @@ fun main() {
     }
 
     GLFW.glfwShowWindow(window)
+    var lastFrameNanos = System.nanoTime()
 
     while (!GLFW.glfwWindowShouldClose(window)) {
         GLFW.glfwPollEvents()
+        val now = System.nanoTime()
+        val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
+        lastFrameNanos = now
 
         if (screen == AppScreen.SHOWROOM) {
-            showroomRenderer.onDrawFrame(null)
+            val sr = activeShowroom()
+            sceneManager.updateAndRender(dt)
             hudOverlay.drawShowroomHud(
                 width = fbWidth,
                 height = fbHeight,
                 config = currentConfig(),
                 raceMode = raceModes[modeIdx],
                 cameraPreset = camPresets[camIdx],
-                autoOrbit = showroomRenderer.autoOrbit
+                autoOrbit = sr?.autoOrbit ?: true
             )
         } else {
-            val renderer = raceRenderer
+            val renderer = activeRace()
             if (renderer != null) {
                 val left = isPressed(window, GLFW.GLFW_KEY_LEFT) || isPressed(window, GLFW.GLFW_KEY_A)
                 val right = isPressed(window, GLFW.GLFW_KEY_RIGHT) || isPressed(window, GLFW.GLFW_KEY_D)
@@ -347,7 +392,7 @@ fun main() {
                         inputSource = ActiveInputSource.KEYBOARD
                     )
                 )
-                renderer.onDrawFrame(null)
+                sceneManager.updateAndRender(dt)
                 hudOverlay.drawRaceHud(
                     width = fbWidth,
                     height = fbHeight,
@@ -363,7 +408,7 @@ fun main() {
         GLFW.glfwSwapBuffers(window)
     }
 
-    raceRenderer?.release()
+    sceneManager.activeScene?.dispose()
     audioEngine.release()
     Callbacks.glfwFreeCallbacks(window)
     GLFW.glfwDestroyWindow(window)

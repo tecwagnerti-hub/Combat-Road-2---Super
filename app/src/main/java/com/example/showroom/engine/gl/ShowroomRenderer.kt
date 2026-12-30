@@ -11,6 +11,7 @@ import com.example.showroom.engine.geometry.GeneratedGarageMeshes
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.GarageLightingPreset
+import com.example.showroom.engine.scene.GameScene
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -30,8 +31,9 @@ import kotlin.math.sin
  *  7. Render the industrial garage structure & glowing overhead LED light bars.
  */
 class ShowroomRenderer(
-    initialConfig: CarBuildConfig = CarBuildConfig()
-) : GLSurfaceView.Renderer {
+    initialConfig: CarBuildConfig = CarBuildConfig(),
+    private val autoWarmup: Boolean = true
+) : GLSurfaceView.Renderer, GameScene {
 
     private val shader = ShaderProgram()
 
@@ -66,11 +68,17 @@ class ShowroomRenderer(
     private var garageStructureBuffer: GlMeshBuffer? = null
     private var garageEmissiveBuffer: GlMeshBuffer? = null
 
+    @Volatile private var disposed: Boolean = false
+    private var pendingUpdateApplied: Boolean = false
+
     init {
-        startWarmupIfNeeded(initialConfig, initialConfig.lighting)
+        if (autoWarmup) {
+            startWarmupIfNeeded(initialConfig, initialConfig.lighting)
+        }
     }
 
     private fun startWarmupIfNeeded(carCfg: CarBuildConfig, lightingCfg: GarageLightingPreset) {
+        if (disposed) return
         if (prebuiltCarMeshes != null && prebuiltGarageMeshes != null) return
         if (!warmupRunning.compareAndSet(false, true)) return
         Thread {
@@ -159,12 +167,42 @@ class ShowroomRenderer(
         wheelSpinSpeed = 16.0f
     }
 
-    // --- GLSurfaceView.Renderer lifecycle ---
+    // --- GameScene lifecycle (strictly isolated Showroom scene) ---
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+    override fun load(onProgress: (Float) -> Unit) {
+        if (disposed) return
+        onProgress(0.10f)
+        if (prebuiltCarMeshes == null) {
+            prebuiltCarMeshes = CarMeshGenerator.generate(activeConfig)
+        }
+        onProgress(0.50f)
+        if (disposed) {
+            prebuiltCarMeshes = null
+            return
+        }
+        if (prebuiltGarageMeshes == null) {
+            prebuiltGarageMeshes = GarageMeshGenerator.generate(activeLighting)
+        }
+        onProgress(0.95f)
+        if (disposed) {
+            prebuiltCarMeshes = null
+            prebuiltGarageMeshes = null
+            return
+        }
+        onProgress(1.0f)
+    }
+
+    override fun onViewportChanged(width: Int, height: Int) {
+        val safeH = if (height <= 0) 1 else height
+        aspectRatio = width.toFloat() / safeH.toFloat()
+        GLES20.glViewport(0, 0, width, safeH)
+    }
+
+    override fun onGlContextReset() {
+        if (disposed) return
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
-        GLES20.glDisable(GLES20.GL_CULL_FACE) // Ensures watertight low-poly interior vents & arches
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
@@ -181,15 +219,55 @@ class ShowroomRenderer(
         startWarmupIfNeeded(activeConfig, activeLighting)
     }
 
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        val safeH = if (height <= 0) 1 else height
-        aspectRatio = width.toFloat() / safeH.toFloat()
-        GLES20.glViewport(0, 0, width, safeH)
+    override fun update(dt: Float) {
+        if (disposed) return
+        val clampedDt = dt.coerceIn(0.001f, 0.05f)
+        elapsedTime += clampedDt
+
+        // Smooth camera damping & cinematic showroom auto-orbit
+        if (autoOrbit) {
+            targetYaw += clampedDt * 7.5f
+        }
+        if (turntableSpin) {
+            carYawAngle += clampedDt * 4.2f
+        }
+        val damp = (1f - kotlin.math.exp(-clampedDt * 7.0)).toFloat()
+        currentYaw += (targetYaw - currentYaw) * damp
+        currentPitch += (targetPitch - currentPitch) * damp
+        currentDist += (targetDist - currentDist) * damp
+        currentTargetX += (targetX - currentTargetX) * damp
+        currentTargetY += (targetY - currentTargetY) * damp
+        currentTargetZ += (targetZ - currentTargetZ) * damp
+        currentFov += (targetFov - currentFov) * damp
+
+        // Engine rev decay (vibrating micro-chassis lift + wheel spin)
+        if (revIntensity > 0.001f) {
+            revIntensity = (revIntensity - clampedDt * 1.15f).coerceAtLeast(0f)
+        }
+        if (wheelSpinSpeed > 0.005f) {
+            wheelSpinAngle += wheelSpinSpeed * clampedDt * (180f / Math.PI.toFloat())
+            wheelSpinSpeed *= (1f - clampedDt * 1.4f).coerceAtLeast(0f)
+        }
+        pendingUpdateApplied = true
     }
 
-    override fun onDrawFrame(gl: GL10?) {
+    override fun render() {
+        if (disposed) return
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
         val bg = Color4.fromHex(activeLighting.skyHex)
         GLES20.glClearColor(bg.r, bg.g, bg.b, 1f)
+
+        // When invoked as a pre-loaded GameScene, compile shader & upload buffers immediately on first render
+        val hasPrebuiltReady = prebuiltCarMeshes != null && prebuiltGarageMeshes != null
+        if (!autoWarmup && initStage < 2) {
+            shader.compile()
+            initStage = 2
+        }
 
         // Stage 0: post an immediate cleared frame so SurfaceSyncGroup marks the surface ready well under 1000ms
         if (initStage == 0) {
@@ -208,18 +286,13 @@ class ShowroomRenderer(
             return
         }
 
-        val now = System.nanoTime()
-        val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-        lastFrameNanos = now
-        elapsedTime += dt
-
-        // Upload pre-built initial meshes when ready (or generate synchronously as fallback)
+        // Upload pre-built initial meshes when ready
         if (carBodyBuffer == null) {
             val readyCar = prebuiltCarMeshes
             if (readyCar != null) {
                 prebuiltCarMeshes = null
                 uploadCarMeshes(readyCar)
-            } else {
+            } else if (!hasPrebuiltReady) {
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
                 return
             }
@@ -229,7 +302,7 @@ class ShowroomRenderer(
             if (readyGarage != null) {
                 prebuiltGarageMeshes = null
                 uploadGarageMeshes(readyGarage)
-            } else {
+            } else if (!hasPrebuiltReady) {
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
                 return
             }
@@ -247,31 +320,13 @@ class ShowroomRenderer(
             rebuildGarageMeshes(it)
         }
 
-        // Smooth camera damping & cinematic showroom auto-orbit
-        if (autoOrbit) {
-            targetYaw += dt * 7.5f
+        if (!pendingUpdateApplied) {
+            val now = System.nanoTime()
+            val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            lastFrameNanos = now
+            update(dt)
         }
-        if (turntableSpin) {
-            carYawAngle += dt * 4.2f
-        }
-        val damp = (1f - kotlin.math.exp(-dt * 7.0)).toFloat()
-        currentYaw += (targetYaw - currentYaw) * damp
-        currentPitch += (targetPitch - currentPitch) * damp
-        currentDist += (targetDist - currentDist) * damp
-        currentTargetX += (targetX - currentTargetX) * damp
-        currentTargetY += (targetY - currentTargetY) * damp
-        currentTargetZ += (targetZ - currentTargetZ) * damp
-        currentFov += (targetFov - currentFov) * damp
-
-        // Engine rev decay (vibrating micro-chassis lift + wheel spin)
-        if (revIntensity > 0.001f) {
-            revIntensity = (revIntensity - dt * 1.15f).coerceAtLeast(0f)
-        }
-        if (wheelSpinSpeed > 0.005f) {
-            wheelSpinAngle += wheelSpinSpeed * dt * (180f / Math.PI.toFloat())
-            wheelSpinSpeed *= (1f - dt * 1.4f).coerceAtLeast(0f)
-        }
-
+        pendingUpdateApplied = false
         // Compute adaptive portrait framing so the car fills the screen generously in BOTH orientations!
         val effectiveDist = if (aspectRatio < 0.85f) {
             currentDist * (0.98f / aspectRatio.coerceAtLeast(0.45f)).coerceAtMost(1.42f)
@@ -391,6 +446,52 @@ class ShowroomRenderer(
         // 6. Draw hero vehicle chassis + spinning wheels + upright calipers
         Matrix.setIdentityM(reflMatrix, 0)
         drawVehicleAssembly(reflMatrix, revLift, revRoll)
+    }
+
+    /**
+     * MUST be called strictly on the OpenGL thread (via queueEvent).
+     * Deletes every VBO, shader program, VAO/texture state, and drops all heavy mesh references.
+     */
+    override fun dispose() {
+        disposed = true
+        carBodyBuffer?.release()
+        carWheelBuffer?.release()
+        carCaliperBuffer?.release()
+        carShadowBuffer?.release()
+        garageFloorBuffer?.release()
+        garageStructureBuffer?.release()
+        garageEmissiveBuffer?.release()
+        carBodyBuffer = null
+        carWheelBuffer = null
+        carCaliperBuffer = null
+        carShadowBuffer = null
+        garageFloorBuffer = null
+        garageStructureBuffer = null
+        garageEmissiveBuffer = null
+        shader.release()
+        GlMeshBuffer.cleanupGlPipeline()
+        prebuiltCarMeshes = null
+        prebuiltGarageMeshes = null
+        pendingCarConfig = null
+        pendingLighting = null
+        initStage = 0
+    }
+
+    // --- GLSurfaceView.Renderer compatibility wrappers ---
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = onGlContextReset()
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = onViewportChanged(width, height)
+
+    override fun onDrawFrame(gl: GL10?) {
+        if (disposed) return
+        val now = System.nanoTime()
+        val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        lastFrameNanos = now
+        if (initStage >= 2 && carBodyBuffer != null && garageFloorBuffer != null) {
+            update(dt)
+        }
+        render()
     }
 
     private fun drawVehicleAssembly(rootTransform: FloatArray, revLift: Float, revRoll: Float) {

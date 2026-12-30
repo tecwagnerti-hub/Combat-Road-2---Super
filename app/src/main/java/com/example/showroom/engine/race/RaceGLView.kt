@@ -48,6 +48,7 @@ class RaceGLView(
     @Volatile private var lastGunshotSeq = 0
     @Volatile private var lastShellshockSeq = 0
     @Volatile private var lastPickupSeq = 0
+    @Volatile private var lastRepairSeq = 0
     @Volatile private var lastScrapeHapticMs = 0L
 
     val raceRenderer = RaceRenderer(
@@ -72,6 +73,7 @@ class RaceGLView(
             }
             if (events.gunshotSeq != lastGunshotSeq) {
                 lastGunshotSeq = events.gunshotSeq
+                audioEngine.triggerGunshot(events.gunshotSeq)
                 haptics.triggerGunshot()
             }
             if (events.shellshockSeq != lastShellshockSeq) {
@@ -81,6 +83,10 @@ class RaceGLView(
             if (events.pickupSeq != lastPickupSeq) {
                 lastPickupSeq = events.pickupSeq
                 haptics.triggerPickup()
+            }
+            if (events.repairSeq != lastRepairSeq) {
+                lastRepairSeq = events.repairSeq
+                audioEngine.triggerRepair(events.repairSeq)
             }
             if (scrapeIntensity > 0.22f) {
                 val now = System.currentTimeMillis()
@@ -211,6 +217,7 @@ class RaceGLView(
         lastGunshotSeq = 0
         lastShellshockSeq = 0
         lastPickupSeq = 0
+        lastRepairSeq = 0
         raceRenderer.requestRestart()
         raceRenderer.isPaused = false
     }

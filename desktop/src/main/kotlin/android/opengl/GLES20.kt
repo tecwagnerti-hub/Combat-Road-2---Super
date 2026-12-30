@@ -63,8 +63,22 @@ object GLES20 {
     @JvmStatic
     fun glDeleteBuffers(n: Int, buffers: IntArray, offset: Int) {
         for (i in 0 until n) {
-            GL15.glDeleteBuffers(buffers[offset + i])
+            val id = buffers[offset + i]
+            if (id != 0) GL15.glDeleteBuffers(id)
         }
+    }
+
+    @JvmStatic
+    fun glDeleteTextures(n: Int, textures: IntArray, offset: Int) {
+        for (i in 0 until n) {
+            val id = textures[offset + i]
+            if (id != 0) GL11.glDeleteTextures(id)
+        }
+    }
+
+    @JvmStatic
+    fun glFinish() {
+        GL11.glFinish()
     }
 
     @JvmStatic

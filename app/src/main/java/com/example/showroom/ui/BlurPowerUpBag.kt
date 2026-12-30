@@ -488,12 +488,29 @@ private fun PowerUpIconGlyph(
                 drawPath(bolt, color = glyphColor)
             }
             PowerUpType.REPAIR -> {
-                val arm = w * 0.22f
-                val len = w * 0.36f
-                drawLine(haloColor.copy(alpha = 0.55f), Offset(cx, cy - len), Offset(cx, cy + len), strokeWidth = arm * 1.45f, cap = StrokeCap.Round)
-                drawLine(haloColor.copy(alpha = 0.55f), Offset(cx - len, cy), Offset(cx + len, cy), strokeWidth = arm * 1.45f, cap = StrokeCap.Round)
-                drawLine(glyphColor, Offset(cx, cy - len), Offset(cx, cy + len), strokeWidth = arm, cap = StrokeCap.Butt)
-                drawLine(glyphColor, Offset(cx - len, cy), Offset(cx + len, cy), strokeWidth = arm, cap = StrokeCap.Butt)
+                // Crisp diagonal open-end wrench (chave de boca) icon
+                val handleStart = Offset(w * 0.24f, h * 0.78f)
+                val handleEnd = Offset(w * 0.64f, h * 0.36f)
+                drawLine(haloColor.copy(alpha = 0.55f), handleStart, handleEnd, strokeWidth = w * 0.24f, cap = StrokeCap.Round)
+                drawLine(glyphColor, handleStart, handleEnd, strokeWidth = w * 0.13f, cap = StrokeCap.Round)
+
+                // Open C-shaped wrench jaw angled at upper-right
+                val jaw = Path().apply {
+                    moveTo(w * 0.56f, h * 0.22f)
+                    lineTo(w * 0.76f, h * 0.14f)
+                    lineTo(w * 0.88f, h * 0.26f)
+                    lineTo(w * 0.72f, h * 0.38f)
+                    lineTo(w * 0.82f, h * 0.44f)
+                    lineTo(w * 0.66f, h * 0.52f)
+                    lineTo(w * 0.52f, h * 0.38f)
+                    close()
+                }
+                drawPath(jaw, color = haloColor.copy(alpha = 0.55f), style = Stroke(width = w * 0.12f, join = StrokeJoin.Round))
+                drawPath(jaw, color = glyphColor)
+
+                // Subtle bottom pommel ring notch
+                drawCircle(color = glyphColor, radius = w * 0.085f, center = Offset(w * 0.22f, h * 0.78f))
+                drawCircle(color = haloColor.copy(alpha = 0.85f), radius = w * 0.036f, center = Offset(w * 0.22f, h * 0.78f))
             }
             PowerUpType.MACHINE_GUN -> {
                 for (dx in floatArrayOf(-0.24f, 0f, 0.24f)) {

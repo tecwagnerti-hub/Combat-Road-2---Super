@@ -16,6 +16,7 @@ import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
+import com.example.showroom.engine.scene.GameScene
 import java.util.Collections
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -80,6 +81,13 @@ private class GlCarBundle(meshes: GeneratedCarMeshes) {
     val wheel = GlMeshBuffer(meshes.wheelSpin)
     val caliper = GlMeshBuffer(meshes.caliper)
     val shadow = GlMeshBuffer(meshes.contactShadow)
+
+    fun release() {
+        body.release()
+        wheel.release()
+        caliper.release()
+        shadow.release()
+    }
 }
 
 /**
@@ -94,8 +102,9 @@ class RaceRenderer(
     private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
     private val onAudioTick: (RaceHudSnapshot, Int, Int, Float) -> Unit = { _, _, _, _ -> },
     private val onCombatEvents: (CombatEventState, Float) -> Unit = { _, _ -> },
-    private val onLoadingProgress: (Float, String, Boolean) -> Unit = { _, _, _ -> }
-) : GLSurfaceView.Renderer {
+    private val onLoadingProgress: (Float, String, Boolean) -> Unit = { _, _, _ -> },
+    private val autoWarmup: Boolean = true
+) : GLSurfaceView.Renderer, GameScene {
 
     private val shader = ShaderProgram()
     val track = InterlagosTrack()
@@ -130,6 +139,7 @@ class RaceRenderer(
     private var sparkShardBuffer: GlMeshBuffer? = null
     private var scratchDecalBuffer: GlMeshBuffer? = null
     private var mirrorMaskBuffer: GlMeshBuffer? = null
+    private var brakeGlowBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
     private val combatEffects = CombatEffects3D(playerBuild.paint.hex)
@@ -164,8 +174,14 @@ class RaceRenderer(
         )
     }
 
+    @Volatile private var disposed: Boolean = false
+    private var pendingUpdateApplied: Boolean = false
+    private var lastRawDt: Float = 1f / 60f
+
     init {
-        startWarmupIfNeeded()
+        if (autoWarmup) {
+            startWarmupIfNeeded()
+        }
     }
 
     private fun isInSplineWindow(idx: Int, centerChunk: Int, behind: Int, ahead: Int): Boolean {
@@ -203,7 +219,7 @@ class RaceRenderer(
     }
 
     private fun startWarmupIfNeeded() {
-        if (prebuiltAssets != null) return
+        if (disposed || prebuiltAssets != null) return
         if (!warmupRunning.compareAndSet(false, true)) return
         Thread {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -294,14 +310,65 @@ class RaceRenderer(
         chunkExecutor.shutdownNow()
     }
 
-    fun cycleCameraMode(): RaceCameraMode {
-        val all = RaceCameraMode.entries
-        val next = all[(all.indexOf(cameraMode) + 1) % all.size]
-        cameraMode = next
-        return next
+    // --- GameScene lifecycle (strictly isolated Race scene) ---
+
+    override fun load(onProgress: (Float) -> Unit) {
+        if (disposed) return
+        onProgress(0.05f)
+        if (prebuiltAssets != null) {
+            onProgress(1.0f)
+            return
+        }
+        val horizon = TrackMeshGenerator.generateHorizon(track)
+        if (disposed) return
+        onProgress(0.15f)
+
+        val startChunk = chunkIndexForProgress(physics.trackProgress)
+        val px = physics.position.x
+        val pz = physics.position.z
+        val indicesToBuild = ArrayList<Int>(12)
+        for (idx in 0 until TrackMeshGenerator.NUM_CHUNKS) {
+            if (shouldLoadChunk(idx, px, pz, startChunk)) {
+                indicesToBuild.add(idx)
+            }
+        }
+        val initialChunks = ArrayList<PreparedTrackChunk>(indicesToBuild.size)
+        val totalChunks = indicesToBuild.size.coerceAtLeast(1)
+        for ((i, idx) in indicesToBuild.withIndex()) {
+            if (disposed) return
+            initialChunks.add(prepareChunkOffThread(idx))
+            onProgress(0.15f + ((i + 1).toFloat() / totalChunks.toFloat()) * 0.53f)
+        }
+        if (disposed) return
+
+        val playerMeshes = CarMeshGenerator.generate(playerBuild)
+        onProgress(0.78f)
+        if (disposed) return
+
+        val rMeshes = ArrayList<GeneratedCarMeshes>(rivalBuilds.size)
+        val rivalCount = rivalBuilds.size.coerceAtLeast(1)
+        for ((i, build) in rivalBuilds.withIndex()) {
+            if (disposed) return
+            rMeshes.add(CarMeshGenerator.generate(build))
+            onProgress(0.78f + ((i + 1).toFloat() / rivalCount.toFloat()) * 0.18f)
+        }
+        if (disposed) return
+
+        prebuiltAssets = RacePrebuiltAssets(horizon, initialChunks, playerMeshes, rMeshes)
+        onProgress(1.0f)
     }
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+    override fun onViewportChanged(width: Int, height: Int) {
+        val safeW = if (width <= 0) 1 else width
+        val safeH = if (height <= 0) 1 else height
+        surfaceWidth = safeW
+        surfaceHeight = safeH
+        aspectRatio = safeW.toFloat() / safeH.toFloat()
+        GLES20.glViewport(0, 0, safeW, safeH)
+    }
+
+    override fun onGlContextReset() {
+        if (disposed) return
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
@@ -314,6 +381,7 @@ class RaceRenderer(
         sparkShardBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
+        brakeGlowBuffer = null
         playerCarBundle = null
         rivalBundles.clear()
         combatEffects.releaseReferences()
@@ -327,65 +395,10 @@ class RaceRenderer(
         startWarmupIfNeeded()
     }
 
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        val safeW = if (width <= 0) 1 else width
-        val safeH = if (height <= 0) 1 else height
-        surfaceWidth = safeW
-        surfaceHeight = safeH
-        aspectRatio = safeW.toFloat() / safeH.toFloat()
-        GLES20.glViewport(0, 0, safeW, safeH)
-    }
-
-    override fun onDrawFrame(gl: GL10?) {
-        GLES20.glClearColor(0.11f, 0.13f, 0.20f, 1f)
-        if (initStage == 0) {
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
-            onLoadingProgress(0.22f, "PREPARANDO MOTOR GRÁFICO...", false)
-            initStage = 1
-            lastFrameNanos = System.nanoTime()
-            return
-        }
-        if (initStage == 1) {
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
-            onLoadingProgress(0.46f, "COMPILANDO SHADERS...", false)
-            shader.compile()
-            initStage = 2
-            lastFrameNanos = System.nanoTime()
-            return
-        }
-        if (horizonBuffer == null) {
-            val ready = prebuiltAssets
-            if (ready == null) {
-                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
-                onLoadingProgress(0.68f, "GERANDO PISTA E VEÍCULOS...", false)
-                return
-            }
-            prebuiltAssets = null
-            onLoadingProgress(0.86f, "ENVIANDO TEXTURAS E MODELOS...", false)
-            horizonBuffer = GlMeshBuffer(ready.horizon.horizon)
-            skyDomeBuffer = GlMeshBuffer(ready.horizon.skyDome)
-            for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
-            for (prepared in ready.initialChunks) {
-                activeChunkSlots[prepared.index] = GlTrackChunk(prepared)
-            }
-            nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
-            sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
-            scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
-            mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
-            playerCarBundle = GlCarBundle(ready.playerMeshes)
-            rivalBundles.clear()
-            for (rMesh in ready.rivalMeshes) {
-                rivalBundles.add(GlCarBundle(rMesh))
-            }
-            // Optimize GPU memory: skip loading combat pickups/weapons when not in Combat Road!
-            combatEffects.initGl(enableCombatAssets = physics.isCombatMode)
-            onLoadingProgress(1.0f, "PRONTO!", true)
-            lastFrameNanos = System.nanoTime()
-        }
-
-        val now = System.nanoTime()
-        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
-        lastFrameNanos = now
+    override fun update(dt: Float) {
+        if (disposed) return
+        val rawDt = dt.coerceIn(0.001f, 0.055f)
+        lastRawDt = rawDt
         // Smooth camera delta slightly while feeding REAL elapsed time to physics so the clock never lags
         camDtSmoothed += (rawDt - camDtSmoothed) * 0.35f
         val camDt = camDtSmoothed.coerceIn(0.002f, 0.050f)
@@ -421,8 +434,150 @@ class RaceRenderer(
             updateSparks(physics.lastScaledDt)
         }
 
-        updateChunkStreaming()
         updateCamera(camDt)
+        pendingUpdateApplied = true
+    }
+
+    /**
+     * MUST be called strictly on the OpenGL thread (via queueEvent).
+     * Stops background chunk streaming, deletes all chunk VBOs, car bundles, combat effects,
+     * auxiliary buffers, shader program, and clears every heavy reference.
+     */
+    override fun dispose() {
+        disposed = true
+        chunkExecutor.shutdownNow()
+        pendingChunkUploads.clear()
+        inFlightChunks.clear()
+        pendingCombatActions.clear()
+
+        for (i in activeChunkSlots.indices) {
+            activeChunkSlots[i]?.release()
+            activeChunkSlots[i] = null
+        }
+        horizonBuffer?.release()
+        skyDomeBuffer?.release()
+        nitroFlameBuffer?.release()
+        sparkShardBuffer?.release()
+        scratchDecalBuffer?.release()
+        mirrorMaskBuffer?.release()
+        brakeGlowBuffer?.release()
+        horizonBuffer = null
+        skyDomeBuffer = null
+        nitroFlameBuffer = null
+        sparkShardBuffer = null
+        scratchDecalBuffer = null
+        mirrorMaskBuffer = null
+        brakeGlowBuffer = null
+
+        playerCarBundle?.release()
+        playerCarBundle = null
+        for (bundle in rivalBundles) {
+            bundle.release()
+        }
+        rivalBundles.clear()
+
+        combatEffects.dispose()
+        shader.release()
+        GlMeshBuffer.cleanupGlPipeline()
+
+        prebuiltAssets = null
+        initStage = 0
+    }
+
+    fun cycleCameraMode(): RaceCameraMode {
+        val all = RaceCameraMode.entries
+        val next = all[(all.indexOf(cameraMode) + 1) % all.size]
+        cameraMode = next
+        return next
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = onGlContextReset()
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = onViewportChanged(width, height)
+
+    override fun onDrawFrame(gl: GL10?) {
+        if (disposed) return
+        val now = System.nanoTime()
+        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
+        lastFrameNanos = now
+        if (initStage >= 2 && horizonBuffer != null) {
+            update(rawDt)
+        }
+        render()
+    }
+
+    override fun render() {
+        if (disposed) return
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        GLES20.glClearColor(0.11f, 0.13f, 0.20f, 1f)
+
+        // When activated as a pre-loaded GameScene, compile shader & upload immediately on first render
+        if (!autoWarmup && initStage < 2) {
+            shader.compile()
+            initStage = 2
+        }
+
+        if (initStage == 0) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            onLoadingProgress(0.22f, "PREPARANDO MOTOR GRÁFICO...", false)
+            initStage = 1
+            lastFrameNanos = System.nanoTime()
+            return
+        }
+        if (initStage == 1) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            onLoadingProgress(0.46f, "COMPILANDO SHADERS...", false)
+            shader.compile()
+            initStage = 2
+            lastFrameNanos = System.nanoTime()
+            return
+        }
+        if (horizonBuffer == null) {
+            val ready = prebuiltAssets
+            if (ready == null) {
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+                onLoadingProgress(0.68f, "GERANDO PISTA E VEÍCULOS...", false)
+                return
+            }
+            prebuiltAssets = null
+            onLoadingProgress(0.86f, "ENVIANDO TEXTURAS E MODELOS...", false)
+            horizonBuffer = GlMeshBuffer(ready.horizon.horizon)
+            skyDomeBuffer = GlMeshBuffer(ready.horizon.skyDome)
+            for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
+            for (prepared in ready.initialChunks) {
+                activeChunkSlots[prepared.index] = GlTrackChunk(prepared)
+            }
+            nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
+            sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
+            scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
+            mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
+            brakeGlowBuffer = GlMeshBuffer(buildBrakeGlowMesh())
+            playerCarBundle = GlCarBundle(ready.playerMeshes)
+            rivalBundles.clear()
+            for (rMesh in ready.rivalMeshes) {
+                rivalBundles.add(GlCarBundle(rMesh))
+            }
+            // Optimize GPU memory: skip loading combat pickups/weapons when not in Combat Road!
+            combatEffects.initGl(enableCombatAssets = physics.isCombatMode)
+            onLoadingProgress(1.0f, "PRONTO!", true)
+            lastFrameNanos = System.nanoTime()
+        }
+
+        if (!pendingUpdateApplied) {
+            val now = System.nanoTime()
+            val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
+            lastFrameNanos = now
+            update(rawDt)
+        }
+        val rawDt = lastRawDt
+        pendingUpdateApplied = false
+
+        updateChunkStreaming()
 
         Matrix.perspectiveM(projMatrix, 0, camFov, aspectRatio, 0.35f, 2800f)
         Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, camLook.x, camLook.y, camLook.z, 0f, 1f, 0f)
@@ -502,6 +657,7 @@ class RaceRenderer(
                 steerDeg = rival.steerVisualDeg,
                 wheelSpinDeg = rival.wheelSpinDeg,
                 showNitro = false,
+                isBraking = rival.isBraking,
                 useStencilShadow = nearCamera && rival.airY < 3.5f,
                 tumbleWheelsWithBody = rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f
             )
@@ -524,6 +680,7 @@ class RaceRenderer(
                     wheelSpinDeg = physics.wheelSpinDeg,
                     showNitro = physics.nitroActive && !physics.isCrashing,
                     showScratches = true,
+                    isBraking = physics.isBraking && !physics.isCrashing,
                     useStencilShadow = !physics.isCrashing || (pPos.y - physics.renderGroundY) < 4.5f,
                     tumbleWheelsWithBody = physics.isCrashing || physics.airY > 0.08f
                 )
@@ -748,6 +905,7 @@ class RaceRenderer(
     }
 
     private fun updateChunkStreaming() {
+        if (disposed || chunkExecutor.isShutdown) return
         val currentChunk = chunkIndexForProgress(physics.trackProgress)
         val px = physics.position.x
         val pz = physics.position.z
@@ -773,12 +931,20 @@ class RaceRenderer(
         // 3. Queue missing chunks inside the 3D load radius / forward spline window
         for (idx in 0 until TrackMeshGenerator.NUM_CHUNKS) {
             if (activeChunkSlots[idx] == null && shouldLoadChunk(idx, px, pz, currentChunk) && inFlightChunks.add(idx)) {
-                chunkExecutor.execute {
-                    try {
-                        pendingChunkUploads.offer(prepareChunkOffThread(idx))
-                    } catch (_: Throwable) {
-                        inFlightChunks.remove(idx)
+                try {
+                    chunkExecutor.execute {
+                        if (disposed) {
+                            inFlightChunks.remove(idx)
+                            return@execute
+                        }
+                        try {
+                            pendingChunkUploads.offer(prepareChunkOffThread(idx))
+                        } catch (_: Throwable) {
+                            inFlightChunks.remove(idx)
+                        }
                     }
+                } catch (_: Throwable) {
+                    inFlightChunks.remove(idx)
                 }
             }
         }
@@ -912,6 +1078,7 @@ class RaceRenderer(
         wheelSpinDeg: Float,
         showNitro: Boolean,
         showScratches: Boolean = false,
+        isBraking: Boolean = false,
         useStencilShadow: Boolean = true,
         tumbleWheelsWithBody: Boolean = false
     ) {
@@ -1009,7 +1176,25 @@ class RaceRenderer(
         Matrix.rotateM(baseCarMatrix, 0, rollDeg, 0f, 0f, 1f)
 
         uploadMatrices(baseCarMatrix)
+        if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 1f)
+        if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, if (isBraking) 1f else 0f)
         bundle.body.draw(shader)
+        if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 0f)
+        if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, 0f)
+
+        // Realistic glowing crimson LED brake-light halo behind rear bumper when braking
+        if (isBraking) {
+            brakeGlowBuffer?.let { bGlow ->
+                GLES20.glDepthMask(false)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, 0f, 0.72f, -2.38f)
+                uploadMatrices(modelMatrix)
+                bGlow.draw(shader)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(true)
+            }
+        }
 
         // 3. NFS-style glowing twin exhaust Nitro flames shooting straight backward along -Z
         if (showNitro) {
@@ -1063,17 +1248,37 @@ class RaceRenderer(
         }
     }.build()
 
+    private fun buildBrakeGlowMesh() = MeshBuilder().apply {
+        val coreCol = Color4.fromHex(0xFF4238, 0.58f)
+        val outerCol = Color4.fromHex(0xFF0B12, 0.0f)
+        val mat = VertexMaterial(0f, 0.1f, emissive = 3.8f, clearCoat = 0f)
+        val segs = 14
+        for (side in floatArrayOf(-0.62f, 0.62f)) {
+            val center = Vec3(side, 0f, 0f)
+            for (i in 0 until segs) {
+                val a0 = i * (PI.toFloat() * 2f / segs)
+                val a1 = (i + 1) * (PI.toFloat() * 2f / segs)
+                val rx = 0.42f
+                val ry = 0.24f
+                val p0 = Vec3(side + cos(a0) * rx, sin(a0) * ry, -0.02f)
+                val p1 = Vec3(side + cos(a1) * rx, sin(a1) * ry, -0.02f)
+                addTri(center, p0, p1, coreCol, mat)
+                addTri(center, p1, p0, outerCol, mat)
+            }
+        }
+    }.build()
+
     private fun buildSparkShardMesh() = MeshBuilder().apply {
-        val coreWhite = Color4.fromHex(0xFFFBE0)
-        val midGold = Color4.fromHex(0xFFC12E)
-        val tailOrange = Color4.fromHex(0xFF5A00)
-        val em = VertexMaterial(0f, 0.1f, emissive = 3.2f, clearCoat = 0f)
-        // Tapered glowing streak oriented along +Z (no raw cube!)
+        val coreWhite = Color4.fromHex(0xFFFFFF)
+        val midGold = Color4.fromHex(0xFFF6C2)
+        val tailOrange = Color4.fromHex(0xFFCC4D)
+        val em = VertexMaterial(0f, 0.08f, emissive = 4.6f, clearCoat = 0f)
+        // Brighter, hotter white-gold glowing streak oriented along +Z
         addLoft(
             rings = listOf(
-                listOf(Vec3(0f, 0.018f, 0.24f), Vec3(0.018f, 0f, 0.24f), Vec3(0f, -0.018f, 0.24f), Vec3(-0.018f, 0f, 0.24f)),
-                listOf(Vec3(0f, 0.012f, 0.02f), Vec3(0.012f, 0f, 0.02f), Vec3(0f, -0.012f, 0.02f), Vec3(-0.012f, 0f, 0.02f)),
-                listOf(Vec3(0f, 0.004f, -0.26f), Vec3(0.004f, 0f, -0.26f), Vec3(0f, -0.004f, -0.26f), Vec3(-0.004f, 0f, -0.26f))
+                listOf(Vec3(0f, 0.024f, 0.30f), Vec3(0.024f, 0f, 0.30f), Vec3(0f, -0.024f, 0.30f), Vec3(-0.024f, 0f, 0.30f)),
+                listOf(Vec3(0f, 0.015f, 0.02f), Vec3(0.015f, 0f, 0.02f), Vec3(0f, -0.015f, 0.02f), Vec3(-0.015f, 0f, 0.02f)),
+                listOf(Vec3(0f, 0.005f, -0.34f), Vec3(0.005f, 0f, -0.34f), Vec3(0f, -0.005f, -0.34f), Vec3(-0.005f, 0f, -0.34f))
             ),
             color = midGold,
             material = em,
@@ -1265,7 +1470,12 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         val speedNorm = (physics.speedMs / 92f).coerceIn(0f, 1.35f)
         val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
+        val carPos = physics.renderPosition
         GLES20.glUniform1f(shader.uSpeedNorm, speedNorm)
+        if (shader.uCarPos >= 0) GLES20.glUniform3f(shader.uCarPos, carPos.x, carPos.y, carPos.z)
+        if (shader.uSpeed >= 0) GLES20.glUniform1f(shader.uSpeed, physics.speedMs)
+        if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 0f)
+        if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, 0f)
         GLES20.glUniform2f(shader.uCarForward, sin(yawRad), cos(yawRad))
         GLES20.glUniform1f(shader.uTime, elapsedTime)
         GLES20.glUniform1f(shader.uRevIntensity, if (physics.nitroActive) 0.9f else 0f)

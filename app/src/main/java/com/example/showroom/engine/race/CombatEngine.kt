@@ -199,8 +199,9 @@ class CombatEngine(
         when (slot.type) {
             PowerUpType.REPAIR -> {
                 onRepairPlayer()
-                spawnExplosion(ExplosionKind.REPAIR_GREEN, playerPos + Vec3(0f, 0.7f, 0f), 4.6f, 0.72f)
-                showToast("REPARO 100%!", 1.4f)
+                // Soft refreshing cool mist/sparkle burst around the car (no giant opaque green ball!)
+                spawnSmokeBurst(playerPos + Vec3(0f, 0.75f, 0f), 8, includeFire = false)
+                showToast("REPARO 100%!", 1.3f)
                 events.repairSeq++
                 bagSlots[selectedSlotIndex] = null
                 autoSelectNextOccupied()
@@ -208,7 +209,7 @@ class CombatEngine(
             }
             PowerUpType.SHELLSHOCK -> {
                 deployShellshock(ownerIndex = -1, center = playerPos + Vec3(0f, 0.85f, 0f))
-                showToast("SHELLSHOCK!", 1.3f)
+                showToast("SHELLSHOCK!", 1.15f)
                 onRecoilShake(0.45f)
                 bagSlots[selectedSlotIndex] = null
                 autoSelectNextOccupied()
@@ -226,17 +227,18 @@ class CombatEngine(
                     fwdX = fwdX,
                     fwdZ = fwdZ
                 )
-                showToast(if (isForward) "MINA +150m" else "MINA ARMADA", 1.25f)
-                onRecoilShake(0.22f)
+                showToast(if (isForward) "MINA LANÇADA!" else "MINA ARMADA", 1.2f)
+                onRecoilShake(if (isForward) 0.28f else 0.16f)
                 bagSlots[selectedSlotIndex] = null
                 autoSelectNextOccupied()
                 return true
             }
             PowerUpType.OIL_SLICK -> {
+                // Oil slick ALWAYS drops right behind the car that deployed it!
                 spawnHazard(
                     kind = HazardKind.OIL_SLICK,
                     ownerIndex = -1,
-                    isForward = isForward,
+                    isForward = false,
                     originPos = playerPos,
                     originGroundY = playerGroundY,
                     originProgress = playerProgress,
@@ -244,8 +246,8 @@ class CombatEngine(
                     fwdX = fwdX,
                     fwdZ = fwdZ
                 )
-                showToast(if (isForward) "ÓLEO +150m" else "ÓLEO NA PISTA", 1.25f)
-                onRecoilShake(0.16f)
+                showToast("ÓLEO NA PISTA", 1.2f)
+                onRecoilShake(0.14f)
                 bagSlots[selectedSlotIndex] = null
                 autoSelectNextOccupied()
                 return true
@@ -357,36 +359,26 @@ class CombatEngine(
         isForward: Boolean,
         originPos: Vec3,
         originGroundY: Float,
-        originProgress: Float,
-        originLat: Float,
+        @Suppress("UNUSED_PARAMETER") originProgress: Float,
+        @Suppress("UNUSED_PARAMETER") originLat: Float,
         fwdX: Float,
         fwdZ: Float
     ) {
-        val dropStart = Vec3(
-            originPos.x + fwdX * (if (isForward) 3.0f else -3.6f),
-            originGroundY + (if (isForward) 1.0f else 0.14f),
-            originPos.z + fwdZ * (if (isForward) 3.0f else -3.6f)
-        )
-        val dropTarget: Vec3
-        val targetGroundY: Float
-        val lobDur: Float
-        if (isForward) {
-            val aheadProg = (originProgress + 150f / track.totalLength) % 1f
-            track.sampleInto(aheadProg, tempSample)
-            val clampedLat = originLat.coerceIn(-tempSample.halfWidth + 1.8f, tempSample.halfWidth - 1.8f)
-            targetGroundY = tempSample.posY + clampedLat * sin(tempSample.bankingRad)
-            dropTarget = Vec3(
-                tempSample.posX + tempSample.rightX * clampedLat,
-                targetGroundY + (if (kind == HazardKind.MINE) 0.16f else 0.06f),
-                tempSample.posZ + tempSample.rightZ * clampedLat
+        val shootForward = (kind == HazardKind.MINE && isForward)
+        val dropStart = if (shootForward) {
+            Vec3(
+                originPos.x + fwdX * 3.1f,
+                originGroundY + 0.62f,
+                originPos.z + fwdZ * 3.1f
             )
-            lobDur = 0.72f
         } else {
-            dropTarget = Vec3(dropStart.x, originGroundY + (if (kind == HazardKind.MINE) 0.16f else 0.06f), dropStart.z)
-            targetGroundY = originGroundY
-            lobDur = 0f
+            Vec3(
+                originPos.x - fwdX * 3.2f,
+                originGroundY + (if (kind == HazardKind.MINE) 0.36f else 0.06f),
+                originPos.z - fwdZ * 3.2f
+            )
         }
-
+        val shotSpeed = 82f // Fast straight projectile shot over 50m (~0.61s)
         val maxLife = if (kind == HazardKind.OIL_SLICK) 16.0f else 32.0f
         hazards.add(
             ActiveHazard(
@@ -394,12 +386,17 @@ class CombatEngine(
                 kind = kind,
                 ownerIndex = ownerIndex,
                 position = dropStart,
-                groundY = targetGroundY,
+                groundY = originGroundY,
                 startPos = dropStart,
-                targetPos = dropTarget,
-                lobTimer = lobDur,
-                lobDuration = lobDur,
-                armTimer = if (lobDur > 0f) lobDur + 0.12f else 0.35f,
+                targetPos = dropStart,
+                lobTimer = 0f,
+                lobDuration = 0f,
+                isForwardShot = shootForward,
+                travelDist = 0f,
+                maxTravelDist = 50f,
+                velX = if (shootForward) fwdX * shotSpeed else 0f,
+                velZ = if (shootForward) fwdZ * shotSpeed else 0f,
+                armTimer = if (shootForward) 0f else 0.30f,
                 lifeTimer = maxLife,
                 maxLife = maxLife
             )
@@ -569,7 +566,7 @@ class CombatEngine(
         onPlayerBoltHit: (impactPos: Vec3) -> Unit,
         onPlayerBulletHit: (impactPos: Vec3) -> Unit,
         onPlayerShellshockHit: (pushX: Float, pushZ: Float) -> Unit,
-        onRivalHit: (rival: AiRivalState, damage: Float, launchVelY: Float, spinSec: Float, hitPos: Vec3, isExplosive: Boolean) -> Unit,
+        onRivalHit: (rival: AiRivalState, damage: Float, launchVelY: Float, spinSec: Float, hitPos: Vec3, isExplosive: Boolean, pushX: Float, pushZ: Float) -> Unit,
         onRivalOilHit: (rival: AiRivalState) -> Unit
     ) {
         if (events.toastTimer > 0f) events.toastTimer = (events.toastTimer - dt).coerceAtLeast(0f)
@@ -629,10 +626,28 @@ class CombatEngine(
                 hIter.remove()
                 continue
             }
-            if (h.lobTimer > 0f) {
+            if (h.kind == HazardKind.MINE && h.isForwardShot) {
+                // Straight-shot forward mine travels up to 50m like a projectile, staying flush to road contour
+                val stepX = h.velX * dt
+                val stepZ = h.velZ * dt
+                val nextX = h.position.x + stepX
+                val nextZ = h.position.z + stepZ
+                val proj = track.project(Vec3(nextX, h.groundY, nextZ))
+                h.travelDist += sqrt(stepX * stepX + stepZ * stepZ)
+                h.groundY = proj.groundY
+                val hoverY = if (h.travelDist < h.maxTravelDist) 0.62f else 0.42f
+                h.position = Vec3(nextX, proj.groundY + hoverY, nextZ)
+                if (h.travelDist >= h.maxTravelDist) {
+                    // No target hit within 50m: land & arm on the asphalt!
+                    h.isForwardShot = false
+                    h.velX = 0f
+                    h.velZ = 0f
+                    h.armTimer = 0.08f
+                }
+            } else if (h.lobTimer > 0f) {
                 h.lobTimer = (h.lobTimer - dt).coerceAtLeast(0f)
                 val t = 1f - (h.lobTimer / h.lobDuration.coerceAtLeast(0.01f))
-                val arcH = sin(t * PI.toFloat()) * 11.5f
+                val arcH = sin(t * PI.toFloat()) * 4.5f
                 h.position = Vec3(
                     h.startPos.x + (h.targetPos.x - h.startPos.x) * t,
                     h.startPos.y + (h.targetPos.y - h.startPos.y) * t + arcH,
@@ -650,14 +665,15 @@ class CombatEngine(
             }
 
             if (h.kind == HazardKind.MINE) {
-                // Single-target armed mine check: player
-                if (!playerIntangible && (h.ownerIndex != -1 || h.lifeTimer < h.maxLife - 0.8f)) {
+                val hitRadius = if (h.isForwardShot) 3.1f else 2.85f
+                // Single-target armed/projectile mine check: player
+                if (!playerIntangible && (h.ownerIndex != -1 || (!h.isForwardShot && h.lifeTimer < h.maxLife - 0.8f))) {
                     val dx = playerPos.x - h.position.x
                     val dz = playerPos.z - h.position.z
-                    if (dx * dx + dz * dz < 2.8f * 2.8f) {
+                    if (dx * dx + dz * dz < hitRadius * hitRadius) {
                         h.active = false
-                        spawnExplosion(ExplosionKind.FIREBALL, h.position + Vec3(0f, 0.8f, 0f), 7.5f, 0.72f)
-                        spawnDebrisBurst(h.position, 0f, 0f, 16, 1.15f)
+                        spawnExplosion(ExplosionKind.FIREBALL, h.position + Vec3(0f, 0.7f, 0f), 7.8f, 0.68f)
+                        spawnDebrisBurst(h.position, h.velX * 0.25f, h.velZ * 0.25f, 16, 1.15f)
                         spawnSmokeBurst(h.position, 12, includeFire = true)
                         onPlayerMineHit(h.position, playerSpeedMs)
                         hIter.remove()
@@ -669,17 +685,17 @@ class CombatEngine(
                 for (rIdx in rivals.indices) {
                     val r = rivals[rIdx]
                     if (r.respawnTimer > 0f) continue
-                    if (h.ownerIndex == rIdx && h.lifeTimer > h.maxLife - 1.0f) continue
+                    if (h.ownerIndex == rIdx && (h.isForwardShot || h.lifeTimer > h.maxLife - 1.0f)) continue
                     val dx = r.position.x - h.position.x
                     val dz = r.position.z - h.position.z
-                    if (dx * dx + dz * dz < 2.9f * 2.9f) {
+                    if (dx * dx + dz * dz < hitRadius * hitRadius) {
                         h.active = false
                         consumed = true
-                        spawnExplosion(ExplosionKind.FIREBALL, h.position + Vec3(0f, 0.8f, 0f), 7.5f, 0.72f)
-                        spawnDebrisBurst(h.position, 0f, 0f, 14, 1.0f)
+                        spawnExplosion(ExplosionKind.FIREBALL, h.position + Vec3(0f, 0.7f, 0f), 7.8f, 0.68f)
+                        spawnDebrisBurst(h.position, h.velX * 0.25f, h.velZ * 0.25f, 14, 1.0f)
                         spawnSmokeBurst(h.position, 10, includeFire = true)
                         val launch = (3.8f + (r.speedMs / 65f) * 6.5f).coerceIn(3.8f, 10.5f)
-                        onRivalHit(r, 42f, launch, 1.4f, h.position, true)
+                        onRivalHit(r, 42f, launch, 1.35f, h.position, true, h.velX * 0.16f, h.velZ * 0.16f)
                         break
                     }
                 }
@@ -867,12 +883,17 @@ class CombatEngine(
                     pr.active = false
                     hitCar = true
                     if (pr.kind == ProjectileKind.ENERGY_BOLT) {
-                        spawnExplosion(ExplosionKind.CYAN_ENERGY, pr.position, 5.8f, 0.58f)
-                        spawnDebrisBurst(pr.position, pr.velX * 0.2f, pr.velZ * 0.2f, 10, 0.9f)
-                        onRivalHit(r, 34f, 4.8f, 1.0f, pr.position, true)
+                        spawnExplosion(ExplosionKind.CYAN_ENERGY, pr.position, 6.2f, 0.50f)
+                        spawnDebrisBurst(pr.position, pr.velX * 0.22f, pr.velZ * 0.22f, 12, 0.95f)
+                        onRivalHit(r, 36f, 4.8f, 1.15f, pr.position, true, pr.velX * 0.14f, pr.velZ * 0.14f)
                     } else {
-                        spawnExplosion(ExplosionKind.IMPACT_FLASH, pr.position, 2.4f, 0.25f)
-                        onRivalHit(r, 15f, 0.8f, 0.35f, pr.position, false)
+                        spawnExplosion(ExplosionKind.IMPACT_FLASH, pr.position, 2.2f, 0.22f)
+                        // Machine gun destabilizes the hit target noticeably!
+                        val dLen = sqrt(pr.velX * pr.velX + pr.velZ * pr.velZ).coerceAtLeast(1f)
+                        val sideSign = if ((pr.id % 2) == 0) 1f else -1f
+                        val pushLatX = (-pr.velZ / dLen) * sideSign * 7.5f
+                        val pushLatZ = (pr.velX / dLen) * sideSign * 7.5f
+                        onRivalHit(r, 15f, 1.1f, 0.72f, pr.position, false, pushLatX, pushLatZ)
                     }
                     break
                 }
@@ -922,7 +943,7 @@ class CombatEngine(
                     spawnExplosion(ExplosionKind.PURPLE_DISARM, pr.position, 2.6f, 0.35f)
                 }
             }
-            // Blast nearby rivals outward!
+            // Blast nearby rivals outward forcefully & deal AoE damage!
             for (rIdx in rivals.indices) {
                 if (sw.ownerIndex == rIdx) continue
                 val bit = 1 shl rIdx
@@ -933,11 +954,13 @@ class CombatEngine(
                 val dz = r.position.z - sw.center.z
                 if (dx * dx + dz * dz <= rSq) {
                     sw.hitMask = sw.hitMask or bit
-                    spawnExplosion(ExplosionKind.PURPLE_DISARM, r.position + Vec3(0f, 0.8f, 0f), 3.6f, 0.42f)
-                    onRivalHit(r, 22f, 2.6f, 0.85f, r.position, false)
+                    val d = sqrt(dx * dx + dz * dz).coerceAtLeast(0.1f)
+                    val pushSpeed = 30f
+                    spawnExplosion(ExplosionKind.PURPLE_DISARM, r.position + Vec3(0f, 0.8f, 0f), 3.4f, 0.36f)
+                    onRivalHit(r, 36f, 3.8f, 1.15f, r.position, false, (dx / d) * pushSpeed, (dz / d) * pushSpeed)
                 }
             }
-            // Blast player if rival fired Shellshock
+            // Blast player forcefully if rival fired Shellshock
             val pBit = 1 shl 10
             if (sw.ownerIndex != -1 && !playerIntangible && (sw.hitMask and pBit) == 0) {
                 val dx = playerPos.x - sw.center.x
@@ -945,7 +968,7 @@ class CombatEngine(
                 if (dx * dx + dz * dz <= rSq) {
                     sw.hitMask = sw.hitMask or pBit
                     val d = sqrt(dx * dx + dz * dz).coerceAtLeast(0.1f)
-                    onPlayerShellshockHit((dx / d) * 18f, (dz / d) * 18f)
+                    onPlayerShellshockHit((dx / d) * 28f, (dz / d) * 28f)
                 }
             }
         }

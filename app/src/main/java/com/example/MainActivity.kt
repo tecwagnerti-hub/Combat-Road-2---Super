@@ -15,7 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.example.showroom.engine.race.RaceGLView
+import com.example.showroom.engine.scene.GameHostGLView
 import com.example.showroom.ui.ShowroomScreen
 import com.example.showroom.ui.UpdateDialogOverlay
 import com.example.showroom.update.AppUpdateManager
@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    private var activeRaceView: RaceGLView? = null
+    private var activeGameView: GameHostGLView? = null
     private lateinit var updateManager: AppUpdateManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,8 +46,8 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ShowroomScreen(
-                        onActiveRaceViewChanged = { view ->
-                            activeRaceView = view
+                        onActiveGameViewChanged = { view ->
+                            activeGameView = view
                         }
                     )
                     UpdateDialogOverlay(
@@ -78,11 +78,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val raceView = activeRaceView
-        if (raceView != null) {
+        val gameView = activeGameView
+        if (gameView != null && gameView.isRaceSceneActive) {
             val handled = when (event.action) {
-                KeyEvent.ACTION_DOWN -> raceView.handleRaceKeyDown(event.keyCode, event)
-                KeyEvent.ACTION_UP -> raceView.handleRaceKeyUp(event.keyCode)
+                KeyEvent.ACTION_DOWN -> gameView.handleRaceKeyDown(event.keyCode, event)
+                KeyEvent.ACTION_UP -> gameView.handleRaceKeyUp(event.keyCode)
                 else -> false
             }
             if (handled) return true
@@ -91,8 +91,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        val raceView = activeRaceView
-        if (raceView != null && raceView.handleRaceJoystickMotion(ev)) {
+        val gameView = activeGameView
+        if (gameView != null && gameView.isRaceSceneActive && gameView.handleRaceJoystickMotion(ev)) {
             return true
         }
         return super.dispatchGenericMotionEvent(ev)

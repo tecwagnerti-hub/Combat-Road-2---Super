@@ -47,6 +47,11 @@ class ActiveHazard(
     var targetPos: Vec3 = position,
     var lobTimer: Float = 0f,
     var lobDuration: Float = 0f,
+    var isForwardShot: Boolean = false,
+    var travelDist: Float = 0f,
+    var maxTravelDist: Float = 50f,
+    var velX: Float = 0f,
+    var velZ: Float = 0f,
     var armTimer: Float = 0.35f,
     var lifeTimer: Float = 16f, // Oil dries in 16s; mine stays up to 28s
     var maxLife: Float = 16f,
@@ -77,10 +82,10 @@ class ActiveShockwave(
     val id: Int,
     val ownerIndex: Int,
     var center: Vec3,
-    var radius: Float = 1.2f,
-    val maxRadius: Float = 18.5f,
-    var lifeTimer: Float = 0.85f,
-    val maxLife: Float = 0.85f,
+    var radius: Float = 1.0f,
+    val maxRadius: Float = 8.2f,
+    var lifeTimer: Float = 0.42f,
+    val maxLife: Float = 0.42f,
     var hitMask: Int = 0,
     var active: Boolean = true
 )

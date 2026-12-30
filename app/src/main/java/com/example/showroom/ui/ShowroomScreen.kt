@@ -40,8 +40,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,15 +62,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
 import com.example.R
 import com.example.showroom.auth.GoogleAuthManager
-import com.example.showroom.auth.GoogleAuthState
 import com.example.showroom.auth.findHostActivity
+import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.ShowroomCarId
-import com.example.showroom.engine.race.RaceGLView
+import com.example.showroom.engine.race.RaceHudSnapshot
+import com.example.showroom.engine.scene.GameHostGLView
 import com.example.ui.theme.AsphaltObsidian
 import com.example.ui.theme.CarbonPanelGlass
 import com.example.ui.theme.RaceAmber
@@ -80,7 +88,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ShowroomScreen(
-    onActiveRaceViewChanged: (RaceGLView?) -> Unit = {},
+    onActiveGameViewChanged: (GameHostGLView?) -> Unit = {},
     vm: ShowroomViewModel = viewModel()
 ) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -91,38 +99,156 @@ fun ShowroomScreen(
     val googleAuthManager = remember(context) { GoogleAuthManager(context) }
     val authState by googleAuthManager.authState.collectAsStateWithLifecycle()
 
-    var viewportReady by remember { mutableStateOf(false) }
-    var sheetCarId by remember { mutableStateOf<ShowroomCarId?>(null) }
-    var garageLoading by remember { mutableStateOf(true) }
-    var garageLoadSituation by remember { mutableStateOf(LoadingSituation.GARAGE_STARTUP) }
-    var garageLoadProgress by remember { mutableStateOf(0.25f) }
-    var garageLoadStage by remember { mutableStateOf("PREPARANDO ESTÚDIO...") }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val gameHostView = remember(context) { GameHostGLView(context) }
 
-    // Wait one rendered Compose frame before starting GLThread & mesh warmup so VRI finishes SurfaceSyncGroup fast
+    var viewportReady by remember { mutableStateOf(false) }
+    var hasBootedShowroom by remember { mutableStateOf(false) }
+    var sheetCarId by remember { mutableStateOf<ShowroomCarId?>(null) }
+    var isTransitionLoading by remember { mutableStateOf(true) }
+    var loadSituation by remember { mutableStateOf(LoadingSituation.GARAGE_STARTUP) }
+    var loadProgress by remember { mutableFloatStateOf(0.05f) }
+    var loadStage by remember { mutableStateOf("PREPARANDO ESTÚDIO...") }
+    var isRacePaused by remember { mutableStateOf(false) }
+    var isRestartTransition by remember { mutableStateOf(false) }
+    var lastRevCount by remember { mutableIntStateOf(uiState.revTriggerCount) }
+    var raceHudSnapshot by remember {
+        mutableStateOf(
+            RaceHudSnapshot(
+                totalLaps = uiState.selectedTrack.laps,
+                isCombatMode = uiState.selectedRaceMode == RaceMode.COMBAT_ROAD
+            )
+        )
+    }
+
+    val isRacing = uiState.mode == ShowroomScreenMode.RACING
+
+    // Forward Activity input & lifecycle strictly to the single persistent GameHostGLView
+    DisposableEffect(gameHostView) {
+        onActiveGameViewChanged(gameHostView)
+        onDispose {
+            onActiveGameViewChanged(null)
+            gameHostView.releaseHost()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, gameHostView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> gameHostView.onResume()
+                Lifecycle.Event.ON_PAUSE -> gameHostView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Wait one rendered Compose frame before starting GLThread so VRI finishes SurfaceSyncGroup fast
     LaunchedEffect(Unit) {
         withFrameNanos { }
         viewportReady = true
-        garageLoadProgress = 0.72f
-        garageLoadStage = "CARREGANDO SHOWROOM..."
-        delay(420L)
-        garageLoadProgress = 1.0f
-        garageLoadStage = "PRONTO!"
-        delay(180L)
-        garageLoading = false
     }
 
-    LaunchedEffect(garageLoading) {
-        if (garageLoading && garageLoadSituation == LoadingSituation.EXIT_TO_GARAGE) {
-            garageLoadProgress = 0.30f
-            garageLoadStage = "ENCERRANDO CORRIDA..."
-            delay(280L)
-            garageLoadProgress = 0.76f
-            garageLoadStage = "CARREGANDO GARAGEM..."
-            delay(320L)
-            garageLoadProgress = 1.0f
-            garageLoadStage = "PRONTO!"
+    // Isolated scene switcher: ALWAYS disposes previous scene on GL thread before loading next
+    LaunchedEffect(viewportReady, isRacing) {
+        if (!viewportReady) return@LaunchedEffect
+        if (isRacing) {
+            isRacePaused = false
+            isRestartTransition = false
+            raceHudSnapshot = RaceHudSnapshot(
+                totalLaps = uiState.selectedTrack.laps,
+                isCombatMode = uiState.selectedRaceMode == RaceMode.COMBAT_ROAD
+            )
+            loadSituation = if (uiState.selectedRaceMode == RaceMode.COMBAT_ROAD) {
+                LoadingSituation.COMBAT_ROAD
+            } else {
+                LoadingSituation.CLASSIC_RACE
+            }
+            loadProgress = 0.04f
+            loadStage = "LIBERANDO MEMÓRIA DO SHOWROOM..."
+            isTransitionLoading = true
+            gameHostView.startRace(
+                playerBuild = uiState.carBuild,
+                totalLaps = uiState.selectedTrack.laps,
+                raceMode = uiState.selectedRaceMode,
+                onHudSnapshot = { snap -> raceHudSnapshot = snap },
+                onTogglePause = {
+                    val next = !isRacePaused
+                    isRacePaused = next
+                    gameHostView.setPaused(next)
+                },
+                onProgress = { progress, stage ->
+                    loadProgress = progress
+                    loadStage = stage
+                },
+                onReady = {
+                    isTransitionLoading = false
+                }
+            )
+        } else {
+            isRacePaused = false
+            isRestartTransition = false
+            loadSituation = if (hasBootedShowroom) {
+                LoadingSituation.EXIT_TO_GARAGE
+            } else {
+                LoadingSituation.GARAGE_STARTUP
+            }
+            loadProgress = 0.04f
+            loadStage = if (hasBootedShowroom) "LIBERANDO PISTA E BUFFERS..." else "PREPARANDO ESTÚDIO..."
+            isTransitionLoading = true
+            gameHostView.showShowroom(
+                config = uiState.carBuild,
+                cameraPreset = uiState.cameraPreset,
+                autoOrbit = uiState.autoOrbit,
+                turntableSpin = uiState.turntableSpin,
+                onProgress = { progress, stage ->
+                    loadProgress = progress
+                    loadStage = stage
+                },
+                onReady = {
+                    hasBootedShowroom = true
+                    isTransitionLoading = false
+                }
+            )
+        }
+    }
+
+    LaunchedEffect(isRestartTransition) {
+        if (isRestartTransition) {
+            loadProgress = 0.25f
+            loadStage = "REPOSICIONANDO VEÍCULOS..."
+            delay(260L)
+            loadProgress = 0.72f
+            loadStage = "PREPARANDO LARGADA..."
+            delay(300L)
+            loadProgress = 1.0f
+            loadStage = "PRONTO!"
             delay(160L)
-            garageLoading = false
+            isRestartTransition = false
+            gameHostView.setPaused(false)
+        }
+    }
+
+    // Keep live Showroom controls synced once Showroom scene is active
+    LaunchedEffect(uiState.carBuild, isRacing, isTransitionLoading) {
+        if (!isRacing && !isTransitionLoading) gameHostView.setCarBuild(uiState.carBuild)
+    }
+    LaunchedEffect(uiState.cameraPreset, isRacing, isTransitionLoading) {
+        if (!isRacing && !isTransitionLoading) gameHostView.setCameraPreset(uiState.cameraPreset)
+    }
+    LaunchedEffect(uiState.autoOrbit, isRacing, isTransitionLoading) {
+        if (!isRacing && !isTransitionLoading) gameHostView.setAutoOrbit(uiState.autoOrbit)
+    }
+    LaunchedEffect(uiState.turntableSpin, isRacing, isTransitionLoading) {
+        if (!isRacing && !isTransitionLoading) gameHostView.setTurntableSpin(uiState.turntableSpin)
+    }
+    LaunchedEffect(uiState.revTriggerCount, isRacing, isTransitionLoading) {
+        if (!isRacing && !isTransitionLoading && uiState.revTriggerCount != lastRevCount) {
+            lastRevCount = uiState.revTriggerCount
+            gameHostView.revEngine()
         }
     }
 
@@ -134,60 +260,90 @@ fun ShowroomScreen(
         }
     }
 
-    // Switch cleanly to full-screen Interlagos racing circuit (single active GL context!)
-    if (uiState.mode == ShowroomScreenMode.RACING) {
-        RaceScreen(
-            playerBuild = uiState.carBuild,
-            totalLaps = uiState.selectedTrack.laps,
-            raceMode = uiState.selectedRaceMode,
-            onActiveRaceViewChanged = onActiveRaceViewChanged,
-            onExitToGarage = {
-                garageLoadSituation = LoadingSituation.EXIT_TO_GARAGE
-                garageLoadProgress = 0.22f
-                garageLoadStage = "LIBERANDO PISTA..."
-                garageLoading = true
+    // Back press handling for both Race and secondary Showroom views
+    if (isRacing) {
+        BackHandler {
+            if (isRacePaused) {
+                isRacePaused = false
                 vm.navigateBackToHome()
+            } else {
+                isRacePaused = true
+                gameHostView.setPaused(true)
             }
-        )
-        return
-    }
-
-    // Back press from secondary showroom views always returns to Home
-    if (uiState.mode != ShowroomScreenMode.HOME) {
+        }
+    } else if (uiState.mode != ShowroomScreenMode.HOME) {
         BackHandler {
             vm.navigateBackToHome()
         }
     }
+
+    val showLoadingOverlay = isTransitionLoading || isRestartTransition
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AsphaltObsidian)
     ) {
-        // 1. Full-bleed real-time 3D OpenGL ES Garage Showroom (mounted right after frame 1)
+        // 1. Single persistent OpenGL ES 3.0/2.0 viewport shared across Showroom and Race scenes
         if (viewportReady) {
-            Showroom3DViewport(
-                carBuild = uiState.carBuild,
-                cameraPreset = uiState.cameraPreset,
-                autoOrbit = uiState.autoOrbit,
-                turntableSpin = uiState.turntableSpin,
-                revTriggerCount = uiState.revTriggerCount,
+            AndroidView(
+                factory = { gameHostView },
+                update = { view ->
+                    if (isRacing) {
+                        view.setPaused(isRacePaused || showLoadingOverlay)
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // 2. Subtle top & bottom vignettes tailored for widescreen landscape
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(92.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(AsphaltObsidian.copy(alpha = 0.72f), Color.Transparent)
+        // 1b. Race HUD Overlay (only mounted when Race scene is live and loaded)
+        if (isRacing && !showLoadingOverlay) {
+            RaceHudOverlay(
+                hud = raceHudSnapshot,
+                isPaused = isRacePaused,
+                onSteerLeftChanged = { held -> gameHostView.setHudSteerLeftHeld(held) },
+                onSteerRightChanged = { held -> gameHostView.setHudSteerRightHeld(held) },
+                onBrakeChanged = { held -> gameHostView.setHudBrakeHeld(held) },
+                onToggleAutoThrottle = {
+                    gameHostView.setAutoThrottle(!raceHudSnapshot.autoThrottle)
+                },
+                onNitroTap = { gameHostView.triggerNitro() },
+                onSwitchCamera = { gameHostView.cycleCamera() },
+                onTogglePause = {
+                    val next = !isRacePaused
+                    isRacePaused = next
+                    gameHostView.setPaused(next)
+                },
+                onRestart = {
+                    isRacePaused = false
+                    isRestartTransition = true
+                    gameHostView.restartRace()
+                },
+                onReturnGarage = {
+                    isRacePaused = false
+                    vm.navigateBackToHome()
+                },
+                onSelectBagSlot = { idx -> gameHostView.selectPowerUpSlot(idx) },
+                onCycleBagSlot = { delta -> gameHostView.cyclePowerUpSlot(delta) },
+                onFirePowerUp = { forward -> gameHostView.firePowerUp(forward) }
+            )
+        }
+
+        // 2. Subtle top & bottom vignettes tailored for widescreen landscape (Showroom only)
+        if (!isRacing) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(AsphaltObsidian.copy(alpha = 0.72f), Color.Transparent)
+                        )
                     )
-                )
-        )
+            )
+        }
         if (uiState.mode == ShowroomScreenMode.HOME) {
             Box(
                 modifier = Modifier
@@ -202,8 +358,8 @@ fun ShowroomScreen(
             )
         }
 
-        // 3. Top Header Strip (hidden in pure Camera Inspector mode)
-        if (uiState.mode != ShowroomScreenMode.CAMERA) {
+        // 3. Top Header Strip (hidden in pure Camera Inspector mode and during Race)
+        if (!isRacing && uiState.mode != ShowroomScreenMode.CAMERA) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -439,16 +595,16 @@ fun ShowroomScreen(
             }
         }
 
-        // 8. Cinematic Garage Startup / Post-Race Return Transition Overlay
+        // 8. Real-Progress Scene Transition Loading Screen (Startup, Menu<->Race, Restart)
         AnimatedVisibility(
-            visible = garageLoading,
+            visible = showLoadingOverlay,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
             LoadingTransitionScreen(
-                situation = garageLoadSituation,
-                progress = garageLoadProgress,
-                stageLabel = garageLoadStage
+                situation = if (isRestartTransition) LoadingSituation.RESTARTING else loadSituation,
+                progress = loadProgress,
+                stageLabel = loadStage
             )
         }
     }

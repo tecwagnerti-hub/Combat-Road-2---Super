@@ -52,7 +52,10 @@ sourceSets {
             "com/example/showroom/engine/race/CombatModels.kt",
             "com/example/showroom/engine/race/CombatEngine.kt",
             "com/example/showroom/engine/race/CombatEffects3D.kt",
-            "com/example/showroom/engine/race/RaceRenderer.kt"
+            "com/example/showroom/engine/race/RaceRenderer.kt",
+            // Shared pure-Kotlin isolated scene lifecycle manager
+            "com/example/showroom/engine/scene/GameScene.kt",
+            "com/example/showroom/engine/scene/SceneManager.kt"
         )
         // Reuse the exact same 7 .ogg SFX files from Android res/raw/
         resources.srcDir(file("../app/src/main/res/raw"))

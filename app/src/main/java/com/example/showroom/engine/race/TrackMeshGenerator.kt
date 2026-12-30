@@ -156,9 +156,24 @@ object TrackMeshGenerator {
             val p1IR = s1.position + r1 * inner1
             val p1RR = s1.position + r1 * hw1
 
-            mbAsphalt.addQuad(p0LL, p1LL, p1IL, p0IL, baseCol, roadMat)
-            mbAsphalt.addQuad(p0IL, p1IL, p1IR, p0IR, grooveCol, roadMat)
-            mbAsphalt.addQuad(p0IR, p1IR, p1RR, p0RR, baseCol, roadMat)
+            val d0 = s0.distance
+            val d1 = if (s1.distance < s0.distance) track.totalLength else s1.distance
+
+            mbAsphalt.addQuadUv(
+                p0LL, p1LL, p1IL, p0IL,
+                -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0,
+                baseCol, roadMat
+            )
+            mbAsphalt.addQuadUv(
+                p0IL, p1IL, p1IR, p0IR,
+                -inner0, d0, -inner1, d1, inner1, d1, inner0, d0,
+                grooveCol, roadMat
+            )
+            mbAsphalt.addQuadUv(
+                p0IR, p1IR, p1RR, p0RR,
+                inner0, d0, inner1, d1, hw1, d1, hw0, d0,
+                baseCol, roadMat
+            )
 
             // Crisp white track edge boundary lines
             val yOff = Vec3(0f, 0.032f, 0f)
