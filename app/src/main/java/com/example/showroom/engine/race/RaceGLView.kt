@@ -228,54 +228,43 @@ class RaceGLView(
                     swipeStartY = event.getY(0)
                     swipeFiredThisGesture = false
                 }
-                // In Combat Road, dedicated left/right HUD pads steer cleanly so open-screen drags are pure swipes!
-                if (!isCombatMode) {
-                    updateTouchSteering(event, halfWidth)
-                }
+                updateTouchSteering(event, halfWidth)
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (!isCombatMode) {
-                    updateTouchSteering(event, halfWidth)
-                }
+                updateTouchSteering(event, halfWidth)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (isCombatMode) {
-                    if (!swipeFiredThisGesture && swipePointerId != -1) {
-                        val pIdx = event.findPointerIndex(swipePointerId)
-                        if (pIdx >= 0) {
-                            val dx = event.getX(pIdx) - swipeStartX
-                            val dy = event.getY(pIdx) - swipeStartY
-                            val adx = abs(dx)
-                            val ady = abs(dy)
-                            if (maxOf(adx, ady) >= swipeThresholdPx) {
-                                swipeFiredThisGesture = true
-                                if (ady >= adx) {
-                                    // Swipe UP -> fire forward, Swipe DOWN -> fire backward
-                                    firePowerUp(dy < 0f)
-                                } else {
-                                    // Swipe LEFT / RIGHT -> cycle bag slot anywhere on screen!
-                                    cyclePowerUpSlot(if (dx > 0f) 1 else -1)
-                                }
+                if (isCombatMode && !swipeFiredThisGesture && swipePointerId != -1) {
+                    val pIdx = event.findPointerIndex(swipePointerId)
+                    if (pIdx >= 0) {
+                        val dx = event.getX(pIdx) - swipeStartX
+                        val dy = event.getY(pIdx) - swipeStartY
+                        val adx = abs(dx)
+                        val ady = abs(dy)
+                        if (maxOf(adx, ady) >= swipeThresholdPx) {
+                            swipeFiredThisGesture = true
+                            if (ady >= adx) {
+                                // Swipe UP -> fire forward, Swipe DOWN -> fire backward
+                                firePowerUp(dy < 0f)
+                            } else {
+                                // Swipe LEFT / RIGHT -> cycle bag slot anywhere on screen!
+                                cyclePowerUpSlot(if (dx > 0f) 1 else -1)
                             }
                         }
                     }
-                } else {
-                    updateTouchSteering(event, halfWidth)
                 }
+                updateTouchSteering(event, halfWidth)
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 val upIndex = event.actionIndex
-                if (isCombatMode) {
-                    if (event.getPointerId(upIndex) == swipePointerId) {
-                        swipePointerId = -1
-                        swipeFiredThisGesture = false
-                    }
-                } else {
-                    updateTouchSteering(event, halfWidth, ignoreIndex = upIndex)
+                if (isCombatMode && event.getPointerId(upIndex) == swipePointerId) {
+                    swipePointerId = -1
+                    swipeFiredThisGesture = false
                 }
+                updateTouchSteering(event, halfWidth, ignoreIndex = upIndex)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

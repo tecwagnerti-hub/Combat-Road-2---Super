@@ -73,6 +73,14 @@ data class MinimapCarDot(
     val isPlayer: Boolean
 )
 
+data class LeaderboardEntry(
+    val rank: Int,
+    val name: String,
+    val isPlayer: Boolean,
+    val accentHex: Long,
+    val totalProgress: Float
+)
+
 /**
  * Immutable telemetry snapshot pushed cleanly from the GL loop to Compose HUD (~15Hz).
  */
@@ -120,7 +128,9 @@ data class RaceHudSnapshot(
     val isCombatMode: Boolean = false,
     val bagAnchorX: Float = 0.5f,
     val bagAnchorY: Float = 0.72f,
-    val bagAnchorVisible: Boolean = false
+    val bagAnchorVisible: Boolean = false,
+    val raceCompletionPct: Int = 0,
+    val leaderboard: List<LeaderboardEntry> = emptyList()
 )
 
 /**
@@ -1766,12 +1776,36 @@ class RacePhysicsEngine(
         bagAnchorVisible: Boolean = false
     ): RaceHudSnapshot {
         val dots = ArrayList<MinimapCarDot>(rivals.size + 1)
+        val rawBoard = ArrayList<LeaderboardEntry>(rivals.size + 1)
         for (r in rivals) {
             val (mx, my) = track.getMinimapCoord(r.position)
             dots.add(MinimapCarDot(mx, my, isPlayer = false))
+            rawBoard.add(
+                LeaderboardEntry(
+                    rank = 0,
+                    name = r.name,
+                    isPlayer = false,
+                    accentHex = r.paintHex,
+                    totalProgress = (r.lap - 1) + r.progress
+                )
+            )
         }
         val (px, py) = track.getMinimapCoord(position)
         dots.add(MinimapCarDot(px, py, isPlayer = true))
+        rawBoard.add(
+            LeaderboardEntry(
+                rank = 0,
+                name = "VOCÊ",
+                isPlayer = true,
+                accentHex = 0xFFFF5E1A,
+                totalProgress = playerTotalProgress
+            )
+        )
+        rawBoard.sortByDescending { it.totalProgress }
+        val sortedBoard = rawBoard.mapIndexed { idx, entry -> entry.copy(rank = idx + 1) }
+        val completionPct = ((playerTotalProgress / totalLaps.coerceAtLeast(1).toFloat()) * 100f)
+            .toInt()
+            .coerceIn(0, 100)
 
         val gearLabel = if (forwardSpeedMs < -0.5f) "R" else (currentGearIndex + 1).toString()
 
@@ -1818,7 +1852,9 @@ class RacePhysicsEngine(
             isCombatMode = isCombatMode,
             bagAnchorX = bagAnchorX,
             bagAnchorY = bagAnchorY,
-            bagAnchorVisible = bagAnchorVisible && isCombatMode
+            bagAnchorVisible = bagAnchorVisible && isCombatMode,
+            raceCompletionPct = completionPct,
+            leaderboard = sortedBoard
         )
     }
 

@@ -129,6 +129,7 @@ class RaceRenderer(
     private var nitroFlameBuffer: GlMeshBuffer? = null
     private var sparkShardBuffer: GlMeshBuffer? = null
     private var scratchDecalBuffer: GlMeshBuffer? = null
+    private var mirrorMaskBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
     private val combatEffects = CombatEffects3D(playerBuild.paint.hex)
@@ -312,6 +313,7 @@ class RaceRenderer(
         nitroFlameBuffer = null
         sparkShardBuffer = null
         scratchDecalBuffer = null
+        mirrorMaskBuffer = null
         playerCarBundle = null
         rivalBundles.clear()
         combatEffects.releaseReferences()
@@ -369,6 +371,7 @@ class RaceRenderer(
             nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
             sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
             scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
+            mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
             playerCarBundle = GlCarBundle(ready.playerMeshes)
             rivalBundles.clear()
             for (rMesh in ready.rivalMeshes) {
@@ -441,7 +444,7 @@ class RaceRenderer(
         GLES20.glDepthMask(true)
 
         // 2. Horizon + frustum-culled active streamed track chunks ONLY (far fewer draw calls!)
-        GLES20.glUniform1f(shader.uFogDensity, 0.00105f)
+        GLES20.glUniform1f(shader.uFogDensity, 0.00148f)
         Matrix.setIdentityM(modelMatrix, 0)
         uploadMatrices(modelMatrix)
 
@@ -543,17 +546,20 @@ class RaceRenderer(
                 val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
                 val carFwdX = sin(yawRad)
                 val carFwdZ = cos(yawRad)
-                // Hug directly behind the lower rear bumper right under the taillights (Blur style!)
-                bagWorldAnchor[0] = pPos.x - carFwdX * 2.28f
-                bagWorldAnchor[1] = pPos.y + (if (cameraMode == RaceCameraMode.HELI) 0.85f else 0.36f)
-                bagWorldAnchor[2] = pPos.z - carFwdZ * 2.28f
+                // Anchor cleanly behind & below the rear bumper on the dark road surface (never over taillights/spoiler!)
+                val backDist = if (cameraMode == RaceCameraMode.HELI) 2.90f else 2.58f
+                val anchorY = if (cameraMode == RaceCameraMode.HELI) pPos.y + 0.55f else pPos.y - 0.14f
+                bagWorldAnchor[0] = pPos.x - carFwdX * backDist
+                bagWorldAnchor[1] = anchorY
+                bagWorldAnchor[2] = pPos.z - carFwdZ * backDist
                 bagWorldAnchor[3] = 1.0f
                 Matrix.multiplyMV(bagClipPos, 0, vpMatrix, 0, bagWorldAnchor, 0)
                 if (bagClipPos[3] > 0.08f) {
                     val ndcX = bagClipPos[0] / bagClipPos[3]
                     val ndcY = bagClipPos[1] / bagClipPos[3]
-                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.28f, 0.72f)
-                    val targetY = ((1f - ndcY) * 0.5f).coerceIn(0.45f, 0.86f)
+                    val screenYDrop = if (cameraMode == RaceCameraMode.HELI) 0.03f else 0.056f
+                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.30f, 0.70f)
+                    val targetY = ((1f - ndcY) * 0.5f + screenYDrop).coerceIn(0.66f, 0.895f)
                     bagScreenX += (targetX - bagScreenX) * 0.36f
                     bagScreenY += (targetY - bagScreenY) * 0.36f
                     bagScreenVisible = true
@@ -612,8 +618,29 @@ class RaceRenderer(
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(mX, mY, mW, mH)
         GLES20.glViewport(mX, mY, mW, mH)
-        GLES20.glClearColor(0.08f, 0.12f, 0.20f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        GLES20.glClearStencil(0)
+        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+
+        // Stamp sleek trapezoid mask directly into stencil buffer (zero rectangular corners!)
+        val maskBuf = mirrorMaskBuffer
+        if (maskBuf != null) {
+            Matrix.setIdentityM(mvpMatrix, 0)
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilMask(0xFF)
+            GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
+            GLES20.glColorMask(false, false, false, false)
+            GLES20.glDepthMask(false)
+            GLES20.glUniform1f(shader.uShadowPass, 1f)
+            GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
+            GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, mvpMatrix, 0)
+            maskBuf.draw(shader)
+            GLES20.glUniform1f(shader.uShadowPass, 0f)
+            GLES20.glColorMask(true, true, true, true)
+            GLES20.glDepthMask(true)
+            GLES20.glStencilFunc(GLES20.GL_EQUAL, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GL_KEEP_VAL, GL_KEEP_VAL)
+        }
 
         // Upload mirrored VP for sky dome
         GLES20.glDepthMask(false)
@@ -669,10 +696,22 @@ class RaceRenderer(
         // Render live Combat Road hazards & incoming Energy Bolts right inside the mirror!
         combatEffects.draw(shader, mirrorVpMatrix, physics, Vec3(eyeX, eyeY, eyeZ), elapsedTime)
 
-        // Restore full-screen viewport cleanly
+        // Restore full-screen viewport & stencil state cleanly
+        GLES20.glDisable(GLES20.GL_STENCIL_TEST)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
     }
+
+    private fun buildMirrorTrapezoidMaskMesh() = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0f, emissive = 1f, clearCoat = 0f)
+        val white = Color4.fromHex(0xFFFFFF, 1f)
+        // NDC quad tapered inward along the top edge (mirrors exact reference screenshot!)
+        val bl = Vec3(-0.98f, -0.96f, 0f)
+        val br = Vec3(0.98f, -0.96f, 0f)
+        val tr = Vec3(0.84f, 0.96f, 0f)
+        val tl = Vec3(-0.84f, 0.96f, 0f)
+        addDoubleSidedQuad(bl, br, tr, tl, white, mat)
+    }.build()
 
     private fun uploadMirrorMatrices(model: FloatArray) {
         Matrix.multiplyMM(mvpMatrix, 0, mirrorVpMatrix, 0, model, 0)
@@ -800,18 +839,18 @@ class RaceRenderer(
         val targetSlope = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
         val (targetDist, targetHeight, targetLookDist, targetLookY, desiredFov) = when (cameraMode) {
             RaceCameraMode.CHASE_DYNAMIC -> floatArrayOf(
-                6.35f + speedWarp * 0.52f + nitroSurge * 0.85f,
-                2.28f - speedWarp * 0.34f,
-                14.5f,
-                0.96f,
-                56f + speedWarp * 25.0f + nitroSurge * 10.0f
+                7.45f + speedWarp * 0.55f + nitroSurge * 0.85f,
+                2.68f - speedWarp * 0.28f,
+                15.6f,
+                0.88f,
+                54f + speedWarp * 22.0f + nitroSurge * 9.5f
             )
             RaceCameraMode.CHASE_CLOSE -> floatArrayOf(
-                4.85f + speedWarp * 0.42f + nitroSurge * 0.70f,
-                1.84f - speedWarp * 0.24f,
-                15.0f,
-                0.90f,
-                60f + speedWarp * 24.0f + nitroSurge * 10.0f
+                6.25f + speedWarp * 0.45f + nitroSurge * 0.72f,
+                2.26f - speedWarp * 0.22f,
+                15.8f,
+                0.84f,
+                55f + speedWarp * 21.0f + nitroSurge * 9.5f
             )
             RaceCameraMode.HOOD -> floatArrayOf(
                 -0.62f,
@@ -1209,18 +1248,18 @@ class RaceRenderer(
     }
 
     private fun uploadGoldenHourUniforms() {
-        val key = Color4.fromHex(0xFFE0B2)
+        val key = Color4.fromHex(0xFFE1B5)
         val fill = Color4.fromHex(0x7DA7D9)
-        val rim = Color4.fromHex(0xFF7B2F)
-        val fog = Color4.fromHex(0xB56E52)
+        val rim = Color4.fromHex(0xFF7A28)
+        val fog = Color4.fromHex(0xCA7B48)
 
         GLES20.glUniform3f(shader.uCameraPos, camPos.x, camPos.y, camPos.z)
-        GLES20.glUniform4f(shader.uKeyColor, key.r, key.g, key.b, 1.38f)
-        GLES20.glUniform4f(shader.uFillColor, fill.r, fill.g, fill.b, 0.62f)
-        GLES20.glUniform4f(shader.uRimColor, rim.r, rim.g, rim.b, 0.92f)
+        GLES20.glUniform4f(shader.uKeyColor, key.r, key.g, key.b, 1.44f)
+        GLES20.glUniform4f(shader.uFillColor, fill.r, fill.g, fill.b, 0.58f)
+        GLES20.glUniform4f(shader.uRimColor, rim.r, rim.g, rim.b, 1.24f)
         GLES20.glUniform3f(shader.uFogColor, fog.r, fog.g, fog.b)
-        GLES20.glUniform1f(shader.uFogDensity, 0.00105f)
-        GLES20.glUniform1f(shader.uAmbientStrength, 0.28f)
+        GLES20.glUniform1f(shader.uFogDensity, 0.00148f)
+        GLES20.glUniform1f(shader.uAmbientStrength, 0.26f)
         GLES20.glUniform1f(shader.uReflectionPass, 0f)
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
@@ -1253,9 +1292,10 @@ class RaceRenderer(
     companion object {
         private const val CHUNK_LOAD_RADIUS_SQ = 460f * 460f
         private const val CHUNK_UNLOAD_RADIUS_SQ = 650f * 650f
-        const val MIRROR_LEFT_FRAC = 0.285f
-        const val MIRROR_WIDTH_FRAC = 0.430f
-        const val MIRROR_TOP_FRAC = 0.026f
-        const val MIRROR_HEIGHT_FRAC = 0.118f
+        private const val GL_KEEP_VAL = GLES20.GL_KEEP
+        const val MIRROR_LEFT_FRAC = 0.340f
+        const val MIRROR_WIDTH_FRAC = 0.320f
+        const val MIRROR_TOP_FRAC = 0.022f
+        const val MIRROR_HEIGHT_FRAC = 0.125f
     }
 }

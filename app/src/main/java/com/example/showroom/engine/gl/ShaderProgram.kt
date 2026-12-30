@@ -168,10 +168,21 @@ class ShaderProgram {
                 return fract(p.x * p.y);
             }
 
+            float valueNoise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                vec2 u = f * f * (3.0 - 2.0 * f);
+                float a = hash21(i);
+                float b = hash21(i + vec2(1.0, 0.0));
+                float c = hash21(i + vec2(0.0, 1.0));
+                float d = hash21(i + vec2(1.0, 1.0));
+                return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+            }
+
             void main() {
-                // Pure unlit soft directional car-silhouette shadow pass (zero specular, zero glare!)
+                // Pure unlit soft directional car-silhouette shadow pass (rich ground-hugging AO!)
                 if (uShadowPass > 0.5) {
-                    gl_FragColor = vec4(0.012, 0.015, 0.022, vColor.a * 0.54);
+                    gl_FragColor = vec4(0.008, 0.010, 0.016, vColor.a * 0.66);
                     return;
                 }
 
@@ -189,35 +200,70 @@ class ShaderProgram {
 
                 vec3 baseColor = vColor.rgb;
 
-                // Fast, silky-clean world-locked matte asphalt aggregate (no swimming streaks, no blocky stripes!)
+                // Smooth Blur / GRID 2 procedural asphalt: zero checkerboard blocks, fine micro-grain,
+                // subtle rubber tire-wear sheen, and golden-orange sunset Blinn-Phong + Fresnel reflections!
                 if (uRoadPass > 0.5) {
                     float distR = length(uCameraPos - vWorldPos);
-                    vec3 asphaltCol = baseColor;
-                    if (distR < 185.0) {
-                        vec2 wp = vWorldPos.xz;
-                        float gFine = hash21(floor(wp * 6.5));
-                        float grainMask = 1.0 - smoothstep(75.0, 185.0, distR);
-                        float grain = (gFine - 0.5) * 0.055 * grainMask;
-                        asphaltCol = clamp(baseColor + vec3(grain), 0.05, 0.30);
-                    }
+                    vec2 wp = vWorldPos.xz;
+                    float nearMask = 1.0 - smoothstep(45.0, 190.0, distR);
+                    float midMask = 1.0 - smoothstep(95.0, 290.0, distR);
 
-                    vec3 Lsun = normalize(vec3(0.46, 0.80, 0.39));
+                    // Multi-frequency smooth bilinear noise (zero pixel squares!)
+                    float nFine = valueNoise(wp * 4.4) * nearMask + 0.5 * (1.0 - nearMask);
+                    float nMid = valueNoise(wp * 0.95) * midMask + 0.5 * (1.0 - midMask);
+
+                    // Smooth dual-axis world-locked tire-wear variation (looks natural on straights & turns)
+                    float wearZ = valueNoise(vec2(wp.x * 0.42, wp.y * 0.065));
+                    float wearX = valueNoise(vec2(wp.x * 0.065, wp.y * 0.42));
+                    float tireWear = smoothstep(0.32, 0.72, mix(wearZ, wearX, 0.5)) * midMask;
+
+                    // Base matte charcoal asphalt with silky micro-aggregate & faint darker rubber tracks
+                    vec3 asphaltCol = baseColor * 0.92;
+                    asphaltCol += vec3((nFine - 0.5) * 0.036 * nearMask + (nMid - 0.5) * 0.028 * midMask);
+                    asphaltCol = mix(asphaltCol, asphaltCol * 0.76, tireWear * 0.45);
+                    asphaltCol = clamp(asphaltCol, vec3(0.035), vec3(0.28));
+
+                    // Warm golden sunset lighting + subtle cool sky hemisphere fill
+                    vec3 Lsun = normalize(vec3(0.46, 0.62, 0.63));
+                    vec3 Llow = normalize(vec3(0.32, 0.22, 0.92));
                     float ndl = max(dot(N, Lsun), 0.0);
                     float hemiR = N.y * 0.5 + 0.5;
-                    vec3 lit = asphaltCol * (mix(vec3(0.16, 0.18, 0.22), uKeyColor.rgb * 0.62, hemiR) * 0.65 + uKeyColor.rgb * uKeyColor.a * ndl * 0.72);
-                    lit = lit / (lit + vec3(0.85)) * 1.32;
+                    vec3 ambientRoad = mix(vec3(0.11, 0.13, 0.17), uFillColor.rgb * 0.34 + uKeyColor.rgb * 0.28, hemiR);
+                    vec3 lit = asphaltCol * (ambientRoad * 0.78 + uKeyColor.rgb * uKeyColor.a * ndl * 0.58);
+
+                    // Blinn-Phong + Schlick Fresnel golden sunset sheen along the road surface
+                    float ndotvR = clamp(dot(N, V), 0.0, 1.0);
+                    float fresnelR = pow(1.0 - ndotvR, 3.6);
+                    vec3 Hlow = normalize(Llow + V);
+                    vec3 Hsun = normalize(Lsun + V);
+                    float glossMod = mix(0.65, 1.45, tireWear) * (0.85 + (nFine - 0.5) * 0.25);
+                    float specBroad = pow(max(dot(N, Hlow), 0.0), 22.0) * 0.34 * glossMod;
+                    float specCrisp = pow(max(dot(N, Hsun), 0.0), 58.0) * 0.24 * glossMod;
+                    vec3 sunsetSheen = mix(uRimColor.rgb, uKeyColor.rgb, 0.48) * (specBroad + specCrisp);
+                    vec3 horizonFresnel = mix(uFillColor.rgb * 0.28, uKeyColor.rgb * 0.42, 0.58) * fresnelR * (0.28 + tireWear * 0.24);
+                    // Subtle warm glow reflecting right in front of the headlights/view grazing plane
+                    float roadGlaze = smoothstep(0.0, 0.75, 1.0 - ndotvR) * (0.06 + 0.12 * tireWear);
+                    lit += sunsetSheen + horizonFresnel + uRimColor.rgb * roadGlaze * 0.32;
+
+                    // Soft shoulder tone-mapping for rich dark contrast without washed-out gray
+                    lit = lit / (lit + vec3(0.76)) * 1.38;
 
                     float fogR = clamp(exp(-pow(distR * uFogDensity, 2.0)), 0.0, 1.0);
                     gl_FragColor = vec4(mix(uFogColor, lit, fogR), 1.0);
                     return;
                 }
 
-                // Subtle emissive-only path (LED light bars, headlights, taillights, sky dome, nitro flames)
+                // Emissive path with soft luminous bloom shoulder (sky dome stays crisp; taillights & pickups pop!)
                 if (emissive > 0.01) {
-                    float pulse = 1.0 + 0.06 * sin(uTime * 2.2) + 0.35 * uRevIntensity;
-                    vec3 emCol = baseColor * (emissive * pulse);
+                    float pulse = 1.0 + 0.05 * sin(uTime * 2.6) + 0.36 * uRevIntensity;
+                    float boost = emissive > 1.05 ? (emissive * 1.28) : emissive;
+                    vec3 emCol = baseColor * (boost * pulse);
+                    // Soft bright-core bloom lift for high-intensity neon, brake lamps & sparks
+                    if (emissive > 1.15) {
+                        emCol += vec3(0.14) * (emCol / (emCol + vec3(1.0)));
+                    }
                     float distE = length(uCameraPos - vWorldPos);
-                    float fogE = clamp(exp(-pow(distE * (uFogDensity * 0.68), 2.0)), 0.0, 1.0);
+                    float fogE = clamp(exp(-pow(distE * (uFogDensity * 0.62), 2.0)), 0.0, 1.0);
                     vec3 finalEm = mix(uFogColor, emCol, fogE);
                     if (uReflectionPass > 0.5) {
                         float fade = clamp(1.0 + vWorldPos.y * 0.65, 0.0, 0.72);
@@ -228,10 +274,10 @@ class ShaderProgram {
                     return;
                 }
 
-                // Overhead key light, cool studio fill, and dramatic rear rim
-                vec3 Lkey = normalize(vec3(0.46, 0.80, 0.39));
-                vec3 Lfill = normalize(vec3(-0.78, 0.48, 0.32));
-                vec3 Lrim = normalize(vec3(-0.22, 0.42, -0.88));
+                // Golden-hour key light, cool atmospheric fill, and crisp low sunset rear-edge rim
+                vec3 Lkey = normalize(vec3(0.46, 0.72, 0.52));
+                vec3 Lfill = normalize(vec3(-0.78, 0.44, 0.36));
+                vec3 Lrim = normalize(vec3(-0.28, 0.30, -0.91));
 
                 float diffKey = max(dot(N, Lkey), 0.0);
                 float diffFill = max(dot(N, Lfill), 0.0);
@@ -271,13 +317,13 @@ class ShaderProgram {
 
                     // Pure diffuse matte lighting — ZERO specular highlight, ZERO clear-coat, ZERO rim glare!
                     float hemiM = N.y * 0.5 + 0.5;
-                    vec3 ambM = mix(vec3(0.06, 0.065, 0.075), uKeyColor.rgb * 0.38 + uFillColor.rgb * 0.32, hemiM) * uAmbientStrength;
+                    vec3 ambM = mix(vec3(0.05, 0.055, 0.065), uKeyColor.rgb * 0.36 + uFillColor.rgb * 0.30, hemiM) * uAmbientStrength;
                     vec3 diffM = ambM
-                        + uKeyColor.rgb * uKeyColor.a * diffKey * 0.68
-                        + uFillColor.rgb * uFillColor.a * diffFill * 0.40
-                        + uRimColor.rgb * uRimColor.a * diffRim * 0.14;
-                    vec3 finalRubber = clamp(rubberCol, vec3(0.015), vec3(0.28)) * diffM;
-                    finalRubber = finalRubber / (finalRubber + vec3(0.85)) * 1.28;
+                        + uKeyColor.rgb * uKeyColor.a * diffKey * 0.66
+                        + uFillColor.rgb * uFillColor.a * diffFill * 0.38
+                        + uRimColor.rgb * uRimColor.a * diffRim * 0.16;
+                    vec3 finalRubber = clamp(rubberCol, vec3(0.015), vec3(0.26)) * diffM;
+                    finalRubber = finalRubber / (finalRubber + vec3(0.85)) * 1.26;
 
                     float distM = length(uCameraPos - vWorldPos);
                     float fogM = clamp(exp(-pow(distM * uFogDensity, 2.0)), 0.0, 1.0);
@@ -291,64 +337,63 @@ class ShaderProgram {
                     return;
                 }
 
-                // Hemisphere ambient bounce (bright overhead studio vs dark asphalt floor)
+                // Hemisphere ambient bounce (warm golden upper sky vs cool dark road bounce)
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 ambient = mix(vec3(0.06, 0.07, 0.09), uKeyColor.rgb * 0.42 + uFillColor.rgb * 0.38, hemi) * uAmbientStrength;
+                vec3 ambient = mix(vec3(0.06, 0.07, 0.10), uKeyColor.rgb * 0.44 + uFillColor.rgb * 0.38, hemi) * uAmbientStrength;
 
                 vec3 diffuseFactor = ambient
-                    + uKeyColor.rgb * uKeyColor.a * diffKey * 0.78
-                    + uFillColor.rgb * uFillColor.a * diffFill * 0.48
-                    + uRimColor.rgb * uRimColor.a * diffRim * 0.32;
+                    + uKeyColor.rgb * uKeyColor.a * diffKey * 0.80
+                    + uFillColor.rgb * uFillColor.a * diffFill * 0.46
+                    + uRimColor.rgb * uRimColor.a * diffRim * 0.38;
 
-                // Dual specular lobes properly attenuated by roughness (matte plastics never shine like vinyl!)
+                // Dual specular lobes properly attenuated by roughness
                 float smoothFactor = 1.0 - roughness;
-                float specEnergy = smoothFactor * smoothFactor * 0.88 + metallic * 0.25 + clearCoat * 0.18;
-                float shininess = mix(115.0, 12.0, roughness);
+                float specEnergy = smoothFactor * smoothFactor * 0.96 + metallic * 0.30 + clearCoat * 0.24;
+                float shininess = mix(128.0, 12.0, roughness);
                 vec3 Hkey = normalize(Lkey + V);
                 vec3 Hfill = normalize(Lfill + V);
                 vec3 Hrim = normalize(Lrim + V);
 
                 float specKey = pow(max(dot(N, Hkey), 0.0), shininess);
                 float specFill = pow(max(dot(N, Hfill), 0.0), shininess * 0.65);
-                float specRim = pow(max(dot(N, Hrim), 0.0), mix(64.0, 12.0, roughness));
+                float specRim = pow(max(dot(N, Hrim), 0.0), mix(56.0, 12.0, roughness));
 
-                vec3 specTint = mix(vec3(1.0), baseColor, metallic * 0.78);
+                vec3 specTint = mix(vec3(1.0), baseColor, metallic * 0.74);
                 vec3 specular = specTint * specEnergy * (
-                    uKeyColor.rgb * specKey * (0.45 + 0.75 * metallic) +
-                    uFillColor.rgb * specFill * (0.28 + 0.45 * metallic) +
-                    uRimColor.rgb * specRim * (0.48 + 0.65 * metallic)
+                    uKeyColor.rgb * specKey * (0.52 + 0.80 * metallic) +
+                    uFillColor.rgb * specFill * (0.30 + 0.48 * metallic) +
+                    uRimColor.rgb * specRim * (0.64 + 0.72 * metallic)
                 );
 
-                // Fresnel & synthetic overhead fluorescent tube strip reflection for automotive paint
+                // Fresnel & synthetic sunset sky + overhead reflection ribbons for clearcoat paint
                 float ndotv = clamp(dot(N, V), 0.0, 1.0);
-                float fresnel = pow(1.0 - ndotv, 3.2);
+                float fresnel = pow(1.0 - ndotv, 2.8);
                 vec3 R = reflect(-V, N);
 
-                // Two overhead linear garage light strips mirrored along Z + horizon softbox line
                 float stripLeft = smoothstep(0.92, 0.992, 1.0 - abs(R.x + 0.38)) * smoothstep(0.15, 0.65, R.y);
                 float stripRight = smoothstep(0.92, 0.992, 1.0 - abs(R.x - 0.38)) * smoothstep(0.15, 0.65, R.y);
                 float stripCross = smoothstep(0.93, 0.99, 1.0 - abs(R.z)) * smoothstep(0.35, 0.78, R.y);
-                float horizonBand = smoothstep(0.06, 0.0, abs(R.y - 0.08)) * 0.62;
-                float studioEnv = (stripLeft + stripRight) * 0.90 + stripCross * 0.48 + horizonBand;
-                vec3 lowerBounce = uFogColor * 0.55;
-                vec3 upperSky = mix(uFogColor * 1.45, uKeyColor.rgb * 0.75 + vec3(0.32, 0.36, 0.42), 0.55);
-                vec3 envBase = mix(lowerBounce, upperSky, smoothstep(-0.12, 0.14, R.y));
-                vec3 envReflect = mix(envBase, vec3(0.94, 0.97, 1.0), clamp(studioEnv, 0.0, 1.0));
+                float horizonBand = smoothstep(0.10, 0.0, abs(R.y - 0.06)) * 0.85;
+                float studioEnv = (stripLeft + stripRight) * 0.88 + stripCross * 0.44 + horizonBand;
+                vec3 lowerBounce = vec3(0.08, 0.09, 0.12);
+                vec3 upperSky = mix(uRimColor.rgb * 1.15, uKeyColor.rgb * 0.82 + vec3(0.28, 0.34, 0.42), 0.48);
+                vec3 envBase = mix(lowerBounce, upperSky, smoothstep(-0.14, 0.16, R.y));
+                vec3 envReflect = mix(envBase, mix(uKeyColor.rgb, vec3(1.0), 0.55), clamp(studioEnv, 0.0, 1.0));
 
-                // Subtle dual-tone metallic clear-coat Fresnel highlight
-                vec3 clearCoatTerm = envReflect * (clearCoat * (0.20 + 0.74 * fresnel));
-                vec3 rimEdge = uRimColor.rgb * uRimColor.a * fresnel * (0.04 + 0.28 * smoothFactor + 0.56 * clearCoat);
+                // Rich golden-hour clearcoat Fresnel & crisp glowing orange-amber rim light along car edges!
+                vec3 clearCoatTerm = envReflect * (clearCoat * (0.24 + 0.82 * fresnel));
+                vec3 rimEdge = uRimColor.rgb * uRimColor.a * fresnel * (0.08 + 0.42 * smoothFactor + 0.68 * clearCoat);
 
                 // Metallic surfaces absorb more diffuse light into tinted reflection
-                vec3 color = baseColor * diffuseFactor * (1.0 - metallic * 0.46)
+                vec3 color = baseColor * diffuseFactor * (1.0 - metallic * 0.48)
                     + specular
                     + clearCoatTerm
                     + rimEdge;
 
-                // Subtle soft ACES-like tone compression so highlights never look clipped
-                color = color / (color + vec3(0.75)) * 1.48;
+                // Soft ACES-like tone compression so highlights look cinematic and never flatly clipped
+                color = color / (color + vec3(0.72)) * 1.50;
 
-                // Ground distance fog (dense inside garage, atmospheric wide horizon on circuit)
+                // Atmospheric sunset horizon fog
                 float dist = length(uCameraPos - vWorldPos);
                 float fogFactor = clamp(exp(-pow(dist * uFogDensity, 2.0)), 0.0, 1.0);
                 vec3 finalRgb = mix(uFogColor, color, fogFactor);
