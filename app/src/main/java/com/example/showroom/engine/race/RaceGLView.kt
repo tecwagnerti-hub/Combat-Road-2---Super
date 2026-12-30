@@ -31,11 +31,19 @@ class RaceGLView(
 ) : GLSurfaceView(context) {
 
     private val audioEngine = RaceAudioEngine(context.applicationContext)
+    private val haptics = HapticFeedbackEngine(context.applicationContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingHud = AtomicReference<RaceHudSnapshot?>(null)
     private val dispatchHudRunnable = Runnable {
         pendingHud.getAndSet(null)?.let(onHudSnapshot)
     }
+
+    @Volatile private var lastCrashSeq = 0
+    @Volatile private var lastExplosionSeq = 0
+    @Volatile private var lastGunshotSeq = 0
+    @Volatile private var lastShellshockSeq = 0
+    @Volatile private var lastPickupSeq = 0
+    @Volatile private var lastScrapeHapticMs = 0L
 
     val raceRenderer = RaceRenderer(
         playerBuild = playerBuild,
@@ -47,6 +55,34 @@ class RaceGLView(
         },
         onAudioTick = { snap, shiftSeq, colSeq, colIntensity ->
             audioEngine.update(snap, shiftSeq, colSeq, colIntensity)
+        },
+        onCombatEvents = { events, scrapeIntensity ->
+            if (events.crashSeq != lastCrashSeq) {
+                lastCrashSeq = events.crashSeq
+                haptics.triggerCrashDramatic()
+            } else if (events.explosionSeq != lastExplosionSeq) {
+                lastExplosionSeq = events.explosionSeq
+                haptics.triggerExplosion(events.explosionIntensity)
+            }
+            if (events.gunshotSeq != lastGunshotSeq) {
+                lastGunshotSeq = events.gunshotSeq
+                haptics.triggerGunshot()
+            }
+            if (events.shellshockSeq != lastShellshockSeq) {
+                lastShellshockSeq = events.shellshockSeq
+                haptics.triggerShellshock()
+            }
+            if (events.pickupSeq != lastPickupSeq) {
+                lastPickupSeq = events.pickupSeq
+                haptics.triggerPickup()
+            }
+            if (scrapeIntensity > 0.22f) {
+                val now = System.currentTimeMillis()
+                if (now - lastScrapeHapticMs > 70L) {
+                    lastScrapeHapticMs = now
+                    haptics.triggerScrapeTick(scrapeIntensity)
+                }
+            }
         }
     )
 
@@ -87,6 +123,7 @@ class RaceGLView(
     }
 
     override fun onPause() {
+        haptics.cancelAll()
         audioEngine.setPaused(true)
         super.onPause()
     }
@@ -94,12 +131,14 @@ class RaceGLView(
     override fun onDetachedFromWindow() {
         mainHandler.removeCallbacks(dispatchHudRunnable)
         pendingHud.set(null)
+        haptics.cancelAll()
         raceRenderer.release()
         audioEngine.release()
         super.onDetachedFromWindow()
     }
 
     fun setPaused(paused: Boolean) {
+        if (paused) haptics.cancelAll()
         raceRenderer.isPaused = paused
         audioEngine.setPaused(paused)
     }
@@ -131,7 +170,26 @@ class RaceGLView(
         raceRenderer.requestNitro()
     }
 
+    fun selectPowerUpSlot(index: Int) {
+        haptics.triggerUiTick()
+        raceRenderer.selectPowerUpSlot(index)
+    }
+
+    fun cyclePowerUpSlot(delta: Int) {
+        haptics.triggerUiTick()
+        raceRenderer.cyclePowerUpSlot(delta)
+    }
+
+    fun firePowerUp(isForward: Boolean) {
+        raceRenderer.firePowerUp(isForward)
+    }
+
     fun restartRace() {
+        lastCrashSeq = 0
+        lastExplosionSeq = 0
+        lastGunshotSeq = 0
+        lastShellshockSeq = 0
+        lastPickupSeq = 0
         raceRenderer.requestRestart()
         raceRenderer.isPaused = false
     }
@@ -204,10 +262,28 @@ class RaceGLView(
                 return true
             }
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
-            KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_X,
+            KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1 -> {
                 activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
                 raceRenderer.requestNitro()
+                return true
+            }
+            KeyEvent.KEYCODE_Q -> {
+                cyclePowerUpSlot(-1)
+                return true
+            }
+            KeyEvent.KEYCODE_E -> {
+                cyclePowerUpSlot(1)
+                return true
+            }
+            KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_B -> {
+                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                firePowerUp(true)
+                return true
+            }
+            KeyEvent.KEYCODE_G, KeyEvent.KEYCODE_BUTTON_X -> {
+                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                firePowerUp(false)
                 return true
             }
             KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT -> {

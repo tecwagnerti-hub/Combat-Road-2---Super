@@ -90,7 +90,8 @@ class RaceRenderer(
     private val playerBuild: CarBuildConfig,
     private val totalLaps: Int = 3,
     private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
-    private val onAudioTick: (RaceHudSnapshot, Int, Int, Float) -> Unit = { _, _, _, _ -> }
+    private val onAudioTick: (RaceHudSnapshot, Int, Int, Float) -> Unit = { _, _, _, _ -> },
+    private val onCombatEvents: (CombatEventState, Float) -> Unit = { _, _ -> }
 ) : GLSurfaceView.Renderer {
 
     private val shader = ShaderProgram()
@@ -119,6 +120,9 @@ class RaceRenderer(
     private var scratchDecalBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
+    private val combatEffects = CombatEffects3D(playerBuild.paint.hex)
+    private val pendingCombatActions = ConcurrentLinkedQueue<() -> Unit>()
+    private var lastCrashBounceSeq = 0
 
     private val chunkBounds = TrackMeshGenerator.computeChunkBounds(track, TrackMeshGenerator.NUM_CHUNKS)
     private val chunkVisible = BooleanArray(TrackMeshGenerator.NUM_CHUNKS)
@@ -257,6 +261,18 @@ class RaceRenderer(
         pendingReset = true
     }
 
+    fun selectPowerUpSlot(index: Int) {
+        pendingCombatActions.offer { physics.selectPowerUpSlot(index) }
+    }
+
+    fun cyclePowerUpSlot(delta: Int) {
+        pendingCombatActions.offer { physics.cyclePowerUpSlot(delta) }
+    }
+
+    fun firePowerUp(isForward: Boolean) {
+        pendingCombatActions.offer { physics.firePowerUp(isForward) }
+    }
+
     fun release() {
         chunkExecutor.shutdownNow()
     }
@@ -282,6 +298,7 @@ class RaceRenderer(
         scratchDecalBuffer = null
         playerCarBundle = null
         rivalBundles.clear()
+        combatEffects.releaseReferences()
         // EGL context was lost/recreated; drop stale chunk references without deleting dead GL handles
         for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
         pendingChunkUploads.clear()
@@ -334,6 +351,7 @@ class RaceRenderer(
             for (rMesh in ready.rivalMeshes) {
                 rivalBundles.add(GlCarBundle(rMesh))
             }
+            combatEffects.initGl()
             lastFrameNanos = System.nanoTime()
         }
 
@@ -346,14 +364,19 @@ class RaceRenderer(
 
         if (pendingReset) {
             pendingReset = false
+            pendingCombatActions.clear()
             physics.reset()
             hasInitializedCam = false
             for (s in sparks) s.active = false
             sparkSpawnAccum = 0f
+            lastCrashBounceSeq = 0
         }
 
         if (!isPaused) {
-            elapsedTime += rawDt
+            while (true) {
+                val cmd = pendingCombatActions.poll() ?: break
+                cmd()
+            }
             val nitroReq = pendingNitroTrigger
             pendingNitroTrigger = false
             val stepInput = if (nitroReq && !inputState.nitroRequested) {
@@ -362,7 +385,12 @@ class RaceRenderer(
                 inputState
             }
             physics.step(rawDt, stepInput)
-            updateSparks(rawDt)
+            elapsedTime += physics.lastScaledDt
+            if (physics.crashBounceEventSeq != lastCrashBounceSeq) {
+                lastCrashBounceSeq = physics.crashBounceEventSeq
+                spawnSparkBurst(physics.scrapeWorldPos, 18)
+            }
+            updateSparks(physics.lastScaledDt)
         }
 
         updateChunkStreaming()
@@ -446,11 +474,12 @@ class RaceRenderer(
                 steerDeg = rival.steerVisualDeg,
                 wheelSpinDeg = rival.wheelSpinDeg,
                 showNitro = false,
-                useStencilShadow = nearCamera
+                useStencilShadow = nearCamera && rival.airY < 3.5f,
+                tumbleWheelsWithBody = rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f
             )
         }
 
-        // 4. Draw Player's Customized Car (blinks while intangible during hard-crash recovery!)
+        // 4. Draw Player's Customized Car (blinks while intangible after crash recovery; tumbles freely in Crash-Cam!)
         if (physics.isRespawnBlinkVisible) {
             playerCarBundle?.let { bundle ->
                 drawCar(
@@ -465,15 +494,21 @@ class RaceRenderer(
                     rollDeg = physics.renderRollDeg,
                     steerDeg = physics.renderSteerVisualDeg,
                     wheelSpinDeg = physics.wheelSpinDeg,
-                    showNitro = physics.nitroActive,
+                    showNitro = physics.nitroActive && !physics.isCrashing,
                     showScratches = true,
-                    useStencilShadow = true
+                    useStencilShadow = !physics.isCrashing || (pPos.y - physics.renderGroundY) < 4.5f,
+                    tumbleWheelsWithBody = physics.isCrashing || physics.airY > 0.08f
                 )
             }
         }
 
-        // 5. Draw bright 3D scrape spark streaks bursting off the guardrail contact corner
+        // 5. Combat Road 3D Power-Ups, Mines, Oil Slicks, Energy Bolts, Purple Shellshock Spheres, Explosions & Debris!
+        combatEffects.draw(shader, vpMatrix, physics, camPos, elapsedTime)
+
+        // 6. Draw bright 3D scrape spark streaks bursting off the guardrail / roof impact
         drawSparks()
+
+        onCombatEvents(physics.combat.events, physics.scrapeIntensity)
 
         hudTimer += rawDt
         if (hudTimer >= 0.066f) {
@@ -523,6 +558,27 @@ class RaceRenderer(
 
     private fun updateCamera(dt: Float) {
         val targetPos = physics.renderPosition
+        if (physics.isCrashing) {
+            // Dramatic Burnout Paradise-style low-angle orbiting slow-motion Crash-Cam!
+            val t = physics.crashRealTimer
+            val orbitAngle = t * 0.85f + 0.55f
+            val orbitDist = 8.4f - (t / physics.crashDuration).coerceIn(0f, 1f) * 1.4f
+            val camY = maxOf(physics.renderGroundY + 1.5f, targetPos.y + 1.9f + sin(t * 1.8f) * 0.65f)
+            val shakeAmt = physics.collisionCameraShake
+            val crashShake = Vec3(
+                sin(t * 88f) * 0.34f * shakeAmt,
+                cos(t * 73f) * 0.28f * shakeAmt,
+                0f
+            )
+            camPos = Vec3(
+                targetPos.x + cos(orbitAngle) * orbitDist,
+                camY,
+                targetPos.z + sin(orbitAngle) * orbitDist
+            ) + crashShake
+            camLook = Vec3(targetPos.x, targetPos.y + 0.45f, targetPos.z)
+            camFov += (50f - camFov) * (1f - kotlin.math.exp(-dt * 6.0)).toFloat()
+            return
+        }
         val carYaw = physics.renderYawDeg
         // NFS / Blur style chase camera: stays locked onto chassis heading with gentle drift swing
         // and ZERO world-space lag along the forward axis (eliminates forward/back jitter completely!).
@@ -627,7 +683,8 @@ class RaceRenderer(
         wheelSpinDeg: Float,
         showNitro: Boolean,
         showScratches: Boolean = false,
-        useStencilShadow: Boolean = true
+        useStencilShadow: Boolean = true,
+        tumbleWheelsWithBody: Boolean = false
     ) {
         val zFront = carId.wheelBase * 0.5f
         val zRear = -carId.wheelBase * 0.5f
@@ -740,14 +797,15 @@ class RaceRenderer(
             drawCornerScratches(carId)
         }
 
-        // 4. Four grounded wheels + upright brake calipers (zero heap allocation!)
+        // 4. Four wheels + calipers: planted flat on road normally, OR attached to tumbling chassis during flip/rollover!
+        val wheelRootMatrix = if (tumbleWheelsWithBody) baseCarMatrix else roadCarMatrix
         for (wIdx in 0 until 4) {
             val isLeft = wIdx == 1 || wIdx == 3
             val isFront = wIdx < 2
             val wx = if (isLeft) -trackX else trackX
             val wz = if (isFront) zFront else zRear
             val sDeg = if (isFront) steerDeg else 0f
-            System.arraycopy(roadCarMatrix, 0, modelMatrix, 0, 16)
+            System.arraycopy(wheelRootMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
             if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
             if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
@@ -756,7 +814,7 @@ class RaceRenderer(
             uploadMatrices(modelMatrix)
             bundle.wheel.draw(shader)
 
-            System.arraycopy(roadCarMatrix, 0, modelMatrix, 0, 16)
+            System.arraycopy(wheelRootMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
             if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
             if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
@@ -826,6 +884,24 @@ class RaceRenderer(
     private fun nextRand01(): Float {
         sparkSeed = sparkSeed * 1664525u + 1013904223u
         return ((sparkSeed shr 8) and 0xFFFFu).toFloat() / 65535f
+    }
+
+    private fun spawnSparkBurst(origin: Vec3, count: Int) {
+        for (i in 0 until count) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % sparks.size
+            val ang = nextRand01() * (PI.toFloat() * 2f)
+            val spd = 4.0f + nextRand01() * 14.0f
+            s.active = true
+            s.x = origin.x + (nextRand01() - 0.5f) * 0.6f
+            s.y = origin.y + 0.12f + nextRand01() * 0.4f
+            s.z = origin.z + (nextRand01() - 0.5f) * 0.6f
+            s.vx = cos(ang) * spd
+            s.vy = 2.5f + nextRand01() * 8.5f
+            s.vz = sin(ang) * spd
+            s.maxLife = 0.25f + nextRand01() * 0.35f
+            s.life = s.maxLife
+        }
     }
 
     private fun updateSparks(dt: Float) {

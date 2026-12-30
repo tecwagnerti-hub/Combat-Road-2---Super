@@ -55,7 +55,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.sin
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -100,6 +102,9 @@ fun RaceHudOverlay(
     onTogglePause: () -> Unit,
     onRestart: () -> Unit,
     onReturnGarage: () -> Unit,
+    onSelectBagSlot: (Int) -> Unit = {},
+    onCycleBagSlot: (Int) -> Unit = {},
+    onFirePowerUp: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val animNitro by animateFloatAsState(
@@ -115,13 +120,46 @@ fun RaceHudOverlay(
     val cdSteerRight = stringResource(R.string.cd_steer_right)
     val nitroReady = hud.nitroNormalized >= 0.16f
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // Crisp HUD micro-shake synced from collisionShake telemetry (zero 60Hz animation overhead!)
+    val shakeAmp = hud.collisionShake.coerceIn(0f, 1f)
+    val shakePhase = (hud.currentLapTimeMs % 1000L) * 0.08f
+    val shakeX = if (shakeAmp > 0.04f) sin(shakePhase * 3.1f) * shakeAmp * 14f else 0f
+    val shakeY = if (shakeAmp > 0.04f) sin(shakePhase * 4.7f + 1.2f) * shakeAmp * 10f else 0f
+    val shakeRot = if (shakeAmp > 0.08f) sin(shakePhase * 2.3f) * shakeAmp * 0.85f else 0f
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = shakeX
+                translationY = shakeY
+                rotationZ = shakeRot
+            }
+    ) {
         // 1. Clean low-overhead peripheral speed vignette (zero 60Hz overdraw, zero sky streaks)
         SpeedMotionBlurOverlay(
             speedKmh = hud.speedKmh,
             nitroActive = hud.nitroActive,
             modifier = Modifier.fillMaxSize()
         )
+
+        // 1b. Dramatic crimson/orange impact flash vignette on hard collision, mine, bolt or shellshock
+        if (hud.damageFlash > 0.04f) {
+            val fAlpha = (hud.damageFlash * 0.48f).coerceIn(0f, 0.48f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.45f to CrimsonAlert.copy(alpha = fAlpha * 0.28f),
+                                1.0f to RaceOrange.copy(alpha = fAlpha)
+                            )
+                        )
+                    )
+            )
+        }
 
         // 2. TOP-LEFT: GRID 2 Position Badge + Lap/Timer + AUTO toggle chip
         Row(
@@ -289,7 +327,7 @@ fun RaceHudOverlay(
 
             // Live Drift Points Popup
             AnimatedVisibility(
-                visible = hud.isDrifting && hud.activeDriftPoints >= 20,
+                visible = hud.isDrifting && hud.activeDriftPoints >= 20 && !hud.isCrashing,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -308,6 +346,102 @@ fun RaceHudOverlay(
                             letterSpacing = 1.sp
                         ),
                         color = AsphaltObsidian
+                    )
+                }
+            }
+
+            // Incoming Homing Energy Bolt alert
+            AnimatedVisibility(
+                visible = hud.incomingBoltWarning && !hud.isCrashing,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(slantButtonShape(14f))
+                        .background(CrimsonAlert.copy(alpha = 0.90f))
+                        .border(1.5.dp, Color.White, slantButtonShape(14f))
+                        .padding(horizontal = 14.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "⚠ ${stringResource(R.string.label_incoming_bolt)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.2.sp
+                        ),
+                        color = Color.White
+                    )
+                }
+            }
+
+            // Oil slick low-grip warning
+            AnimatedVisibility(
+                visible = hud.oilSlipActive && !hud.isCrashing,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(slantButtonShape(14f))
+                        .background(Color(0xDD4C571E))
+                        .border(1.2.dp, Color(0xFFD9F99D), slantButtonShape(14f))
+                        .padding(horizontal = 14.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_oil_slip),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.1.sp
+                        ),
+                        color = Color(0xFFECFCCB)
+                    )
+                }
+            }
+
+            // Target Lock-On pill for Machine Gun (within 100m ahead)
+            AnimatedVisibility(
+                visible = hud.lockedRivalDistM > 0 && !hud.incomingBoltWarning && !hud.oilSlipActive && !hud.isCrashing,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(slantButtonShape(12f))
+                        .background(AsphaltObsidian.copy(alpha = 0.80f))
+                        .border(1.dp, Color(0xFFFACC15), slantButtonShape(12f))
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.label_target_lock)} • ${hud.lockedRivalDistM}m",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color(0xFFFACC15)
+                    )
+                }
+            }
+
+            // Combat action toast (NITRO 100%, SHELLSHOCK, MINA +150m, NOCAUTE!)
+            AnimatedVisibility(
+                visible = hud.combatToast.isNotEmpty() && !hud.isCrashing,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(slantButtonShape(14f))
+                        .background(CarbonPanelGlass.copy(alpha = 0.92f))
+                        .border(1.5.dp, SignalCyan, slantButtonShape(14f))
+                        .padding(horizontal = 14.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = hud.combatToast,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.2.sp
+                        ),
+                        color = TelemetryWhite
                     )
                 }
             }
@@ -669,6 +803,58 @@ fun RaceHudOverlay(
                             letterSpacing = 1.4.sp
                         ),
                         color = TelemetryWhite
+                    )
+                }
+            }
+        }
+
+        // 6b. BOTTOM-CENTER: Floating Blur-style 3-slot Power-Up Bag + Integrated HP Bar
+        if (hud.isRaceStarted && !hud.isFinished && !hud.isCrashing) {
+            BlurPowerUpBag(
+                slots = hud.bagSlots,
+                selectedIndex = hud.selectedBagSlot,
+                health = hud.playerHealth,
+                lockedRivalDistM = hud.lockedRivalDistM,
+                repairAuraActive = hud.repairAuraActive,
+                onSelectSlot = onSelectBagSlot,
+                onCycleSlot = onCycleBagSlot,
+                onFire = onFirePowerUp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+            )
+        }
+
+        // 6c. Dramatic Slow-Motion Crash-Cam Cinema Letterbox Bars & Callout
+        AnimatedVisibility(
+            visible = hud.isCrashing,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(Color.Black.copy(alpha = 0.88f))
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .background(Color.Black.copy(alpha = 0.88f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${hud.crashReason.ifEmpty { stringResource(R.string.label_crash_slowmo) }}  •  CÂMERA LENTA",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 2.4.sp
+                        ),
+                        color = RaceOrange
                     )
                 }
             }

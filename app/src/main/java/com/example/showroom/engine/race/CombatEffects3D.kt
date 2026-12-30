@@ -1,0 +1,489 @@
+package com.example.showroom.engine.race
+
+import android.opengl.GLES20
+import android.opengl.Matrix
+import com.example.showroom.engine.gl.GlMeshBuffer
+import com.example.showroom.engine.gl.ShaderProgram
+import com.example.showroom.engine.math.Color4
+import com.example.showroom.engine.math.MeshBuilder
+import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.math.VertexMaterial
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * High-impact, zero-allocation OpenGL ES 2.0 renderer for Combat Road visuals:
+ *  - Rotating Blur-style track pickup pods + road halo rings
+ *  - Armed spiked Mines with pulsing crimson warning core
+ *  - Glossy dark iridescent Oil Slicks (shrink softly as they dry over 16s)
+ *  - Homing Energy Bolts & golden Machine Gun bullet tracers
+ *  - Expanding semi-transparent purple SHELLSHOCK sphere + glowing shock rings
+ *  - Repair aura ring, rival target-lock diamond reticle, explosions, debris shards & smoke/fire puffs
+ */
+class CombatEffects3D(playerPaintHex: Long) {
+
+    private val modelMatrix = FloatArray(16)
+    private val mvpMatrix = FloatArray(16)
+    private val normalMatrix = FloatArray(9)
+
+    private var pickupRingBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupPodBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var mineBodyBuffer: GlMeshBuffer? = null
+    private var mineBeaconBuffer: GlMeshBuffer? = null
+    private var oilSlickBuffer: GlMeshBuffer? = null
+    private var boltCoreBuffer: GlMeshBuffer? = null
+    private var boltAuraBuffer: GlMeshBuffer? = null
+    private var bulletTracerBuffer: GlMeshBuffer? = null
+    private var shellshockSphereBuffer: GlMeshBuffer? = null
+    private var shellshockRingBuffer: GlMeshBuffer? = null
+    private var repairRingBuffer: GlMeshBuffer? = null
+    private var lockDiamondBuffer: GlMeshBuffer? = null
+    private var expFireBuffer: GlMeshBuffer? = null
+    private var expCyanBuffer: GlMeshBuffer? = null
+    private var expPurpleBuffer: GlMeshBuffer? = null
+    private var expGreenBuffer: GlMeshBuffer? = null
+    private var expFlashBuffer: GlMeshBuffer? = null
+    private var debrisBuffers: Array<GlMeshBuffer?> = arrayOfNulls(4)
+    private var smokeDarkBuffer: GlMeshBuffer? = null
+    private var firePuffBuffer: GlMeshBuffer? = null
+
+    private val paintColor = Color4.fromHex(playerPaintHex)
+
+    fun initGl() {
+        val rings = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+        val pods = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+        for (type in PowerUpType.entries) {
+            val col = Color4.fromHex(type.colorHex)
+            rings[type] = GlMeshBuffer(buildHaloRingMesh(radius = 1.45f, tube = 0.085f, segments = 20, color = col.withAlpha(0.72f), emissive = 1.7f))
+            pods[type] = GlMeshBuffer(buildOctaDiamondMesh(radius = 0.56f, height = 0.86f, color = col.withAlpha(0.95f), emissive = 2.0f))
+        }
+        pickupRingBuffers = rings
+        pickupPodBuffers = pods
+
+        mineBodyBuffer = GlMeshBuffer(buildMineBodyMesh())
+        mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.16f, latSteps = 6, lonSteps = 10, color = Color4.fromHex(0xFF2200, 0.96f), emissive = 2.8f))
+        oilSlickBuffer = GlMeshBuffer(buildOilSlickMesh())
+        boltCoreBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.36f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFFE6EE, 0.98f), emissive = 3.0f))
+        boltAuraBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.68f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFF2E63, 0.50f), emissive = 2.4f))
+        bulletTracerBuffer = GlMeshBuffer(buildBulletTracerMesh())
+
+        // Signature semi-transparent purple SHELLSHOCK sphere + bright neon equator rings
+        shellshockSphereBuffer = GlMeshBuffer(
+            buildSphereMesh(radius = 1.0f, latSteps = 12, lonSteps = 20, color = Color4.fromHex(0xA855F7, 0.30f), emissive = 1.9f)
+        )
+        shellshockRingBuffer = GlMeshBuffer(
+            buildHaloRingMesh(radius = 1.0f, tube = 0.042f, segments = 28, color = Color4.fromHex(0xE9D5FF, 0.72f), emissive = 2.5f)
+        )
+
+        repairRingBuffer = GlMeshBuffer(
+            buildHaloRingMesh(radius = 2.4f, tube = 0.12f, segments = 24, color = Color4.fromHex(0x22C55E, 0.78f), emissive = 2.4f)
+        )
+        lockDiamondBuffer = GlMeshBuffer(
+            buildHaloRingMesh(radius = 1.15f, tube = 0.10f, segments = 4, color = Color4.fromHex(0xFACC15, 0.92f), emissive = 2.8f)
+        )
+
+        expFireBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xFF6B1A, 0.68f), emissive = 2.6f))
+        expCyanBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x22D3EE, 0.62f), emissive = 2.6f))
+        expPurpleBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xC084FC, 0.62f), emissive = 2.5f))
+        expGreenBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x4ADE80, 0.56f), emissive = 2.3f))
+        expFlashBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 7, lonSteps = 10, color = Color4.fromHex(0xFFF6D6, 0.76f), emissive = 3.2f))
+
+        debrisBuffers = arrayOf(
+            GlMeshBuffer(buildDebrisShardMesh(paintColor, VertexMaterial(0.55f, 0.30f, 0.12f, 0.6f))),
+            GlMeshBuffer(buildDebrisShardMesh(Color4.fromHex(0x252830), VertexMaterial(0.25f, 0.55f, 0f, 0.1f))),
+            GlMeshBuffer(buildDebrisShardMesh(Color4.fromHex(0xD8E2EC, 0.9f), VertexMaterial(0.85f, 0.18f, 0.2f, 0.8f))),
+            GlMeshBuffer(buildDebrisShardMesh(Color4.fromHex(0xFF8C1A), VertexMaterial(0f, 0.2f, 2.5f, 0f)))
+        )
+
+        smokeDarkBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 6, lonSteps = 8, color = Color4.fromHex(0x262930, 0.52f), emissive = 0.22f))
+        firePuffBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 6, lonSteps = 8, color = Color4.fromHex(0xFF5A00, 0.78f), emissive = 2.8f))
+    }
+
+    fun releaseReferences() {
+        pickupRingBuffers = emptyMap()
+        pickupPodBuffers = emptyMap()
+        mineBodyBuffer = null
+        mineBeaconBuffer = null
+        oilSlickBuffer = null
+        boltCoreBuffer = null
+        boltAuraBuffer = null
+        bulletTracerBuffer = null
+        shellshockSphereBuffer = null
+        shellshockRingBuffer = null
+        repairRingBuffer = null
+        lockDiamondBuffer = null
+        expFireBuffer = null
+        expCyanBuffer = null
+        expPurpleBuffer = null
+        expGreenBuffer = null
+        expFlashBuffer = null
+        debrisBuffers = arrayOfNulls(4)
+        smokeDarkBuffer = null
+        firePuffBuffer = null
+    }
+
+    fun draw(
+        shader: ShaderProgram,
+        vpMatrix: FloatArray,
+        physics: RacePhysicsEngine,
+        camPos: Vec3,
+        elapsedTime: Float
+    ) {
+        val combat = physics.combat
+
+        // 1. Opaque solid objects (mines & tumbling debris shards)
+        mineBodyBuffer?.let { mineMesh ->
+            for (h in combat.hazards) {
+                if (!h.active || h.kind != HazardKind.MINE) continue
+                if (!isWithinRange(h.position, camPos, 240f)) continue
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y, h.position.z)
+                Matrix.rotateM(modelMatrix, 0, elapsedTime * (if (h.armTimer > 0f) 180f else 48f), 0f, 1f, 0f)
+                upload(shader, vpMatrix)
+                mineMesh.draw(shader)
+            }
+        }
+
+        // Tumbling 3D debris shards (paint, carbon, glass, hot embers)
+        for (d in combat.debris) {
+            if (!d.active) continue
+            val buf = debrisBuffers.getOrNull(d.colorKind) ?: continue
+            val lifeFrac = (d.life / d.maxLife).coerceIn(0.2f, 1f)
+            val s = d.scale * (0.4f + 0.6f * lifeFrac)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, d.x, d.y, d.z)
+            Matrix.rotateM(modelMatrix, 0, d.rx, 1f, 0f, 0f)
+            Matrix.rotateM(modelMatrix, 0, d.ry, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, d.rz, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, s, s, s)
+            upload(shader, vpMatrix)
+            buf.draw(shader)
+        }
+
+        // 2. Translucent & glowing pass (no depth writes so spheres & rings blend crisply!)
+        GLES20.glDepthMask(false)
+
+        // 2a. Oil slick puddles (shrink smoothly as they dry up over 16s!)
+        oilSlickBuffer?.let { oilMesh ->
+            for (h in combat.hazards) {
+                if (!h.active || h.kind != HazardKind.OIL_SLICK) continue
+                if (!isWithinRange(h.position, camPos, 240f)) continue
+                val dryFrac = (h.lifeTimer / h.maxLife).coerceIn(0f, 1f)
+                val sc = 0.45f + 0.65f * sqrt(dryFrac)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.065f, h.position.z)
+                Matrix.scaleM(modelMatrix, 0, sc, 1f, sc)
+                upload(shader, vpMatrix)
+                oilMesh.draw(shader)
+            }
+        }
+
+        // 2b. Track pickup pods & road halo rings
+        for (p in combat.pickups) {
+            if (p.respawnTimer > 0f) continue
+            if (!isWithinRange(p.position, camPos, 235f)) continue
+            val ringBuf = pickupRingBuffers[p.type] ?: continue
+            val podBuf = pickupPodBuffers[p.type] ?: continue
+            val bob = sin(elapsedTime * 3.8f + p.id * 1.1f) * 0.16f
+            val spin = (elapsedTime * 95f + p.id * 37f) % 360f
+            val ringScale = 0.92f + 0.10f * sin(elapsedTime * 5.0f + p.id)
+
+            // Halo on road plane
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.80f, p.position.z)
+            Matrix.scaleM(modelMatrix, 0, ringScale, 1f, ringScale)
+            upload(shader, vpMatrix)
+            ringBuf.draw(shader)
+
+            // Floating rotating diamond power-up orb
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y + bob, p.position.z)
+            Matrix.rotateM(modelMatrix, 0, spin, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, 14f, 1f, 0f, 0f)
+            upload(shader, vpMatrix)
+            podBuf.draw(shader)
+        }
+
+        // 2c. Pulsing mine warning beacons
+        mineBeaconBuffer?.let { beacon ->
+            val pulse = 0.75f + 0.55f * (0.5f + 0.5f * sin(elapsedTime * 16f))
+            for (h in combat.hazards) {
+                if (!h.active || h.kind != HazardKind.MINE) continue
+                if (!isWithinRange(h.position, camPos, 240f)) continue
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, h.position.x, h.position.y + 0.24f, h.position.z)
+                Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                upload(shader, vpMatrix)
+                beacon.draw(shader)
+            }
+        }
+
+        // 2d. Dark rising smoke puffs (standard alpha blend)
+        smokeDarkBuffer?.let { smoke ->
+            for (s in combat.smokePuffs) {
+                if (!s.active || s.isFire) continue
+                val t = (s.life / s.maxLife).coerceIn(0.1f, 1f)
+                val sc = s.radius * (0.65f + (1f - t) * 0.65f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, s.x, s.y, s.z)
+                Matrix.scaleM(modelMatrix, 0, sc, sc, sc)
+                upload(shader, vpMatrix)
+                smoke.draw(shader)
+            }
+        }
+
+        // 2e. Locked-on rival diamond reticle (Machine Gun 100m auto-lock!)
+        val lockIdx = combat.events.lockedRivalIndex
+        if (lockIdx in physics.rivals.indices && !physics.isCrashing) {
+            lockDiamondBuffer?.let { diamond ->
+                val r = physics.rivals[lockIdx]
+                val pulse = 0.85f + 0.22f * sin(elapsedTime * 12f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, r.position.x, r.position.y + 2.35f, r.position.z)
+                Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+                Matrix.rotateM(modelMatrix, 0, elapsedTime * 140f, 0f, 0f, 1f)
+                Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                upload(shader, vpMatrix)
+                diamond.draw(shader)
+            }
+        }
+
+        // 2f. Active semi-transparent PURPLE SHELLSHOCK spheres! (Drawn with normal alpha first for crisp purple glass body)
+        val swSphere = shellshockSphereBuffer
+        val swRing = shellshockRingBuffer
+        if (swSphere != null && swRing != null) {
+            for (sw in combat.shockwaves) {
+                if (!sw.active) continue
+                val r = sw.radius
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, sw.center.x, sw.center.y, sw.center.z)
+                Matrix.scaleM(modelMatrix, 0, r, r, r)
+                upload(shader, vpMatrix)
+                swSphere.draw(shader)
+
+                // Twin glowing neon-purple shock rings sweeping around the dome
+                Matrix.rotateM(modelMatrix, 0, elapsedTime * 160f, 0f, 1f, 0f)
+                upload(shader, vpMatrix)
+                swRing.draw(shader)
+
+                Matrix.rotateM(modelMatrix, 0, 58f, 1f, 0f, 0f)
+                upload(shader, vpMatrix)
+                swRing.draw(shader)
+            }
+        }
+
+        // 2g. Additive emissive pass: Energy Bolts, Bullet Tracers, Repair Aura, Explosions & Fire puffs
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+
+        if (physics.repairAuraTimer > 0f && !physics.isCrashing) {
+            repairRingBuffer?.let { ring ->
+                val p = physics.renderPosition
+                val lift = (1f - (physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)) * 1.4f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, p.x, physics.renderGroundY + 0.15f + lift, p.z)
+                Matrix.scaleM(modelMatrix, 0, 1.0f + lift * 0.15f, 1f, 1.0f + lift * 0.15f)
+                upload(shader, vpMatrix)
+                ring.draw(shader)
+            }
+        }
+
+        for (pr in combat.projectiles) {
+            if (!pr.active) continue
+            if (pr.kind == ProjectileKind.ENERGY_BOLT) {
+                val auraSc = 0.85f + 0.30f * sin(elapsedTime * 28f + pr.id)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, pr.position.x, pr.position.y, pr.position.z)
+                Matrix.scaleM(modelMatrix, 0, auraSc, auraSc, auraSc)
+                upload(shader, vpMatrix)
+                boltAuraBuffer?.draw(shader)
+                boltCoreBuffer?.draw(shader)
+            } else {
+                val yaw = Math.toDegrees(atan2(pr.velX.toDouble(), pr.velZ.toDouble())).toFloat()
+                val horiz = sqrt(pr.velX * pr.velX + pr.velZ * pr.velZ).coerceAtLeast(0.1f)
+                val pitch = -Math.toDegrees(atan2(pr.velY.toDouble(), horiz.toDouble())).toFloat()
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, pr.position.x, pr.position.y, pr.position.z)
+                Matrix.rotateM(modelMatrix, 0, yaw, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, pitch, 1f, 0f, 0f)
+                upload(shader, vpMatrix)
+                bulletTracerBuffer?.draw(shader)
+            }
+        }
+
+        for (e in combat.explosions) {
+            if (!e.active) continue
+            val buf = when (e.kind) {
+                ExplosionKind.FIREBALL -> expFireBuffer
+                ExplosionKind.CYAN_ENERGY -> expCyanBuffer
+                ExplosionKind.PURPLE_DISARM -> expPurpleBuffer
+                ExplosionKind.REPAIR_GREEN -> expGreenBuffer
+                ExplosionKind.IMPACT_FLASH -> expFlashBuffer
+            } ?: continue
+            val r = e.radius
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, e.position.x, e.position.y, e.position.z)
+            Matrix.scaleM(modelMatrix, 0, r, r * 0.85f, r)
+            upload(shader, vpMatrix)
+            buf.draw(shader)
+
+            // Inner white-hot flash core during first half of explosion
+            if (e.life > e.maxLife * 0.45f) {
+                val coreR = r * 0.52f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, e.position.x, e.position.y, e.position.z)
+                Matrix.scaleM(modelMatrix, 0, coreR, coreR, coreR)
+                upload(shader, vpMatrix)
+                expFlashBuffer?.draw(shader)
+            }
+        }
+
+        firePuffBuffer?.let { fire ->
+            for (s in combat.smokePuffs) {
+                if (!s.active || !s.isFire) continue
+                val t = (s.life / s.maxLife).coerceIn(0.1f, 1f)
+                val sc = s.radius * t * 1.15f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, s.x, s.y, s.z)
+                Matrix.scaleM(modelMatrix, 0, sc, sc, sc)
+                upload(shader, vpMatrix)
+                fire.draw(shader)
+            }
+        }
+
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(true)
+    }
+
+    private fun isWithinRange(pos: Vec3, camPos: Vec3, maxDist: Float): Boolean {
+        val dx = pos.x - camPos.x
+        val dz = pos.z - camPos.z
+        return dx * dx + dz * dz <= maxDist * maxDist
+    }
+
+    private fun upload(shader: ShaderProgram, vpMatrix: FloatArray) {
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0)
+        normalMatrix[0] = modelMatrix[0]; normalMatrix[1] = modelMatrix[1]; normalMatrix[2] = modelMatrix[2]
+        normalMatrix[3] = modelMatrix[4]; normalMatrix[4] = modelMatrix[5]; normalMatrix[5] = modelMatrix[6]
+        normalMatrix[6] = modelMatrix[8]; normalMatrix[7] = modelMatrix[9]; normalMatrix[8] = modelMatrix[10]
+        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+    }
+
+    // --- Procedural Mesh Builders ---
+
+    private fun buildOctaDiamondMesh(radius: Float, height: Float, color: Color4, emissive: Float) = MeshBuilder().apply {
+        val mat = VertexMaterial(0.2f, 0.15f, emissive = emissive, clearCoat = 0.8f)
+        val top = Vec3(0f, height * 0.65f, 0f)
+        val bot = Vec3(0f, -height * 0.65f, 0f)
+        val bright = color.brighten(1.35f)
+        val ring = List(6) { i ->
+            val a = i * (PI.toFloat() * 2f / 6f)
+            Vec3(cos(a) * radius, 0f, sin(a) * radius)
+        }
+        for (i in 0 until 6) {
+            val j = (i + 1) % 6
+            addTri(top, ring[j], ring[i], if (i % 2 == 0) bright else color, mat)
+            addTri(bot, ring[i], ring[j], color, mat)
+        }
+    }.build()
+
+    private fun buildHaloRingMesh(radius: Float, tube: Float, segments: Int, color: Color4, emissive: Float) = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0.2f, emissive = emissive, clearCoat = 0f)
+        val innerR = (radius - tube).coerceAtLeast(0.05f)
+        val outerR = radius + tube
+        for (i in 0 until segments) {
+            val a0 = i * (PI.toFloat() * 2f / segments)
+            val a1 = (i + 1) * (PI.toFloat() * 2f / segments)
+            val p0 = Vec3(cos(a0) * innerR, 0f, sin(a0) * innerR)
+            val p1 = Vec3(cos(a0) * outerR, 0f, sin(a0) * outerR)
+            val p2 = Vec3(cos(a1) * outerR, 0f, sin(a1) * outerR)
+            val p3 = Vec3(cos(a1) * innerR, 0f, sin(a1) * innerR)
+            addDoubleSidedQuad(p0, p1, p2, p3, color, mat)
+        }
+    }.build()
+
+    private fun buildMineBodyMesh() = MeshBuilder().apply {
+        val metal = Color4.fromHex(0x2F333B)
+        val orange = Color4.fromHex(0xFF6B1A)
+        val metalMat = VertexMaterial(0.85f, 0.30f, 0f, 0.4f)
+        val ringMat = VertexMaterial(0f, 0.2f, 1.9f, 0f)
+        val n = 10
+        val bot = List(n) { i ->
+            val a = i * (PI.toFloat() * 2f / n)
+            Vec3(cos(a) * 0.72f, 0f, sin(a) * 0.72f)
+        }
+        val top = List(n) { i ->
+            val a = i * (PI.toFloat() * 2f / n)
+            Vec3(cos(a) * 0.56f, 0.24f, sin(a) * 0.56f)
+        }
+        addLoft(listOf(bot, top), metal, metalMat, closedRing = true, capStart = true, capEnd = true)
+        // Outer glowing orange warning band + 4 metallic spikes
+        for (i in 0 until 4) {
+            val a = i * (PI.toFloat() * 0.5f)
+            val sx = cos(a) * 0.54f
+            val sz = sin(a) * 0.54f
+            addStrut(Vec3(sx, 0.14f, sz), Vec3(sx * 1.45f, 0.30f, sz * 1.45f), radius = 0.05f, sides = 4, color = orange, material = ringMat)
+        }
+    }.build()
+
+    private fun buildOilSlickMesh() = MeshBuilder().apply {
+        val centerCol = Color4.fromHex(0x0D1114, 0.88f)
+        val rimCol = Color4.fromHex(0x2B3A2C, 0.72f)
+        val oilMat = VertexMaterial(metallic = 0.0f, roughness = 0.12f, emissive = 0.22f, clearCoat = 1.0f)
+        val n = 14
+        val c = Vec3(0f, 0.02f, 0f)
+        val ring = List(n) { i ->
+            val a = i * (PI.toFloat() * 2f / n)
+            val wobble = 2.75f + 0.55f * sin(a * 3f) + 0.30f * cos(a * 5f)
+            Vec3(cos(a) * wobble, 0.01f, sin(a) * (wobble * 1.25f))
+        }
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            addTri(c, ring[j], ring[i], if (i % 3 == 0) rimCol else centerCol, oilMat)
+        }
+    }.build()
+
+    private fun buildBulletTracerMesh() = MeshBuilder().apply {
+        val tip = Color4.fromHex(0xFFFBE0)
+        val tail = Color4.fromHex(0xFACC15, 0.75f)
+        val mat = VertexMaterial(0f, 0.1f, emissive = 3.2f, clearCoat = 0f)
+        addStrut(Vec3(0f, 0f, 0.95f), Vec3(0f, 0f, -1.65f), radius = 0.075f, sides = 5, color = tip, material = mat)
+        addStrut(Vec3(0f, 0f, 0.15f), Vec3(0f, 0f, -2.1f), radius = 0.04f, sides = 5, color = tail, material = mat)
+    }.build()
+
+    private fun buildDebrisShardMesh(color: Color4, material: VertexMaterial) = MeshBuilder().apply {
+        val p0 = Vec3(-0.22f, -0.04f, -0.18f)
+        val p1 = Vec3(0.24f, 0.02f, -0.10f)
+        val p2 = Vec3(0.14f, 0.05f, 0.22f)
+        val p3 = Vec3(-0.12f, -0.02f, 0.16f)
+        addDoubleSidedQuad(p0, p1, p2, p3, color, material)
+    }.build()
+
+    private fun buildSphereMesh(
+        radius: Float,
+        latSteps: Int,
+        lonSteps: Int,
+        color: Color4,
+        emissive: Float
+    ) = MeshBuilder().apply {
+        val mat = VertexMaterial(metallic = 0f, roughness = 0.2f, emissive = emissive, clearCoat = 0f)
+        val rings = ArrayList<List<Vec3>>(latSteps + 1)
+        for (i in 0..latSteps) {
+            val phi = PI.toFloat() * (i.toFloat() / latSteps) - (PI.toFloat() * 0.5f)
+            val y = sin(phi) * radius
+            val r = cos(phi) * radius
+            val safeR = r.coerceAtLeast(0.004f)
+            rings.add(
+                List(lonSteps) { j ->
+                    val theta = j * (PI.toFloat() * 2f / lonSteps)
+                    Vec3(cos(theta) * safeR, y, sin(theta) * safeR)
+                }
+            )
+        }
+        addLoft(rings, color, mat, closedRing = true, capStart = false, capEnd = false)
+    }.build()
+}

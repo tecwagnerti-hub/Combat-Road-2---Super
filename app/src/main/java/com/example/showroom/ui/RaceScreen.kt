@@ -107,7 +107,10 @@ fun RaceScreen(
                 isPaused = false
                 raceView.restartRace()
             },
-            onReturnGarage = onExitToGarage
+            onReturnGarage = onExitToGarage,
+            onSelectBagSlot = { idx -> raceView.selectPowerUpSlot(idx) },
+            onCycleBagSlot = { delta -> raceView.cyclePowerUpSlot(delta) },
+            onFirePowerUp = { forward -> raceView.firePowerUp(forward) }
         )
     }
 }

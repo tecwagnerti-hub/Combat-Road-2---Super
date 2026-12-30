@@ -93,4 +93,11 @@
     <string name="cd_turnaround_sheet">Folha de referência em 8 ângulos de %1$s</string>
     <string name="turnaround_sheet_subtitle">%1$s • %2$d • REFERÊNCIA 8 ÂNGULOS</string>
     <string name="turnaround_sheet_caption">Frente, traseira, laterais, 3/4 dianteiro/traseiro, diagonal traseira e vista superior</string>
+    <string name="cd_powerup_bag">Bolsa de power-ups: arraste para os lados para selecionar, cima para frente, baixo para trás</string>
+    <string name="label_fire_forward">FRENTE</string>
+    <string name="label_fire_back">TRÁS</string>
+    <string name="label_incoming_bolt">DESCARGA A CAMINHO!</string>
+    <string name="label_oil_slip">ÓLEO NA PISTA!</string>
+    <string name="label_target_lock">ALVO TRAVADO</string>
+    <string name="label_crash_slowmo">IMPACTO CRÍTICO</string>
 </resources>
