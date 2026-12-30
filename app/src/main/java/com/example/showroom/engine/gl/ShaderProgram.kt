@@ -36,6 +36,8 @@ class ShaderProgram {
     var uReflectionPass = -1
     var uShadowPass = -1
     var uRoadPass = -1
+    var uSpeedNorm = -1
+    var uCarForward = -1
     var uTime = -1
     var uRevIntensity = -1
 
@@ -77,6 +79,8 @@ class ShaderProgram {
         uReflectionPass = GLES20.glGetUniformLocation(program, "uReflectionPass")
         uShadowPass = GLES20.glGetUniformLocation(program, "uShadowPass")
         uRoadPass = GLES20.glGetUniformLocation(program, "uRoadPass")
+        uSpeedNorm = GLES20.glGetUniformLocation(program, "uSpeedNorm")
+        uCarForward = GLES20.glGetUniformLocation(program, "uCarForward")
         uTime = GLES20.glGetUniformLocation(program, "uTime")
         uRevIntensity = GLES20.glGetUniformLocation(program, "uRevIntensity")
     }
@@ -145,7 +149,9 @@ class ShaderProgram {
             uniform float uAmbientStrength;
             uniform float uReflectionPass; // 1.0 when rendering mirrored car under floor
             uniform float uShadowPass;     // 1.0 for pure dark projected silhouette shadow
-            uniform float uRoadPass;       // 1.0 for matte textured asphalt (aggregate grain, zero glare)
+            uniform float uRoadPass;       // 1.0 for matte textured asphalt with speed motion blur
+            uniform float uSpeedNorm;      // 0..1+ normalized car speed for directional road streaks
+            uniform vec2 uCarForward;      // normalized XZ car heading direction
             uniform float uTime;
             uniform float uRevIntensity;
 
@@ -183,18 +189,32 @@ class ShaderProgram {
 
                 vec3 baseColor = vColor.rgb;
 
-                // Crisp matte procedural asphalt aggregate texture streamed strictly around the car
+                // Crisp matte procedural asphalt aggregate texture with high-speed directional motion blur
                 if (uRoadPass > 0.5) {
                     float distR = length(uCameraPos - vWorldPos);
                     vec3 asphaltCol = baseColor;
                     if (distR < 420.0) {
                         vec2 wp = vWorldPos.xz;
+                        float blurAmt = smoothstep(0.20, 0.90, uSpeedNorm);
+                        vec2 fwd = uCarForward;
+                        vec2 rgt = vec2(-fwd.y, fwd.x);
+                        float along = dot(wp, fwd);
+                        float across = dot(wp, rgt);
+
                         float gFine = hash21(floor(wp * 14.0));
                         float gMed = hash21(floor(wp * 3.8));
                         float gPatch = sin(wp.x * 0.14) * cos(wp.y * 0.14) * 0.5 + 0.5;
-                        float grain = (gFine - 0.5) * 0.11 + (gMed - 0.5) * 0.07 + (gPatch - 0.5) * 0.04;
+                        float baseGrain = (gFine - 0.5) * 0.11 + (gMed - 0.5) * 0.07 + (gPatch - 0.5) * 0.04;
+
+                        // Anisotropic longitudinal streak blur stretched along travel direction
+                        float stretch = mix(10.0, 0.85, blurAmt);
+                        float gStreak = hash21(floor(vec2(across * 9.5, along * stretch)));
+                        float streakGrain = (gStreak - 0.5) * (0.16 + 0.11 * blurAmt);
+                        float grain = mix(baseGrain, streakGrain, blurAmt * 0.85);
+
+                        float rushBand = (sin(along * 0.55) * 0.5) * 0.036 * blurAmt * (1.0 - smoothstep(110.0, 340.0, distR));
                         float grainMask = 1.0 - smoothstep(180.0, 420.0, distR);
-                        asphaltCol = clamp(baseColor + vec3(grain * 0.72 * grainMask), 0.05, 0.34);
+                        asphaltCol = clamp(baseColor + vec3(grain * 0.78 * grainMask + rushBand), 0.04, 0.36);
                     }
 
                     vec3 Lsun = normalize(vec3(0.46, 0.80, 0.39));

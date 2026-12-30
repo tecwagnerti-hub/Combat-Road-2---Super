@@ -40,19 +40,31 @@ private class SparkParticle(
     var maxLife: Float = 0.35f
 )
 
+private class PreparedTrackChunk(chunk: GeneratedTrackChunk) {
+    val index: Int = chunk.index
+    val asphaltVerts: Int = chunk.asphalt.vertexCount
+    val asphaltBuf = GlMeshBuffer.packToDirectBuffer(chunk.asphalt)
+    val detailsVerts: Int = chunk.roadDetails.vertexCount
+    val detailsBuf = GlMeshBuffer.packToDirectBuffer(chunk.roadDetails)
+    val propsVerts: Int = chunk.props.vertexCount
+    val propsBuf = GlMeshBuffer.packToDirectBuffer(chunk.props)
+    val emissivesVerts: Int = chunk.emissives.vertexCount
+    val emissivesBuf = GlMeshBuffer.packToDirectBuffer(chunk.emissives)
+}
+
 private data class RacePrebuiltAssets(
     val horizon: GeneratedHorizon,
-    val initialChunks: List<GeneratedTrackChunk>,
+    val initialChunks: List<PreparedTrackChunk>,
     val playerMeshes: GeneratedCarMeshes,
     val rivalMeshes: List<GeneratedCarMeshes>
 )
 
-private class GlTrackChunk(chunk: GeneratedTrackChunk) {
-    val index: Int = chunk.index
-    val asphalt = GlMeshBuffer(chunk.asphalt)
-    val roadDetails = GlMeshBuffer(chunk.roadDetails)
-    val props = GlMeshBuffer(chunk.props)
-    val emissives = GlMeshBuffer(chunk.emissives)
+private class GlTrackChunk(prepared: PreparedTrackChunk) {
+    val index: Int = prepared.index
+    val asphalt = GlMeshBuffer(prepared.asphaltVerts, prepared.asphaltBuf)
+    val roadDetails = GlMeshBuffer(prepared.detailsVerts, prepared.detailsBuf)
+    val props = GlMeshBuffer(prepared.propsVerts, prepared.propsBuf)
+    val emissives = GlMeshBuffer(prepared.emissivesVerts, prepared.emissivesBuf)
 
     fun release() {
         asphalt.release()
@@ -108,8 +120,9 @@ class RaceRenderer(
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
 
-    private val activeChunks = HashMap<Int, GlTrackChunk>(8)
-    private val pendingChunkUploads = ConcurrentLinkedQueue<GeneratedTrackChunk>()
+    private val chunkBounds = TrackMeshGenerator.computeChunkBounds(track, TrackMeshGenerator.NUM_CHUNKS)
+    private val activeChunkSlots = arrayOfNulls<GlTrackChunk>(TrackMeshGenerator.NUM_CHUNKS)
+    private val pendingChunkUploads = ConcurrentLinkedQueue<PreparedTrackChunk>()
     private val inFlightChunks = Collections.synchronizedSet(HashSet<Int>())
     private val chunkExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread {
@@ -138,19 +151,38 @@ class RaceRenderer(
         startWarmupIfNeeded()
     }
 
-    private fun activeChunkWindow(centerChunk: Int): Set<Int> {
+    private fun isInSplineWindow(idx: Int, centerChunk: Int, behind: Int, ahead: Int): Boolean {
         val n = TrackMeshGenerator.NUM_CHUNKS
-        val set = HashSet<Int>(6)
-        for (offset in -1..3) {
-            set.add((centerChunk + offset + n) % n)
-        }
-        return set
+        val delta = (idx - centerChunk + n) % n
+        return delta <= ahead || delta >= (n - behind)
+    }
+
+    private fun distSqToChunkEdge(idx: Int, px: Float, pz: Float): Float {
+        val b = chunkBounds[idx]
+        val dx = px - b.centerX
+        val dz = pz - b.centerZ
+        val d = sqrt(dx * dx + dz * dz) - b.radius
+        return if (d <= 0f) 0f else d * d
+    }
+
+    private fun shouldLoadChunk(idx: Int, px: Float, pz: Float, centerChunk: Int): Boolean {
+        if (isInSplineWindow(idx, centerChunk, behind = 2, ahead = 5)) return true
+        return distSqToChunkEdge(idx, px, pz) <= CHUNK_LOAD_RADIUS_SQ
+    }
+
+    private fun shouldKeepChunk(idx: Int, px: Float, pz: Float, centerChunk: Int): Boolean {
+        if (isInSplineWindow(idx, centerChunk, behind = 3, ahead = 6)) return true
+        return distSqToChunkEdge(idx, px, pz) <= CHUNK_UNLOAD_RADIUS_SQ
     }
 
     private fun chunkIndexForProgress(progress: Float): Int {
         val n = TrackMeshGenerator.NUM_CHUNKS
         val wrapped = ((progress % 1f) + 1f) % 1f
         return (wrapped * n).toInt().coerceIn(0, n - 1)
+    }
+
+    private fun prepareChunkOffThread(idx: Int): PreparedTrackChunk {
+        return PreparedTrackChunk(TrackMeshGenerator.generateChunk(track, idx))
     }
 
     private fun startWarmupIfNeeded() {
@@ -162,8 +194,13 @@ class RaceRenderer(
                 if (prebuiltAssets == null) {
                     val horizon = TrackMeshGenerator.generateHorizon(track)
                     val startChunk = chunkIndexForProgress(physics.trackProgress)
-                    val initialChunks = activeChunkWindow(startChunk).map { idx ->
-                        TrackMeshGenerator.generateChunk(track, idx)
+                    val px = physics.position.x
+                    val pz = physics.position.z
+                    val initialChunks = ArrayList<PreparedTrackChunk>(12)
+                    for (idx in 0 until TrackMeshGenerator.NUM_CHUNKS) {
+                        if (shouldLoadChunk(idx, px, pz, startChunk)) {
+                            initialChunks.add(prepareChunkOffThread(idx))
+                        }
                     }
                     val playerMeshes = CarMeshGenerator.generate(playerBuild)
                     val rMeshes = rivalBuilds.map { CarMeshGenerator.generate(it) }
@@ -245,7 +282,7 @@ class RaceRenderer(
         playerCarBundle = null
         rivalBundles.clear()
         // EGL context was lost/recreated; drop stale chunk references without deleting dead GL handles
-        activeChunks.clear()
+        for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
         pendingChunkUploads.clear()
         inFlightChunks.clear()
         initStage = 0
@@ -284,9 +321,9 @@ class RaceRenderer(
             prebuiltAssets = null
             horizonBuffer = GlMeshBuffer(ready.horizon.horizon)
             skyDomeBuffer = GlMeshBuffer(ready.horizon.skyDome)
-            activeChunks.clear()
-            for (chunkData in ready.initialChunks) {
-                activeChunks[chunkData.index] = GlTrackChunk(chunkData)
+            for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
+            for (prepared in ready.initialChunks) {
+                activeChunkSlots[prepared.index] = GlTrackChunk(prepared)
             }
             nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
             sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
@@ -300,11 +337,11 @@ class RaceRenderer(
         }
 
         val now = System.nanoTime()
-        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.002f, 0.045f)
+        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.002f, 0.042f)
         lastFrameNanos = now
-        // Smooth frame-time micro-jitter so physics & camera advance fluidly on every refresh rate
-        camDtSmoothed += (rawDt - camDtSmoothed) * 0.25f
-        val dt = camDtSmoothed.coerceIn(0.004f, 0.040f)
+        // Responsive dt smoothing avoids rubbery velocity jumps while filtering timer jitter
+        camDtSmoothed += (rawDt - camDtSmoothed) * 0.45f
+        val dt = camDtSmoothed.coerceIn(0.004f, 0.036f)
 
         if (pendingReset) {
             pendingReset = false
@@ -353,11 +390,13 @@ class RaceRenderer(
         horizonBuffer?.draw(shader)
 
         GLES20.glUniform1f(shader.uRoadPass, 1f)
-        for (chunk in activeChunks.values) {
+        for (i in activeChunkSlots.indices) {
+            val chunk = activeChunkSlots[i] ?: continue
             chunk.asphalt.draw(shader)
         }
         GLES20.glUniform1f(shader.uRoadPass, 0f)
-        for (chunk in activeChunks.values) {
+        for (i in activeChunkSlots.indices) {
+            val chunk = activeChunkSlots[i] ?: continue
             chunk.roadDetails.draw(shader)
             chunk.props.draw(shader)
             chunk.emissives.draw(shader)
@@ -417,34 +456,36 @@ class RaceRenderer(
 
     private fun updateChunkStreaming() {
         val currentChunk = chunkIndexForProgress(physics.trackProgress)
-        val needed = activeChunkWindow(currentChunk)
+        val px = physics.position.x
+        val pz = physics.position.z
 
-        // 1. Upload at most 1 queued chunk per frame to avoid frame spikes
-        val ready = pendingChunkUploads.poll()
-        if (ready != null) {
+        // 1. Upload pre-packed buffers (up to 2 if close, else 1 per frame -> zero hitch!)
+        var uploads = 0
+        while (uploads < 2) {
+            val ready = pendingChunkUploads.poll() ?: break
             inFlightChunks.remove(ready.index)
-            if (ready.index in needed && !activeChunks.containsKey(ready.index)) {
-                activeChunks[ready.index] = GlTrackChunk(ready)
+            if (shouldKeepChunk(ready.index, px, pz, currentChunk) && activeChunkSlots[ready.index] == null) {
+                activeChunkSlots[ready.index] = GlTrackChunk(ready)
+                uploads++
+                if (distSqToChunkEdge(ready.index, px, pz) > CHUNK_URGENT_RADIUS_SQ) break
             }
         }
 
-        // 2. Release GPU VBOs for distant chunks outside the active window
-        val it = activeChunks.entries.iterator()
-        while (it.hasNext()) {
-            val entry = it.next()
-            if (entry.key !in needed) {
-                entry.value.release()
-                it.remove()
+        // 2. Release GPU VBOs ONLY outside the larger hysteresis unload radius (zero nearby popping!)
+        for (i in activeChunkSlots.indices) {
+            val chunk = activeChunkSlots[i] ?: continue
+            if (!shouldKeepChunk(i, px, pz, currentChunk)) {
+                chunk.release()
+                activeChunkSlots[i] = null
             }
         }
 
-        // 3. Request missing chunks inside the active window on the background worker
-        for (idx in needed) {
-            if (!activeChunks.containsKey(idx) && inFlightChunks.add(idx)) {
+        // 3. Queue missing chunks inside the 3D load radius / forward spline window
+        for (idx in 0 until TrackMeshGenerator.NUM_CHUNKS) {
+            if (activeChunkSlots[idx] == null && shouldLoadChunk(idx, px, pz, currentChunk) && inFlightChunks.add(idx)) {
                 chunkExecutor.execute {
                     try {
-                        val generated = TrackMeshGenerator.generateChunk(track, idx)
-                        pendingChunkUploads.offer(generated)
+                        pendingChunkUploads.offer(prepareChunkOffThread(idx))
                     } catch (_: Throwable) {
                         inFlightChunks.remove(idx)
                     }
@@ -468,11 +509,15 @@ class RaceRenderer(
         }
 
         val nitroSurge = if (physics.nitroActive) 1.0f else 0.0f
+        val speedWarp = ((speed - 24f) / 62f).coerceIn(0f, 1.25f)
+        val highSpeedVib = ((speed - 36f) / 56f).coerceIn(0f, 1f).let { it * it }
         val colShakeAmt = physics.collisionCameraShake
-        val shake = if ((physics.nitroActive || colShakeAmt > 0.01f) && !isPaused) {
+        val shakeAmpX = 0.012f * highSpeedVib + 0.028f * nitroSurge + 0.12f * colShakeAmt
+        val shakeAmpY = 0.010f * highSpeedVib + 0.022f * nitroSurge + 0.08f * colShakeAmt
+        val shake = if ((highSpeedVib > 0.01f || physics.nitroActive || colShakeAmt > 0.01f) && !isPaused) {
             Vec3(
-                sin(elapsedTime * 68f) * (0.025f * nitroSurge + 0.12f * colShakeAmt),
-                cos(elapsedTime * 52f) * (0.020f * nitroSurge + 0.08f * colShakeAmt),
+                sin(elapsedTime * 76f) * shakeAmpX,
+                cos(elapsedTime * 61f) * shakeAmpY,
                 0f
             )
         } else {
@@ -482,32 +527,32 @@ class RaceRenderer(
         val targetSlope = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
         val (targetDist, targetHeight, targetLookDist, targetLookY, desiredFov) = when (cameraMode) {
             RaceCameraMode.CHASE_DYNAMIC -> floatArrayOf(
-                6.85f + nitroSurge * 0.55f + (speed * 0.008f).coerceAtMost(0.65f),
-                2.64f,
-                12.5f,
-                1.08f,
-                52f + (speed * 0.14f) + (nitroSurge * 10f)
+                6.55f + speedWarp * 0.42f + nitroSurge * 0.65f,
+                2.44f - speedWarp * 0.30f,
+                13.5f,
+                1.00f,
+                54f + speedWarp * 20.5f + nitroSurge * 9.0f
             )
             RaceCameraMode.CHASE_CLOSE -> floatArrayOf(
-                5.15f + nitroSurge * 0.35f,
-                2.04f,
-                13.0f,
-                0.96f,
-                57f + (speed * 0.13f) + (nitroSurge * 11f)
+                4.95f + speedWarp * 0.25f + nitroSurge * 0.40f,
+                1.88f - speedWarp * 0.20f,
+                14.0f,
+                0.90f,
+                59f + speedWarp * 20.0f + nitroSurge * 9.0f
             )
             RaceCameraMode.HOOD -> floatArrayOf(
                 -0.62f,
-                1.24f,
-                24.0f,
-                1.05f,
-                66f + (nitroSurge * 9f)
+                1.18f,
+                25.0f,
+                1.02f,
+                66f + speedWarp * 16.5f + nitroSurge * 8.0f
             )
             RaceCameraMode.HELI -> floatArrayOf(
                 12.6f,
                 11.2f,
                 6.5f,
                 0.6f,
-                50f + (nitroSurge * 7f)
+                50f + speedWarp * 8f + nitroSurge * 7f
             )
         }
 
@@ -530,7 +575,7 @@ class RaceRenderer(
             camDistSmoothed += (targetDist - camDistSmoothed) * relDamp
             camHeightSmoothed += (targetHeight - camHeightSmoothed) * relDamp
             camSlopeSmoothed += (targetSlope - camSlopeSmoothed) * relDamp
-            camFov += (desiredFov.coerceIn(48f, 76f) - camFov) * (1f - kotlin.math.exp(-dt * 8.0)).toFloat()
+            camFov += (desiredFov.coerceIn(50f, 88f) - camFov) * (1f - kotlin.math.exp(-dt * 8.5)).toFloat()
         }
 
         val yawRad = camYawSmoothed * (PI.toFloat() / 180f)
@@ -879,6 +924,10 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uReflectionPass, 0f)
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
+        val speedNorm = (physics.speedMs / 92f).coerceIn(0f, 1.35f)
+        val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
+        GLES20.glUniform1f(shader.uSpeedNorm, speedNorm)
+        GLES20.glUniform2f(shader.uCarForward, sin(yawRad), cos(yawRad))
         GLES20.glUniform1f(shader.uTime, elapsedTime)
         GLES20.glUniform1f(shader.uRevIntensity, if (physics.nitroActive) 0.9f else 0f)
     }
@@ -899,5 +948,11 @@ class RaceRenderer(
         if (a > 180f) a -= 360f
         if (a < -180f) a += 360f
         return a
+    }
+
+    private companion object {
+        const val CHUNK_LOAD_RADIUS_SQ = 950f * 950f
+        const val CHUNK_UNLOAD_RADIUS_SQ = 1240f * 1240f
+        const val CHUNK_URGENT_RADIUS_SQ = 480f * 480f
     }
 }

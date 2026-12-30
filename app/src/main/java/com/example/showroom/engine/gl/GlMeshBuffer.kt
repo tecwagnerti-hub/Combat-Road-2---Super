@@ -8,37 +8,40 @@ import java.nio.FloatBuffer
 
 /**
  * Lightweight GPU vertex buffer wrapper storing interleaved procedural low-poly geometry.
- * Automatically handles GL upload, attribute binding, drawing, and safe disposal.
+ * Supports pre-packed direct FloatBuffers built on background threads so onDrawFrame()
+ * performs zero direct-memory allocations during chunk streaming.
  */
-class GlMeshBuffer(meshData: MeshData) {
+class GlMeshBuffer(
+    val vertexCount: Int,
+    prepackedBuffer: FloatBuffer?
+) {
+    constructor(meshData: MeshData) : this(
+        vertexCount = meshData.vertexCount,
+        prepackedBuffer = packToDirectBuffer(meshData)
+    )
+
     private var fallbackBuffer: FloatBuffer? = null
     private var vboId: Int = 0
-    private val vertexCount: Int = meshData.vertexCount
+    private val idScratch = IntArray(1)
     private val strideBytes = MeshData.FLOATS_PER_VERTEX * 4
 
     init {
-        if (vertexCount > 0 && meshData.vertices.isNotEmpty()) {
-            val bb = ByteBuffer.allocateDirect(meshData.vertices.size * 4)
-            bb.order(ByteOrder.nativeOrder())
-            val floatBuf = bb.asFloatBuffer()
-            floatBuf.put(meshData.vertices)
-            floatBuf.position(0)
-
-            val buffers = IntArray(1)
-            GLES20.glGenBuffers(1, buffers, 0)
-            val id = buffers[0]
+        if (vertexCount > 0 && prepackedBuffer != null) {
+            prepackedBuffer.position(0)
+            GLES20.glGenBuffers(1, idScratch, 0)
+            val id = idScratch[0]
             if (id != 0) {
                 vboId = id
                 GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
                 GLES20.glBufferData(
                     GLES20.GL_ARRAY_BUFFER,
-                    meshData.vertices.size * 4,
-                    floatBuf,
+                    vertexCount * strideBytes,
+                    prepackedBuffer,
                     GLES20.GL_STATIC_DRAW
                 )
                 GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
             } else {
-                fallbackBuffer = floatBuf
+                fallbackBuffer = prepackedBuffer
             }
         }
     }
@@ -99,9 +102,22 @@ class GlMeshBuffer(meshData: MeshData) {
     fun release() {
         val id = vboId
         if (id != 0) {
-            GLES20.glDeleteBuffers(1, intArrayOf(id), 0)
+            idScratch[0] = id
+            GLES20.glDeleteBuffers(1, idScratch, 0)
             vboId = 0
         }
         fallbackBuffer = null
+    }
+
+    companion object {
+        fun packToDirectBuffer(meshData: MeshData): FloatBuffer? {
+            if (meshData.vertexCount <= 0 || meshData.vertices.isEmpty()) return null
+            val bb = ByteBuffer.allocateDirect(meshData.vertices.size * 4)
+            bb.order(ByteOrder.nativeOrder())
+            val floatBuf = bb.asFloatBuffer()
+            floatBuf.put(meshData.vertices)
+            floatBuf.position(0)
+            return floatBuf
+        }
     }
 }
