@@ -25,7 +25,7 @@ android {
     targetSdk = 37
     val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
     val ciVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
-    versionCode = ciVersionCode ?: 7
+    versionCode = ciVersionCode ?: 10
     versionName = ciVersionName ?: "1.6.0"
 
     buildConfigField("String", "APP_DISPLAY_NAME", "\"Apex Garage\"")

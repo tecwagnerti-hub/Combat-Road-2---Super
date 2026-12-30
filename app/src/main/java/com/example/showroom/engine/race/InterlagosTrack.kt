@@ -40,6 +40,30 @@ data class TrackProjection(
 )
 
 /**
+ * Reusable zero-allocation sample frame filled during 120Hz physics ticks.
+ */
+class MutableTrackSample {
+    var posX = 0f; var posY = 0f; var posZ = 0f
+    var fwdX = 0f; var fwdY = 0f; var fwdZ = 1f
+    var rightX = 1f; var rightY = 0f; var rightZ = 0f
+    var halfWidth = 11f
+    var bankingRad = 0f
+    var curvature = 0f
+    var sectorName = "LARGADA / CHEGADA"
+}
+
+/**
+ * Reusable zero-allocation projection result filled during 120Hz physics ticks.
+ */
+class MutableTrackProjection {
+    val sample = MutableTrackSample()
+    var sampleIndex = 0
+    var lateralOffset = 0f
+    var groundY = 0f
+    var progress = 0f
+}
+
+/**
  * Non-overlapping, continuously interpolated closed-loop test circuit inspired by Interlagos.
  * Scaled 2.5x longer (~7.0 km) with generous high-speed sweepers and technical infield hairpins.
  * Counter-clockwise layout:
@@ -333,6 +357,114 @@ class InterlagosTrack {
             groundPoint = groundPoint,
             progress = (segDist / totalLength).coerceIn(0f, 0.9999f)
         )
+    }
+
+    /**
+     * Zero-allocation track sample interpolation into [out].
+     */
+    fun sampleInto(progress: Float, out: MutableTrackSample) {
+        val count = samples.size
+        val wrapped = ((progress % 1f) + 1f) % 1f
+        val fIdx = wrapped * count
+        val i0 = fIdx.toInt() % count
+        val i1 = (i0 + 1) % count
+        val t = fIdx - fIdx.toInt()
+        interpolateInto(samples[i0], samples[i1], t, out)
+    }
+
+    /**
+     * Zero-allocation local XZ spline projection into [out] for hitch-free 120Hz physics.
+     */
+    fun projectInto(posX: Float, posZ: Float, hintIndex: Int, out: MutableTrackProjection) {
+        val count = samples.size
+        var bestIdx = 0
+        var bestT = 0f
+        var bestDistSq = Float.POSITIVE_INFINITY
+
+        if (hintIndex in 0 until count) {
+            for (offset in -24..24) {
+                val i = (hintIndex + offset + count) % count
+                val a = samples[i].position
+                val b = samples[(i + 1) % count].position
+                val abx = b.x - a.x
+                val abz = b.z - a.z
+                val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
+                val t = (((posX - a.x) * abx + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                val dx = posX - (a.x + abx * t)
+                val dz = posZ - (a.z + abz * t)
+                val d2 = dx * dx + dz * dz
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2
+                    bestIdx = i
+                    bestT = t
+                }
+            }
+        } else {
+            bestDistSq = Float.POSITIVE_INFINITY
+        }
+
+        if (bestDistSq > 3200f) {
+            for (i in 0 until count) {
+                val a = samples[i].position
+                val b = samples[(i + 1) % count].position
+                val abx = b.x - a.x
+                val abz = b.z - a.z
+                val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
+                val t = (((posX - a.x) * abx + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                val dx = posX - (a.x + abx * t)
+                val dz = posZ - (a.z + abz * t)
+                val d2 = dx * dx + dz * dz
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2
+                    bestIdx = i
+                    bestT = t
+                }
+            }
+        }
+
+        val s0 = samples[bestIdx]
+        val s1 = samples[(bestIdx + 1) % count]
+        val ms = out.sample
+        interpolateInto(s0, s1, bestT, ms)
+
+        val lateral = (posX - ms.posX) * ms.rightX + (posZ - ms.posZ) * ms.rightZ
+        val groundY = ms.posY + lateral * sin(ms.bankingRad)
+        val segDist = if (bestIdx < count - 1) {
+            s0.distance + (s1.distance - s0.distance) * bestT
+        } else {
+            s0.distance + (totalLength - s0.distance).coerceAtLeast(0f) * bestT
+        }
+
+        out.sampleIndex = bestIdx
+        out.lateralOffset = lateral
+        out.groundY = groundY
+        out.progress = (segDist / totalLength).coerceIn(0f, 0.9999f)
+    }
+
+    private fun interpolateInto(a: TrackSample, b: TrackSample, t: Float, out: MutableTrackSample) {
+        val ap = a.position; val bp = b.position
+        out.posX = ap.x + (bp.x - ap.x) * t
+        out.posY = ap.y + (bp.y - ap.y) * t
+        out.posZ = ap.z + (bp.z - ap.z) * t
+
+        val af = a.forward; val bf = b.forward
+        var fx = af.x + (bf.x - af.x) * t
+        var fy = af.y + (bf.y - af.y) * t
+        var fz = af.z + (bf.z - af.z) * t
+        val fl = sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(1e-6f)
+        out.fwdX = fx / fl; out.fwdY = fy / fl; out.fwdZ = fz / fl
+
+        val ar = a.right; val br = b.right
+        var rx = ar.x + (br.x - ar.x) * t
+        var ry = ar.y + (br.y - ar.y) * t
+        var rz = ar.z + (br.z - ar.z) * t
+        val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-6f)
+        out.rightX = rx / rl; out.rightY = ry / rl; out.rightZ = rz / rl
+
+        out.halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t
+        out.bankingRad = a.bankingRad + (b.bankingRad - a.bankingRad) * t
+        out.curvature = a.curvature + (b.curvature - a.curvature) * t
+        out.sectorName = if (t < 0.5f) a.sectorName else b.sectorName
     }
 
     private fun interpolateSamples(a: TrackSample, b: TrackSample, t: Float): TrackSample {

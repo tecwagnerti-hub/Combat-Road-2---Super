@@ -121,6 +121,7 @@ class RaceRenderer(
     private val rivalBundles = ArrayList<GlCarBundle>(3)
 
     private val chunkBounds = TrackMeshGenerator.computeChunkBounds(track, TrackMeshGenerator.NUM_CHUNKS)
+    private val chunkVisible = BooleanArray(TrackMeshGenerator.NUM_CHUNKS)
     private val activeChunkSlots = arrayOfNulls<GlTrackChunk>(TrackMeshGenerator.NUM_CHUNKS)
     private val pendingChunkUploads = ConcurrentLinkedQueue<PreparedTrackChunk>()
     private val inFlightChunks = Collections.synchronizedSet(HashSet<Int>())
@@ -337,11 +338,11 @@ class RaceRenderer(
         }
 
         val now = System.nanoTime()
-        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.002f, 0.042f)
+        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
         lastFrameNanos = now
-        // Responsive dt smoothing avoids rubbery velocity jumps while filtering timer jitter
-        camDtSmoothed += (rawDt - camDtSmoothed) * 0.45f
-        val dt = camDtSmoothed.coerceIn(0.004f, 0.036f)
+        // Smooth camera delta slightly while feeding REAL elapsed time to physics so the clock never lags
+        camDtSmoothed += (rawDt - camDtSmoothed) * 0.35f
+        val camDt = camDtSmoothed.coerceIn(0.002f, 0.050f)
 
         if (pendingReset) {
             pendingReset = false
@@ -352,15 +353,20 @@ class RaceRenderer(
         }
 
         if (!isPaused) {
-            elapsedTime += dt
+            elapsedTime += rawDt
             val nitroReq = pendingNitroTrigger
             pendingNitroTrigger = false
-            physics.step(dt, inputState.copy(nitroRequested = nitroReq || inputState.nitroRequested))
-            updateSparks(dt)
+            val stepInput = if (nitroReq && !inputState.nitroRequested) {
+                inputState.copy(nitroRequested = true)
+            } else {
+                inputState
+            }
+            physics.step(rawDt, stepInput)
+            updateSparks(rawDt)
         }
 
         updateChunkStreaming()
-        updateCamera(dt)
+        updateCamera(camDt)
 
         Matrix.perspectiveM(projMatrix, 0, camFov, aspectRatio, 0.35f, 2800f)
         Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, camLook.x, camLook.y, camLook.z, 0f, 1f, 0f)
@@ -389,35 +395,44 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         horizonBuffer?.draw(shader)
 
-        // Cheap XZ camera-forward dot-product cull skips chunks strictly behind the camera
+        // Compute chunk visibility once per frame via XZ camera-forward dot-product cull
         var camFwdX = camLook.x - camPos.x
         var camFwdZ = camLook.z - camPos.z
         val camFwdLen = sqrt(camFwdX * camFwdX + camFwdZ * camFwdZ).coerceAtLeast(0.001f)
         camFwdX /= camFwdLen
         camFwdZ /= camFwdLen
+        for (i in activeChunkSlots.indices) {
+            if (activeChunkSlots[i] == null) {
+                chunkVisible[i] = false
+                continue
+            }
+            val b = chunkBounds[i]
+            val dot = (b.centerX - camPos.x) * camFwdX + (b.centerZ - camPos.z) * camFwdZ
+            chunkVisible[i] = dot >= -(b.radius + 25f)
+        }
 
         GLES20.glUniform1f(shader.uRoadPass, 1f)
         for (i in activeChunkSlots.indices) {
-            val chunk = activeChunkSlots[i] ?: continue
-            val b = chunkBounds[i]
-            val dot = (b.centerX - camPos.x) * camFwdX + (b.centerZ - camPos.z) * camFwdZ
-            if (dot < -(b.radius + 25f)) continue
-            chunk.asphalt.draw(shader)
+            if (!chunkVisible[i]) continue
+            activeChunkSlots[i]?.asphalt?.draw(shader)
         }
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         for (i in activeChunkSlots.indices) {
+            if (!chunkVisible[i]) continue
             val chunk = activeChunkSlots[i] ?: continue
-            val b = chunkBounds[i]
-            val dot = (b.centerX - camPos.x) * camFwdX + (b.centerZ - camPos.z) * camFwdZ
-            if (dot < -(b.radius + 25f)) continue
             chunk.roadDetails.draw(shader)
             chunk.props.draw(shader)
             chunk.emissives.draw(shader)
         }
 
-        // 3. Draw 3 AI Rival Cars
-        physics.rivals.forEachIndexed { idx, rival ->
-            val bundle = rivalBundles.getOrNull(idx) ?: return@forEachIndexed
+        // 3. Draw 3 AI Rival Cars (skip expensive stencil silhouette shadow for rivals far from camera)
+        val pPos = physics.renderPosition
+        for (idx in physics.rivals.indices) {
+            val rival = physics.rivals[idx]
+            val bundle = rivalBundles.getOrNull(idx) ?: continue
+            val dx = rival.position.x - pPos.x
+            val dz = rival.position.z - pPos.z
+            val nearCamera = dx * dx + dz * dz <= 75f * 75f
             drawCar(
                 bundle = bundle,
                 carId = rival.carId,
@@ -430,7 +445,8 @@ class RaceRenderer(
                 rollDeg = rival.rollDeg,
                 steerDeg = rival.steerVisualDeg,
                 wheelSpinDeg = rival.wheelSpinDeg,
-                showNitro = false
+                showNitro = false,
+                useStencilShadow = nearCamera
             )
         }
 
@@ -440,7 +456,7 @@ class RaceRenderer(
                 drawCar(
                     bundle = bundle,
                     carId = physics.playerCarId,
-                    pos = physics.renderPosition,
+                    pos = pPos,
                     groundY = physics.renderGroundY,
                     roadPitchDeg = physics.renderRoadPitchDeg,
                     roadBankDeg = physics.renderRoadBankDeg,
@@ -450,7 +466,8 @@ class RaceRenderer(
                     steerDeg = physics.renderSteerVisualDeg,
                     wheelSpinDeg = physics.wheelSpinDeg,
                     showNitro = physics.nitroActive,
-                    showScratches = true
+                    showScratches = true,
+                    useStencilShadow = true
                 )
             }
         }
@@ -458,7 +475,7 @@ class RaceRenderer(
         // 5. Draw bright 3D scrape spark streaks bursting off the guardrail contact corner
         drawSparks()
 
-        hudTimer += dt
+        hudTimer += rawDt
         if (hudTimer >= 0.066f) {
             hudTimer = 0f
             val snap = physics.buildHudSnapshot(cameraMode)
@@ -609,18 +626,13 @@ class RaceRenderer(
         steerDeg: Float,
         wheelSpinDeg: Float,
         showNitro: Boolean,
-        showScratches: Boolean = false
+        showScratches: Boolean = false,
+        useStencilShadow: Boolean = true
     ) {
         val zFront = carId.wheelBase * 0.5f
         val zRear = -carId.wheelBase * 0.5f
         val trackX = carId.trackHalfWidth
         val wheelY = carId.wheelRadius
-        val wheelOffsets = listOf(
-            Triple(trackX, zFront, steerDeg),
-            Triple(-trackX, zFront, steerDeg),
-            Triple(trackX, zRear, 0f),
-            Triple(-trackX, zRear, 0f)
-        )
 
         // 1. REAL Stencil-Masked Planar Projected Car-Silhouette Shadow (exact roof, wing, mirrors & 4 wheels!)
         // Road-plane root transform sitting cleanly at groundY beneath the car
@@ -629,29 +641,6 @@ class RaceRenderer(
         Matrix.rotateM(shadowMatrix, 0, yawDeg, 0f, 1f, 0f)
         Matrix.rotateM(shadowMatrix, 0, roadPitchDeg, 1f, 0f, 0f)
         Matrix.rotateM(shadowMatrix, 0, roadBankDeg, 0f, 0f, 1f)
-
-        // Build planar sun-projection skew in car-local frame (matches Lsun = 0.46, 0.80, 0.39)
-        val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
-        val cy = cos(yawRad); val sy = sin(yawRad)
-        val worldSunX = 0.46f; val worldSunY = 0.80f; val worldSunZ = 0.39f
-        val localSunX = worldSunX * cy - worldSunZ * sy
-        val localSunZ = worldSunX * sy + worldSunZ * cy
-        val sx = localSunX / worldSunY
-        val sz = localSunZ / worldSunY
-
-        Matrix.setIdentityM(shadowProjMatrix, 0)
-        shadowProjMatrix[4] = -sx   // x' = x - sx * y
-        shadowProjMatrix[5] = 0.0f  // flatten onto road tangent plane y' = 0
-        shadowProjMatrix[6] = -sz   // z' = z - sz * y
-
-        // Include dynamic suspension lift/squat/roll in the cast shadow!
-        val suspLift = (pos.y - groundY).coerceAtLeast(0.02f)
-        val suspPitch = pitchDeg - roadPitchDeg
-        val suspRoll = rollDeg - roadBankDeg
-        Matrix.setIdentityM(suspCarMatrix, 0)
-        Matrix.translateM(suspCarMatrix, 0, 0f, suspLift, 0f)
-        Matrix.rotateM(suspCarMatrix, 0, suspPitch, 1f, 0f, 0f)
-        Matrix.rotateM(suspCarMatrix, 0, suspRoll, 0f, 0f, 1f)
 
         GLES20.glDepthMask(false)
         GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
@@ -662,30 +651,59 @@ class RaceRenderer(
         uploadMatrices(shadowMatrix)
         bundle.shadow.draw(shader)
 
-        // Stencil-masked exact projected car silhouette (GL_INCR turns 0 -> 1 so overlaps NEVER double-darken!)
-        GLES20.glEnable(GLES20.GL_STENCIL_TEST)
-        GLES20.glStencilMask(0xFF)
-        GLES20.glStencilFunc(GLES20.GL_EQUAL, 0, 0xFF)
-        GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_INCR)
+        if (useStencilShadow) {
+            // Build planar sun-projection skew in car-local frame (matches Lsun = 0.46, 0.80, 0.39)
+            val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
+            val cy = cos(yawRad); val sy = sin(yawRad)
+            val worldSunX = 0.46f; val worldSunY = 0.80f; val worldSunZ = 0.39f
+            val localSunX = worldSunX * cy - worldSunZ * sy
+            val localSunZ = worldSunX * sy + worldSunZ * cy
+            val sx = localSunX / worldSunY
+            val sz = localSunZ / worldSunY
 
-        // Project car body mesh
-        Matrix.multiplyMM(modelMatrix, 0, shadowMatrix, 0, shadowProjMatrix, 0)
-        Matrix.multiplyMM(shadowWheelMatrix, 0, modelMatrix, 0, suspCarMatrix, 0)
-        uploadMatrices(shadowWheelMatrix)
-        bundle.body.draw(shader)
+            Matrix.setIdentityM(shadowProjMatrix, 0)
+            shadowProjMatrix[4] = -sx   // x' = x - sx * y
+            shadowProjMatrix[5] = 0.0f  // flatten onto road tangent plane y' = 0
+            shadowProjMatrix[6] = -sz   // z' = z - sz * y
 
-        // Project all 4 steering/spinning wheel meshes
-        for ((wx, wz, sDeg) in wheelOffsets) {
-            val isLeft = wx < 0f
-            System.arraycopy(shadowWheelMatrix, 0, modelMatrix, 0, 16)
-            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
-            if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
-            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
-            uploadMatrices(modelMatrix)
-            bundle.wheel.draw(shader)
+            // Include dynamic suspension lift/squat/roll in the cast shadow!
+            val suspLift = (pos.y - groundY).coerceAtLeast(0.02f)
+            val suspPitch = pitchDeg - roadPitchDeg
+            val suspRoll = rollDeg - roadBankDeg
+            Matrix.setIdentityM(suspCarMatrix, 0)
+            Matrix.translateM(suspCarMatrix, 0, 0f, suspLift, 0f)
+            Matrix.rotateM(suspCarMatrix, 0, suspPitch, 1f, 0f, 0f)
+            Matrix.rotateM(suspCarMatrix, 0, suspRoll, 0f, 0f, 1f)
+
+            // Stencil-masked exact projected car silhouette (GL_INCR turns 0 -> 1 so overlaps NEVER double-darken!)
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilMask(0xFF)
+            GLES20.glStencilFunc(GLES20.GL_EQUAL, 0, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_INCR)
+
+            // Project car body mesh
+            Matrix.multiplyMM(modelMatrix, 0, shadowMatrix, 0, shadowProjMatrix, 0)
+            Matrix.multiplyMM(shadowWheelMatrix, 0, modelMatrix, 0, suspCarMatrix, 0)
+            uploadMatrices(shadowWheelMatrix)
+            bundle.body.draw(shader)
+
+            // Project all 4 steering/spinning wheel meshes (zero heap allocation!)
+            for (wIdx in 0 until 4) {
+                val isLeft = wIdx == 1 || wIdx == 3
+                val isFront = wIdx < 2
+                val wx = if (isLeft) -trackX else trackX
+                val wz = if (isFront) zFront else zRear
+                val sDeg = if (isFront) steerDeg else 0f
+                System.arraycopy(shadowWheelMatrix, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+                if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
+                if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+                uploadMatrices(modelMatrix)
+                bundle.wheel.draw(shader)
+            }
+
+            GLES20.glDisable(GLES20.GL_STENCIL_TEST)
         }
-
-        GLES20.glDisable(GLES20.GL_STENCIL_TEST)
         GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glDepthMask(true)
@@ -722,9 +740,13 @@ class RaceRenderer(
             drawCornerScratches(carId)
         }
 
-        // 4. Four grounded wheels + upright brake calipers
-        for ((wx, wz, sDeg) in wheelOffsets) {
-            val isLeft = wx < 0f
+        // 4. Four grounded wheels + upright brake calipers (zero heap allocation!)
+        for (wIdx in 0 until 4) {
+            val isLeft = wIdx == 1 || wIdx == 3
+            val isFront = wIdx < 2
+            val wx = if (isLeft) -trackX else trackX
+            val wz = if (isFront) zFront else zRear
+            val sDeg = if (isFront) steerDeg else 0f
             System.arraycopy(roadCarMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
             if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
@@ -899,14 +921,16 @@ class RaceRenderer(
         val cy = 0.42f
 
         // Note: in physics engine +right = (-cos(yaw), sin(yaw)) = mesh -X, so Left = +meshX, Right = -meshX
-        val entries = arrayOf(
-            Triple(cw, czF, physics.scratchFL),   // Front Left
-            Triple(-cw, czF, physics.scratchFR),  // Front Right
-            Triple(cw, czR, physics.scratchRL),   // Rear Left
-            Triple(-cw, czR, physics.scratchRR)   // Rear Right
-        )
-        for ((lx, lz, wear) in entries) {
+        for (cIdx in 0 until 4) {
+            val wear = when (cIdx) {
+                0 -> physics.scratchFL
+                1 -> physics.scratchFR
+                2 -> physics.scratchRL
+                else -> physics.scratchRR
+            }
             if (wear <= 0.08f) continue
+            val lx = if (cIdx == 0 || cIdx == 2) cw else -cw
+            val lz = if (cIdx < 2) czF else czR
             val sc = (0.55f + wear * 0.85f).coerceAtMost(1.35f)
             System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, lx, cy, lz)

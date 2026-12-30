@@ -290,6 +290,10 @@ class RacePhysicsEngine(
     private val fixedDt: Float = 1f / 120f
 
     // Race progression & HUD telemetry
+    private val playerProj = MutableTrackProjection()
+    private val rivalSample = MutableTrackSample()
+    private val cornerLX = floatArrayOf(halfBodyW, -halfBodyW, halfBodyW, -halfBodyW)
+    private val cornerLZ = floatArrayOf(halfBodyL, halfBodyL, -halfBodyL, -halfBodyL)
     private var hintSampleIndex: Int = -1
     private var lastProgress: Float = 0f
     private var passedHalfway: Boolean = false
@@ -529,12 +533,13 @@ class RacePhysicsEngine(
         var vFwd = velX * fwdX + velZ * fwdZ
         var vRight = velX * rightX + velZ * rightZ
 
-        // Track info beneath car (slope, banking, kerbs, surface)
-        val preProj = track.project(position, hintSampleIndex)
-        hintSampleIndex = preProj.sampleIndex
-        val halfW = preProj.sample.halfWidth
-        val onKerb = abs(preProj.lateralOffset) in (halfW - 0.1f)..(halfW + 1.5f)
-        isOffTrack = abs(preProj.lateralOffset) > halfW + 1.0f
+        // Track info beneath car (slope, banking, kerbs, surface) — zero heap allocation!
+        track.projectInto(position.x, position.z, hintSampleIndex, playerProj)
+        hintSampleIndex = playerProj.sampleIndex
+        var ms = playerProj.sample
+        val halfW = ms.halfWidth
+        val onKerb = abs(playerProj.lateralOffset) in (halfW - 0.1f)..(halfW + 1.5f)
+        isOffTrack = abs(playerProj.lateralOffset) > halfW + 1.0f
 
         // --- 3. WEIGHT & SPEED-DRIVEN DRIFT STATE MACHINE (Brake-then-turn OR Brake+turn!) ---
         val absSteer = abs(steerSmoothed)
@@ -579,12 +584,12 @@ class RacePhysicsEngine(
         val downforceFactor = 1f + wingGripBonus * (speedRatio * speedRatio).coerceAtMost(1.3f)
 
         // Slope gravity along car forward & right
-        val slopeSin = preProj.sample.forward.y.coerceIn(-0.22f, 0.22f)
-        val bankSin = sin(preProj.sample.bankingRad)
-        val fwdSlopeAlign = fwdX * preProj.sample.forward.x + fwdZ * preProj.sample.forward.z
-        val rightSlopeAlign = rightX * preProj.sample.forward.x + rightZ * preProj.sample.forward.z
-        val fwdBankAlign = fwdX * preProj.sample.right.x + fwdZ * preProj.sample.right.z
-        val rightBankAlign = rightX * preProj.sample.right.x + rightZ * preProj.sample.right.z
+        val slopeSin = ms.fwdY.coerceIn(-0.22f, 0.22f)
+        val bankSin = sin(ms.bankingRad)
+        val fwdSlopeAlign = fwdX * ms.fwdX + fwdZ * ms.fwdZ
+        val rightSlopeAlign = rightX * ms.fwdX + rightZ * ms.fwdZ
+        val fwdBankAlign = fwdX * ms.rightX + fwdZ * ms.rightZ
+        val rightBankAlign = rightX * ms.rightX + rightZ * ms.rightZ
 
         val gravFwdAccel = -gravity * (slopeSin * fwdSlopeAlign + bankSin * fwdBankAlign)
         val gravRightAccel = -gravity * (slopeSin * rightSlopeAlign + bankSin * rightBankAlign)
@@ -735,18 +740,14 @@ class RacePhysicsEngine(
         position = Vec3(position.x + velX * dt, position.y, position.z + velZ * dt)
 
         // --- 6. FORGIVING, REALISTIC 4-CORNER GUARDRAIL COLLISIONS + SPARKS & SCRATCHES ---
-        var proj = track.project(position, hintSampleIndex)
-        hintSampleIndex = proj.sampleIndex
-        currentSectorName = proj.sample.sectorName
+        track.projectInto(position.x, position.z, hintSampleIndex, playerProj)
+        hintSampleIndex = playerProj.sampleIndex
+        ms = playerProj.sample
+        currentSectorName = ms.sectorName
 
-        val wallFaceDist = proj.sample.halfWidth + 4.92f
-        val sampleR = proj.sample.right
-        val corners = arrayOf(
-            halfBodyW to halfBodyL,    // Front Right (+right)
-            -halfBodyW to halfBodyL,   // Front Left  (-right)
-            halfBodyW to -halfBodyL,   // Rear Right
-            -halfBodyW to -halfBodyL   // Rear Left
-        )
+        val wallFaceDist = ms.halfWidth + 4.92f
+        val sampleRX = ms.rightX
+        val sampleRZ = ms.rightZ
 
         var maxPen = 0f
         var hitSide = 0f
@@ -755,10 +756,12 @@ class RacePhysicsEngine(
         var hitRX = 0f
         var hitRZ = 0f
 
-        for ((lx, lz) in corners) {
+        for (cIdx in 0 until 4) {
+            val lx = cornerLX[cIdx]
+            val lz = cornerLZ[cIdx]
             val rx = nRightX * lx + nFwdX * lz
             val rz = nRightZ * lx + nFwdZ * lz
-            val cornerLat = proj.lateralOffset + (rx * sampleR.x + rz * sampleR.z)
+            val cornerLat = playerProj.lateralOffset + (rx * sampleRX + rz * sampleRZ)
             if (abs(cornerLat) > wallFaceDist) {
                 val side = if (cornerLat > 0f) 1f else -1f
                 val pen = abs(cornerLat) - wallFaceDist
@@ -774,8 +777,8 @@ class RacePhysicsEngine(
         }
 
         if (maxPen > 0f) {
-            val nx = -sampleR.x * hitSide
-            val nz = -sampleR.z * hitSide
+            val nx = -sampleRX * hitSide
+            val nz = -sampleRZ * hitSide
             val tx = -nz
             val tz = nx
 
@@ -792,7 +795,7 @@ class RacePhysicsEngine(
             if (tangSpeed > 2.5f || -vn > 1.2f) {
                 val strength = ((tangSpeed / 26f) + (-vn.coerceAtMost(0f) / 14f)).coerceIn(0.24f, 1.0f)
                 scrapeIntensity = maxOf(scrapeIntensity, strength)
-                scrapeWorldPos = Vec3(position.x + hitRX, proj.groundY + 0.42f, position.z + hitRZ)
+                scrapeWorldPos = Vec3(position.x + hitRX, playerProj.groundY + 0.42f, position.z + hitRZ)
                 scrapeNormalX = nx
                 scrapeNormalZ = nz
                 val moveDir = if (vt >= 0f) -1f else 1f
@@ -816,13 +819,12 @@ class RacePhysicsEngine(
                     )
                 if (hardFrontalCrash) {
                     // Reset car onto track centerline pointing forward at medium speed, blinking & intangible
-                    val recSample = proj.sample
-                    val recYawDeg = atan2(recSample.forward.x, recSample.forward.z) * RAD_TO_DEG
+                    val recYawDeg = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
                     val recSpeed = (maxSpeedMs * 0.42f).coerceIn(32f, 42f)
-                    position = Vec3(recSample.position.x, proj.groundY + 0.04f, recSample.position.z)
+                    position = Vec3(ms.posX, playerProj.groundY + 0.04f, ms.posZ)
                     headingYawDeg = recYawDeg
-                    velX = recSample.forward.x * recSpeed
-                    velZ = recSample.forward.z * recSpeed
+                    velX = ms.fwdX * recSpeed
+                    velZ = ms.fwdZ * recSpeed
                     forwardSpeedMs = recSpeed
                     lateralSpeedMs = 0f
                     speedMs = recSpeed
@@ -880,8 +882,9 @@ class RacePhysicsEngine(
                     }
                 }
             }
-            proj = track.project(position, hintSampleIndex)
-            hintSampleIndex = proj.sampleIndex
+            track.projectInto(position.x, position.z, hintSampleIndex, playerProj)
+            hintSampleIndex = playerProj.sampleIndex
+            ms = playerProj.sample
         }
 
         // --- 7. CAR-TO-CAR BUMP COLLISIONS (skipped while blinking intangible after a hard crash) ---
@@ -920,13 +923,13 @@ class RacePhysicsEngine(
         }
 
         // --- 8. GROUND ELEVATION & STIFF LOW-SUPERCAR SPRING-DAMPER SUSPENSION ---
-        groundY = proj.groundY
-        val fwdRoadAlign = nFwdX * proj.sample.forward.x + nFwdZ * proj.sample.forward.z
-        val rightRoadAlign = nRightX * proj.sample.forward.x + nRightZ * proj.sample.forward.z
-        val fwdBankAlignRoad = nFwdX * proj.sample.right.x + nFwdZ * proj.sample.right.z
-        val rightBankAlignRoad = nRightX * proj.sample.right.x + nRightZ * proj.sample.right.z
-        val baseSlopeDeg = -asin(proj.sample.forward.y.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
-        val baseBankDeg = -proj.sample.bankingRad * RAD_TO_DEG
+        groundY = playerProj.groundY
+        val fwdRoadAlign = nFwdX * ms.fwdX + nFwdZ * ms.fwdZ
+        val rightRoadAlign = nRightX * ms.fwdX + nRightZ * ms.fwdZ
+        val fwdBankAlignRoad = nFwdX * ms.rightX + nFwdZ * ms.rightZ
+        val rightBankAlignRoad = nRightX * ms.rightX + nRightZ * ms.rightZ
+        val baseSlopeDeg = -asin(ms.fwdY.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
+        val baseBankDeg = -ms.bankingRad * RAD_TO_DEG
         roadPitchDeg = baseSlopeDeg * fwdRoadAlign + baseBankDeg * fwdBankAlignRoad
         roadBankDeg = baseBankDeg * rightBankAlignRoad + baseSlopeDeg * rightRoadAlign
 
@@ -1007,7 +1010,7 @@ class RacePhysicsEngine(
         wheelSpinDeg = (wheelSpinDeg + (forwardSpeedMs / circumference) * 360f * dt) % 360f
 
         // Lap validation
-        val currProg = proj.progress
+        val currProg = playerProj.progress
         if (currProg in 0.40f..0.65f) passedHalfway = true
         if (passedHalfway && lastProgress > 0.85f && currProg < 0.15f && !isFinished) {
             passedHalfway = false
@@ -1031,10 +1034,11 @@ class RacePhysicsEngine(
         val avgSpeed = 62f
         val suspDamp = (1f - exp(-dt * 10.0)).toFloat()
         val avgSampleDist = (track.totalLength / track.samples.size.coerceAtLeast(1)).coerceAtLeast(1f)
+        val rs = rivalSample
         for (rival in rivals) {
-            val s = track.sampleAtProgress(rival.progress)
-            val cornerSlowdown = (1f - abs(s.curvature) * 2.2f).coerceIn(0.50f, 1.0f)
-            val slopeBias = -s.forward.y * 8f
+            track.sampleInto(rival.progress, rs)
+            val cornerSlowdown = (1f - abs(rs.curvature) * 2.2f).coerceIn(0.50f, 1.0f)
+            val slopeBias = -rs.fwdY * 8f
             val targetSpeed = (avgSpeed * rival.baseSpeedFactor * cornerSlowdown + slopeBias).coerceIn(22f, 74f)
             rival.speedMs += (targetSpeed - rival.speedMs) * (dt * 1.8f)
 
@@ -1046,22 +1050,22 @@ class RacePhysicsEngine(
             }
             rival.progress = nextProg
 
-            val ns = track.sampleAtProgress(nextProg)
+            track.sampleInto(nextProg, rs)
             rival.lateralOffset += (rival.targetLane - rival.lateralOffset) * (dt * 1.2f)
-            val gY = ns.position.y + rival.lateralOffset * sin(ns.bankingRad)
+            val gY = rs.posY + rival.lateralOffset * sin(rs.bankingRad)
             rival.groundY = gY
             rival.position = Vec3(
-                ns.position.x + ns.right.x * rival.lateralOffset,
+                rs.posX + rs.rightX * rival.lateralOffset,
                 gY + 0.03f,
-                ns.position.z + ns.right.z * rival.lateralOffset
+                rs.posZ + rs.rightZ * rival.lateralOffset
             )
-            rival.yawDeg = atan2(ns.forward.x, ns.forward.z) * RAD_TO_DEG
-            rival.roadPitchDeg = -asin(ns.forward.y.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
-            rival.roadBankDeg = -ns.bankingRad * RAD_TO_DEG
+            rival.yawDeg = atan2(rs.fwdX, rs.fwdZ) * RAD_TO_DEG
+            rival.roadPitchDeg = -asin(rs.fwdY.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
+            rival.roadBankDeg = -rs.bankingRad * RAD_TO_DEG
             rival.pitchDeg += (rival.roadPitchDeg - rival.pitchDeg) * suspDamp
             rival.rollDeg += (rival.roadBankDeg - rival.rollDeg) * suspDamp
             // Match rival front wheel angle to real track curvature (negative curvature = right turn = negative OpenGL steer angle)
-            val curvaturePerMeter = ns.curvature / avgSampleDist
+            val curvaturePerMeter = rs.curvature / avgSampleDist
             val targetRivalSteer = (kotlin.math.atan(curvaturePerMeter * rival.carId.wheelBase * 2.2f) * RAD_TO_DEG).coerceIn(-20f, 20f)
             rival.steerVisualDeg += (targetRivalSteer - rival.steerVisualDeg) * suspDamp
             val circ = (2.0 * PI * rival.carId.wheelRadius).toFloat()

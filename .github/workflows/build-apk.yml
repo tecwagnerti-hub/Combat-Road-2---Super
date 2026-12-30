@@ -55,8 +55,19 @@ jobs:
 
           # Sanitiza caracteres para uso seguro em tag e nome de arquivo
           VERSION_NAME=$(echo "$RAW_VERSION" | tr -cd '0-9A-Za-z._-')
-          # Offset +100 garante versionCode sempre maior que builds locais/antigos (sem erro de downgrade)
-          BUILD_NUMBER=$((100 + RUN_NUMBER))
+          # Continua a sequência real de builds sem o salto +100 (ignora tags acidentais >= 100)
+          LAST_NORMAL_BUILD=$(git tag -l "v*-build.*" \
+            | sed -n 's/.*-build\.\([0-9][0-9]*\)$/\1/p' \
+            | awk '$1 < 100 { if ($1 > m) m = $1 } END { print m+0 }')
+          if [ "${LAST_NORMAL_BUILD:-0}" -lt 9 ]; then
+            LAST_NORMAL_BUILD=9
+          fi
+          NEXT_FROM_TAG=$((LAST_NORMAL_BUILD + 1))
+          if [ "$RUN_NUMBER" -gt "$NEXT_FROM_TAG" ]; then
+            BUILD_NUMBER="$RUN_NUMBER"
+          else
+            BUILD_NUMBER="$NEXT_FROM_TAG"
+          fi
           TAG_NAME="v${VERSION_NAME}-build.${BUILD_NUMBER}"
           APK_FILE_NAME="ApexGarage-v${VERSION_NAME}-build${BUILD_NUMBER}.apk"
 
