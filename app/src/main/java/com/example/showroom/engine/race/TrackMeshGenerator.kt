@@ -6,60 +6,60 @@ import com.example.showroom.engine.math.MeshData
 import com.example.showroom.engine.math.Vec3
 import com.example.showroom.engine.math.VertexMaterial
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-data class GeneratedTrackMeshes(
-    val asphalt: MeshData,
-    val roadDetails: MeshData,
-    val environment: MeshData,
-    val emissives: MeshData,
+data class GeneratedHorizon(
+    val horizon: MeshData,
     val skyDome: MeshData
 )
 
+data class GeneratedTrackChunk(
+    val index: Int,
+    val asphalt: MeshData,
+    val roadDetails: MeshData,
+    val props: MeshData,
+    val emissives: MeshData
+)
+
 /**
- * Senior procedural low-poly circuit generator for the Interlagos-inspired test track.
- * Fixes:
- *  - Separates matte textured asphalt mesh (uRoadPass = 1) from crisp kerbs/grass/guardrails
- *  - Solid hillside skirt embankments connecting EVERY track height down to valley floor (no floating road!)
- *  - Mathematically verified distant 360° mountain ring strictly outside all 696 track samples
- *  - Single shared floodlight placement list (zero floating white lamps without poles!)
- *  - Full 360° sky sphere dome centered on camera each frame
+ * Chunk-streaming procedural circuit generator for the 2.5x Interlagos-inspired track (~7.0 km).
+ * Splits the 1044 track samples into NUM_CHUNKS independent sections so only the active
+ * window around the car is ever built, uploaded to GPU VBOs, and shaded.
  */
 object TrackMeshGenerator {
 
-    private const val VALLEY_Y = -8.0f
-    private const val TRACK_CENTER_X = -151.5f
-    private const val TRACK_CENTER_Z = -9.0f
-    private const val FLOODLIGHT_STEP = 56
-    private const val FLOODLIGHT_OFFSET = 10.5f
+    const val NUM_CHUNKS = 18
 
-    fun generate(track: InterlagosTrack): GeneratedTrackMeshes {
-        val (asphalt, details) = buildRoadMeshes(track)
-        val env = buildEnvironmentMesh(track)
-        val emissives = buildTrackEmissives(track)
-        val sky = buildSkyDome()
-        return GeneratedTrackMeshes(asphalt, details, env, emissives, sky)
+    private const val VALLEY_Y = -10.0f
+    private const val FLOODLIGHT_STEP = 42
+    private const val FLOODLIGHT_OFFSET = 10.8f
+    private const val TREE_STEP = 24
+
+    fun generateHorizon(track: InterlagosTrack): GeneratedHorizon {
+        return GeneratedHorizon(
+            horizon = buildHorizonMesh(track),
+            skyDome = buildSkyDome()
+        )
     }
 
-    private fun isClearOfTrack(track: InterlagosTrack, pos: Vec3, minClearanceFromEdge: Float): Boolean {
-        val samples = track.samples
-        for (i in samples.indices step 3) {
-            val s = samples[i]
-            val dx = pos.x - s.position.x
-            val dz = pos.z - s.position.z
-            val req = s.halfWidth + minClearanceFromEdge
-            if (dx * dx + dz * dz < req * req) return false
-        }
-        return true
-    }
-
-    private fun buildRoadMeshes(track: InterlagosTrack): Pair<MeshData, MeshData> {
-        val mbAsphalt = MeshBuilder()
-        val mbDetails = MeshBuilder()
+    fun generateChunk(
+        track: InterlagosTrack,
+        chunkIndex: Int,
+        numChunks: Int = NUM_CHUNKS
+    ): GeneratedTrackChunk {
         val samples = track.samples
         val n = samples.size
+        val safeIdx = ((chunkIndex % numChunks) + numChunks) % numChunks
+        val startIdx = (safeIdx * n) / numChunks
+        val endIdx = ((safeIdx + 1) * n) / numChunks
+
+        val mbAsphalt = MeshBuilder()
+        val mbDetails = MeshBuilder()
+        val mbProps = MeshBuilder()
+        val mbEmissives = MeshBuilder()
 
         val asphaltDark = Color4.fromHex(0x1C2026)
         val asphaltLight = Color4.fromHex(0x21262D)
@@ -74,15 +74,20 @@ object TrackMeshGenerator {
         val gravel = Color4.fromHex(0x6D6659)
         val barrierTop = Color4.fromHex(0xBAC5D4)
         val barrierDark = Color4.fromHex(0x525D6D)
+        val steelCol = Color4.fromHex(0x2D3746)
+        val accentOrange = Color4.fromHex(0xFF5E1A)
+        val glowAmber = Color4.fromHex(0xFF9F1C)
+        val glowCyan = Color4.fromHex(0xD8F2FF)
 
         val roadMat = VertexMaterial(metallic = 0f, roughness = 0.98f, emissive = 0f, clearCoat = 0f)
         val kerbMat = VertexMaterial(metallic = 0f, roughness = 0.85f, emissive = 0f, clearCoat = 0f)
         val grassMat = VertexMaterial(metallic = 0f, roughness = 0.96f, emissive = 0f, clearCoat = 0f)
         val railMat = VertexMaterial.STEEL_STRUCT
+        val matteMat = VertexMaterial.CONCRETE_MATTE
 
-        val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(0)
+        val startFinishIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(15)
 
-        for (i in 0 until n) {
+        for (i in startIdx until endIdx) {
             val s0 = samples[i]
             val s1 = samples[(i + 1) % n]
 
@@ -95,7 +100,7 @@ object TrackMeshGenerator {
             val baseCol = if ((i / 2) % 2 == 0) asphaltDark else asphaltLight
             val inner0 = hw0 * 0.46f
             val inner1 = hw1 * 0.46f
-            val lineW = 0.36f
+            val lineW = 0.38f
 
             val p0LL = s0.position - r0 * hw0
             val p0IL = s0.position - r0 * inner0
@@ -127,7 +132,7 @@ object TrackMeshGenerator {
             )
 
             // Start / Finish checkered strip across Reta dos Boxes
-            if (i == startIdx || i == (startIdx + 1) % n) {
+            if (i == startFinishIdx || i == (startFinishIdx + 1) % n) {
                 val cols = 10
                 for (c in 0 until cols) {
                     val t0 = -1f + (c * 2f / cols)
@@ -145,7 +150,7 @@ object TrackMeshGenerator {
             }
 
             // Iconic Interlagos-inspired Green / Yellow / White Vibradores (kerbs)
-            val kerbW = 1.45f
+            val kerbW = 1.55f
             val kerbLift = Vec3(0f, 0.13f, 0f)
             val kColor = when (i % 3) {
                 0 -> kerbGreen
@@ -170,7 +175,7 @@ object TrackMeshGenerator {
 
             // Runoff gravel / grass shoulder aprons
             val apronW = 6.2f
-            val skirtW = 28.0f
+            val skirtW = 32.0f
             val yApron = Vec3(0f, -0.04f, 0f)
             val shoulderCol = if (s0.kerbLeft || s0.kerbRight) gravel else if ((i / 4) % 2 == 0) grassNear else grassAlt
 
@@ -182,8 +187,7 @@ object TrackMeshGenerator {
             mbDetails.addQuad(apL0, apL1, p1LL + yApron, p0LL + yApron, shoulderCol, grassMat)
             mbDetails.addQuad(p0RR + yApron, p1RR + yApron, apR1, apR0, shoulderCol, grassMat)
 
-            // Solid terrain embankment skirt dropping EVERY segment cleanly all the way down to VALLEY_Y!
-            // Eliminates ANY floating track gap when looking from low sections like Reta Oposta or Descida do Lago!
+            // Solid terrain embankment skirt dropping cleanly to VALLEY_Y
             val baseColSkirt = if ((i / 3) % 2 == 0) grassAlt else grassDeep
             val skL0 = Vec3(s0.position.x - r0.x * (hw0 + skirtW), VALLEY_Y, s0.position.z - r0.z * (hw0 + skirtW))
             val skL1 = Vec3(s1.position.x - r1.x * (hw1 + skirtW), VALLEY_Y, s1.position.z - r1.z * (hw1 + skirtW))
@@ -216,59 +220,162 @@ object TrackMeshGenerator {
                 mbDetails.addStrut(s0.position - r0 * railDist0, rlT0, 0.10f, 4, barrierDark, railMat)
                 mbDetails.addStrut(s0.position + r0 * railDist0, rrT0, 0.10f, 4, barrierDark, railMat)
             }
+
+            // Chunk-local floodlight tower + matched glowing lamp face
+            if (i % FLOODLIGHT_STEP == 0) {
+                val side = if ((i / FLOODLIGHT_STEP) % 2 == 0) 1f else -1f
+                val base = s0.position + r0 * (side * (hw0 + FLOODLIGHT_OFFSET))
+                buildFloodlightTower(mbProps, base, steelCol)
+                val lampCenter = base + Vec3(0f, 16.9f, 0f)
+                mbEmissives.addChamferedPrism(lampCenter, 1.75f, 0.44f, 0.50f, 0.06f, glowCyan, VertexMaterial.EMISSIVE_STRONG)
+            }
+
+            // Chunk-local trees framing hills (strictly clear of track)
+            if (i % TREE_STEP == 0 && s0.sectorName != "RETA DOS BOXES" && s0.sectorName != "LARGADA / CHEGADA") {
+                val side = if ((i / TREE_STEP) % 2 == 0) 1f else -1f
+                val dist = hw0 + 18.0f + ((i * 7) % 14)
+                val treePos = s0.position + r0 * (side * dist) + Vec3(0f, -1.6f, 0f)
+                if (isClearOfTrack(track, treePos, 12.0f)) {
+                    buildLowPolyTree(mbProps, treePos, scale = 0.90f + ((i % 4) * 0.22f))
+                }
+            }
         }
 
-        return mbAsphalt.build() to mbDetails.build()
+        // Start / Finish Truss Gantry Bridge (only in the chunk owning startFinishIdx)
+        if (startFinishIdx in startIdx until endIdx) {
+            val gs = samples[startFinishIdx]
+            val span = gs.halfWidth + 6.4f
+            val leftBase = gs.position - gs.right * span
+            val rightBase = gs.position + gs.right * span
+            val gantryH = 9.4f
+
+            for (base in listOf(leftBase, rightBase)) {
+                mbProps.addIBeam(Vec3(base.x, VALLEY_Y, base.z), base + Vec3(0f, gantryH, 0f), 0.7f, 0.7f, 0.12f, 0.14f, steelCol, railMat)
+                mbProps.addChamferedPrism(base + Vec3(0f, 0.4f, 0f), 0.85f, 0.4f, 0.85f, 0.1f, Color4.fromHex(0x3B4656), matteMat)
+            }
+            mbProps.addIBeam(leftBase + Vec3(0f, gantryH - 0.6f, 0f), rightBase + Vec3(0f, gantryH - 0.6f, 0f), 0.9f, 1.3f, 0.16f, 0.18f, steelCol, railMat)
+            mbProps.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.25f, 0f), span + 0.8f, 0.75f, 1.25f, 0.18f, Color4.fromHex(0x171D26), railMat)
+            mbProps.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.15f, -1.32f), span * 0.88f, 0.22f, 0.08f, 0.02f, accentOrange, VertexMaterial.PAINT_TOOL)
+
+            // Gantry glowing racing strip
+            mbEmissives.addChamferedPrism(
+                gs.position + Vec3(0f, 8.9f, -1.25f),
+                gs.halfWidth + 5.2f, 0.16f, 0.12f, 0.02f, glowAmber, VertexMaterial.EMISSIVE_STRONG
+            )
+        }
+
+        // Tiered Main Grandstands along Reta dos Boxes (left side)
+        for (gIdx in 0 until 4) {
+            val sIdx = (startFinishIdx - 28 + gIdx * 18 + n) % n
+            if (sIdx in startIdx until endIdx) {
+                val s = samples[sIdx]
+                val yaw = atan2(s.forward.x, s.forward.z)
+                val standPos = s.position - s.right * (s.halfWidth + 18.0f)
+                buildGrandstand(mbProps, standPos, yaw, accentOrange)
+            }
+        }
+
+        // Pit Garages & Pit Wall Complex along Reta dos Boxes (right side)
+        for (pIdx in 0 until 3) {
+            val sIdx = (startFinishIdx - 24 + pIdx * 20 + n) % n
+            if (sIdx in startIdx until endIdx) {
+                val s = samples[sIdx]
+                val yaw = atan2(s.forward.x, s.forward.z)
+                val pitPos = s.position + s.right * (s.halfWidth + 17.0f)
+                buildPitGarageBuilding(mbProps, pitPos, yaw, accentOrange)
+            }
+        }
+
+        // Braking zone marker boards approaching major turns
+        val brakeMarkerNames = setOf("S DO SENNA", "FERRADURA", "BICO DE PATO", "JUNÇÃO")
+        for (i in 0 until n) {
+            val prev = samples[(i - 1 + n) % n]
+            val curr = samples[i]
+            if (curr.sectorName != prev.sectorName && curr.sectorName in brakeMarkerNames) {
+                for (mOff in listOf(-8, -4)) {
+                    val mIdx = (i + mOff + n) % n
+                    if (mIdx in startIdx until endIdx) {
+                        val mSample = samples[mIdx]
+                        val postPos = mSample.position + mSample.right * (mSample.halfWidth + 5.6f)
+                        mbProps.addStrut(postPos, postPos + Vec3(0f, 1.9f, 0f), 0.08f, 4, steelCol, railMat)
+                        mbProps.addChamferedPrism(
+                            postPos + Vec3(0f, 1.7f, 0f),
+                            0.75f, 0.55f, 0.08f, 0.02f, Color4.fromHex(0xF5F7FA), matteMat,
+                            rotY = atan2(mSample.forward.x, mSample.forward.z)
+                        )
+                    }
+                }
+            }
+        }
+
+        return GeneratedTrackChunk(
+            index = safeIdx,
+            asphalt = mbAsphalt.build(),
+            roadDetails = mbDetails.build(),
+            props = mbProps.build(),
+            emissives = mbEmissives.build()
+        )
     }
 
-    private fun buildEnvironmentMesh(track: InterlagosTrack): MeshData {
+    private fun isClearOfTrack(track: InterlagosTrack, pos: Vec3, minClearanceFromEdge: Float): Boolean {
+        val samples = track.samples
+        for (i in samples.indices step 4) {
+            val s = samples[i]
+            val dx = pos.x - s.position.x
+            val dz = pos.z - s.position.z
+            val req = s.halfWidth + minClearanceFromEdge
+            if (dx * dx + dz * dz < req * req) return false
+        }
+        return true
+    }
+
+    private fun buildHorizonMesh(track: InterlagosTrack): MeshData {
         val mb = MeshBuilder()
         val samples = track.samples
-        val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(15)
-        val steelMat = VertexMaterial.STEEL_STRUCT
-        val matteMat = VertexMaterial.CONCRETE_MATTE
+        val cx = track.centerX
+        val cz = track.centerZ
+        val maxR = track.maxRadius
 
-        // 1. Vast continuous valley floor reaching far out to the horizon
+        // 1. Vast continuous valley floor reaching far past the 2.5x circuit horizon
         val valleyCol = Color4.fromHex(0x1A2E1C)
         val valleySegs = 32
-        val valleyR = 1150f
+        val valleyR = maxR * 1.9f
         for (i in 0 until valleySegs) {
             val a0 = (i.toFloat() / valleySegs) * (PI * 2.0).toFloat()
             val a1 = ((i + 1).toFloat() / valleySegs) * (PI * 2.0).toFloat()
-            val c = Vec3(TRACK_CENTER_X, VALLEY_Y, TRACK_CENTER_Z)
+            val c = Vec3(cx, VALLEY_Y, cz)
             mb.addTri(
                 c,
-                Vec3(TRACK_CENTER_X + cos(a1) * valleyR, VALLEY_Y, TRACK_CENTER_Z + sin(a1) * valleyR),
-                Vec3(TRACK_CENTER_X + cos(a0) * valleyR, VALLEY_Y, TRACK_CENTER_Z + sin(a0) * valleyR),
+                Vec3(cx + cos(a1) * valleyR, VALLEY_Y, cz + sin(a1) * valleyR),
+                Vec3(cx + cos(a0) * valleyR, VALLEY_Y, cz + sin(a0) * valleyR),
                 valleyCol, VertexMaterial(0f, 0.96f, 0f, 0f)
             )
         }
 
-        // 2. Sculpted 360° distant mountain ring strictly verified NOT to touch any track sample!
+        // 2. Distant 360° mountain ring safely pushed past track.maxRadius + 160m
         val hillMat = VertexMaterial(0f, 0.94f, 0f, 0f)
         val numHills = 28
         for (i in 0 until numHills) {
             val a = (i.toFloat() / numHills) * (PI * 2.0).toFloat()
-            val rad = 110f + (i % 3) * 32f
-            val h = 68f + (i % 4) * 28f
-            var dist = 610f + (i % 3) * 55f
-            var hx = TRACK_CENTER_X + cos(a) * dist
-            var hz = TRACK_CENTER_Z + sin(a) * dist
+            val rad = 180f + (i % 3) * 52f
+            val h = 105f + (i % 4) * 42f
+            var dist = maxR + 160f + (i % 3) * 95f
+            var hx = cx + cos(a) * dist
+            var hz = cz + sin(a) * dist
 
-            // Push radially outward until strictly clear of ALL track samples by >= rad + 70m!
             var safe = false
             var tries = 0
-            while (!safe && tries < 6) {
+            while (!safe && tries < 4) {
                 safe = true
-                for (sIdx in samples.indices step 4) {
+                for (sIdx in samples.indices step 8) {
                     val sp = samples[sIdx].position
                     val dx = hx - sp.x
                     val dz = hz - sp.z
-                    if (sqrt(dx * dx + dz * dz) < rad + 70f) {
+                    if (sqrt(dx * dx + dz * dz) < rad + 95f) {
                         safe = false
-                        dist += 85f
-                        hx = TRACK_CENTER_X + cos(a) * dist
-                        hz = TRACK_CENTER_Z + sin(a) * dist
+                        dist += 120f
+                        hx = cx + cos(a) * dist
+                        hz = cz + sin(a) * dist
                         break
                     }
                 }
@@ -287,91 +394,17 @@ object TrackMeshGenerator {
             }
         }
 
-        // Iconic infield lake (Lago de Interlagos) safely nestled in the valley floor
-        val lakeCenter = Vec3(-265f, VALLEY_Y + 0.6f, 145f)
-        if (isClearOfTrack(track, lakeCenter, 68f)) {
+        // 3. Iconic infield lake (Lago de Interlagos) scaled proportionally for the 2.5x circuit
+        val lakeCenter = Vec3(-265f * 2.5f, VALLEY_Y + 0.6f, 145f * 2.5f)
+        if (isClearOfTrack(track, lakeCenter, 125f)) {
             mb.addLatheY(
                 center = lakeCenter,
-                profileRZ = listOf(58f to 0f, 38f to 0.05f, 0.1f to 0.06f),
+                profileRZ = listOf(110f to 0f, 72f to 0.05f, 0.1f to 0.06f),
                 segments = 16,
                 color = Color4.fromHex(0x174C6B),
                 material = VertexMaterial(metallic = 0.20f, roughness = 0.22f, emissive = 0f, clearCoat = 0.7f),
                 capTop = true
             )
-        }
-
-        // 3. Start / Finish Truss Gantry Bridge spanning Reta dos Boxes
-        val gs = samples[startIdx]
-        val span = gs.halfWidth + 6.4f
-        val leftBase = gs.position - gs.right * span
-        val rightBase = gs.position + gs.right * span
-        val gantryH = 9.4f
-        val steelCol = Color4.fromHex(0x2D3746)
-        val accentOrange = Color4.fromHex(0xFF5E1A)
-
-        for (base in listOf(leftBase, rightBase)) {
-            mb.addIBeam(Vec3(base.x, VALLEY_Y, base.z), base + Vec3(0f, gantryH, 0f), 0.7f, 0.7f, 0.12f, 0.14f, steelCol, steelMat)
-            mb.addChamferedPrism(base + Vec3(0f, 0.4f, 0f), 0.85f, 0.4f, 0.85f, 0.1f, Color4.fromHex(0x3B4656), matteMat)
-        }
-        mb.addIBeam(leftBase + Vec3(0f, gantryH - 0.6f, 0f), rightBase + Vec3(0f, gantryH - 0.6f, 0f), 0.9f, 1.3f, 0.16f, 0.18f, steelCol, steelMat)
-        mb.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.25f, 0f), span + 0.8f, 0.75f, 1.25f, 0.18f, Color4.fromHex(0x171D26), steelMat)
-        mb.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.15f, -1.32f), span * 0.88f, 0.22f, 0.08f, 0.02f, accentOrange, VertexMaterial.PAINT_TOOL)
-
-        // 4. Tiered Main Grandstands along Reta dos Boxes (left side, grounded to VALLEY_Y)
-        for (gIdx in 0 until 4) {
-            val sIdx = (startIdx - 28 + gIdx * 18 + samples.size) % samples.size
-            val s = samples[sIdx]
-            val yaw = kotlin.math.atan2(s.forward.x, s.forward.z)
-            val standPos = s.position - s.right * (s.halfWidth + 18.0f)
-            buildGrandstand(mb, standPos, yaw, accentOrange)
-        }
-
-        // 5. Pit Garages & Pit Wall Complex along Reta dos Boxes (right side)
-        for (pIdx in 0 until 3) {
-            val sIdx = (startIdx - 24 + pIdx * 20 + samples.size) % samples.size
-            val s = samples[sIdx]
-            val yaw = kotlin.math.atan2(s.forward.x, s.forward.z)
-            val pitPos = s.position + s.right * (s.halfWidth + 17.0f)
-            buildPitGarageBuilding(mb, pitPos, yaw, accentOrange)
-        }
-
-        // 6. Floodlight towers (EXACT shared coordinates with glowing lamp heads — ZERO floating lights!)
-        for (i in 0 until samples.size step FLOODLIGHT_STEP) {
-            val s = samples[i]
-            val side = if ((i / FLOODLIGHT_STEP) % 2 == 0) 1f else -1f
-            val base = s.position + s.right * (side * (s.halfWidth + FLOODLIGHT_OFFSET))
-            buildFloodlightTower(mb, base, steelCol)
-        }
-
-        // 7. Low-poly Araucaria / Tropical Pines framing the hills (verified clear of all track segments!)
-        for (i in 0 until samples.size step 20) {
-            val s = samples[i]
-            if (s.sectorName == "RETA DOS BOXES" || s.sectorName == "LARGADA / CHEGADA") continue
-            val side = if ((i / 20) % 2 == 0) 1f else -1f
-            val dist = s.halfWidth + 16.5f + ((i * 7) % 10)
-            val treePos = s.position + s.right * (side * dist) + Vec3(0f, -1.6f, 0f)
-            if (isClearOfTrack(track, treePos, 11.5f)) {
-                buildLowPolyTree(mb, treePos, scale = 0.85f + ((i % 4) * 0.22f))
-            }
-        }
-
-        // 8. Braking zone marker boards approaching major turns
-        val brakeMarkerNames = setOf("S DO SENNA", "FERRADURA", "BICO DE PATO", "JUNÇÃO")
-        for (i in 2 until samples.size) {
-            val prev = samples[i - 1]
-            val curr = samples[i]
-            if (curr.sectorName != prev.sectorName && curr.sectorName in brakeMarkerNames) {
-                for (mOff in listOf(-6, -3)) {
-                    val mSample = samples[(i + mOff + samples.size) % samples.size]
-                    val postPos = mSample.position + mSample.right * (mSample.halfWidth + 5.6f)
-                    mb.addStrut(postPos, postPos + Vec3(0f, 1.9f, 0f), 0.08f, 4, steelCol, steelMat)
-                    mb.addChamferedPrism(
-                        postPos + Vec3(0f, 1.7f, 0f),
-                        0.75f, 0.55f, 0.08f, 0.02f, Color4.fromHex(0xF5F7FA), matteMat,
-                        rotY = kotlin.math.atan2(mSample.forward.x, mSample.forward.z)
-                    )
-                }
-            }
         }
 
         return mb.build()
@@ -383,7 +416,6 @@ object TrackMeshGenerator {
         val roof = Color4.fromHex(0x1D2430)
         fun p(local: Vec3): Vec3 = local.rotateY(rotY) + origin
 
-        // Solid foundation pedestal reaching cleanly down to VALLEY_Y
         val baseH = (origin.y - VALLEY_Y).coerceAtLeast(1f)
         mb.addChamferedPrism(p(Vec3(-4.2f, -baseH * 0.5f, 0f)), 5.8f, baseH * 0.5f, 19.0f, 0.2f, concrete, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
 
@@ -434,53 +466,27 @@ object TrackMeshGenerator {
         mb.addLatheY(base + Vec3(0f, 6.8f * scale, 0f), listOf(2.8f * scale to 0f, 1.4f * scale to 1.8f * scale, 0.1f to 3.0f * scale), 7, leafLight, VertexMaterial.CONCRETE_MATTE, capTop = true)
     }
 
-    private fun buildTrackEmissives(track: InterlagosTrack): MeshData {
-        val mb = MeshBuilder()
-        val samples = track.samples
-        val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(15)
-        val gs = samples[startIdx]
-        val glowAmber = Color4.fromHex(0xFF9F1C)
-        val glowCyan = Color4.fromHex(0xD8F2FF)
-
-        // Glowing lamp faces mounted EXACTLY onto every floodlight tower head (same step & offset!)
-        for (i in 0 until samples.size step FLOODLIGHT_STEP) {
-            val s = samples[i]
-            val side = if ((i / FLOODLIGHT_STEP) % 2 == 0) 1f else -1f
-            val lampCenter = s.position + s.right * (side * (s.halfWidth + FLOODLIGHT_OFFSET)) + Vec3(0f, 16.9f, 0f)
-            mb.addChamferedPrism(lampCenter, 1.75f, 0.44f, 0.50f, 0.06f, glowCyan, VertexMaterial.EMISSIVE_STRONG)
-        }
-
-        // Gantry glowing racing strip
-        mb.addChamferedPrism(
-            gs.position + Vec3(0f, 8.9f, -1.25f),
-            gs.halfWidth + 5.2f, 0.16f, 0.12f, 0.02f, glowAmber, VertexMaterial.EMISSIVE_STRONG
-        )
-
-        return mb.build()
-    }
-
     /**
      * Full 360° golden-hour São Paulo sunset sky sphere centered at origin (translated to camPos every frame!).
-     * Extends down below the horizon (-20°) so there is NEVER a clipped edge in any camera direction.
      */
     private fun buildSkyDome(): MeshData {
         val mb = MeshBuilder()
-        val radius = 780f
+        val radius = 1850f
         val stacks = 8
         val slices = 28
         val mat = VertexMaterial(0f, 1f, emissive = 1.0f, clearCoat = 0f)
 
         val ringAngles = listOf(-0.35f, -0.05f, 0.06f, 0.22f, 0.44f, 0.72f, 1.06f, 1.38f, (PI * 0.5).toFloat())
         val ringColors = listOf(
-            Color4.fromHex(0x523128), // Below horizon warm fade
-            Color4.fromHex(0xC96838), // Horizon sunset glow
-            Color4.fromHex(0xE08448), // Bright golden band
-            Color4.fromHex(0xA45549), // Amber rose
-            Color4.fromHex(0x4E4C6F), // Dusk violet steel
-            Color4.fromHex(0x222E4B), // Upper twilight blue
+            Color4.fromHex(0x523128),
+            Color4.fromHex(0xC96838),
+            Color4.fromHex(0xE08448),
+            Color4.fromHex(0xA45549),
+            Color4.fromHex(0x4E4C6F),
+            Color4.fromHex(0x222E4B),
             Color4.fromHex(0x131B30),
             Color4.fromHex(0x0B1020),
-            Color4.fromHex(0x070B16)  // Zenith navy
+            Color4.fromHex(0x070B16)
         )
 
         for (st in 0 until stacks) {

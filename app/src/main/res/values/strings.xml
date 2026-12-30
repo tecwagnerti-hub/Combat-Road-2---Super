@@ -35,11 +35,14 @@
     <string name="google_games_app_id">REPLACE_WITH_PLAY_GAMES_APP_ID</string>
     <string name="cd_google_account">Conta Google do jogador</string>
     <string name="hint_orbit">Arraste para girar • Pinça para zoom • Toque duplo reseta</string>
-    <string name="hint_race_controls">Segure esq./dir. para virar • 2× toque: NITRO</string>
+    <string name="hint_race_controls">Setas: virar • Direita: FREIO e NITRO</string>
     <string name="label_nitro">NITRO</string>
-    <string name="label_nitro_ready">2× TOQUE</string>
+    <string name="label_nitro_ready">PRONTO</string>
+    <string name="label_recovering">RECUPERANDO</string>
     <string name="label_auto_throttle">AUTO</string>
     <string name="label_brake_drift">FREIO</string>
+    <string name="cd_steer_left">Virar para a esquerda</string>
+    <string name="cd_steer_right">Virar para a direita</string>
     <string name="label_lap">VOLTA</string>
     <string name="label_pos">POS</string>
     <string name="label_best_lap">MELHOR</string>

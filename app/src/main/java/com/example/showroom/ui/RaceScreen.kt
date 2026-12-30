@@ -90,6 +90,8 @@ fun RaceScreen(
         RaceHudOverlay(
             hud = hudSnapshot,
             isPaused = isPaused,
+            onSteerLeftChanged = { held -> raceView.setHudSteerLeftHeld(held) },
+            onSteerRightChanged = { held -> raceView.setHudSteerRightHeld(held) },
             onBrakeChanged = { held -> raceView.setHudBrakeHeld(held) },
             onToggleAutoThrottle = {
                 raceView.setAutoThrottle(!hudSnapshot.autoThrottle)

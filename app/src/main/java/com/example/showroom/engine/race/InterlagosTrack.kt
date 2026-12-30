@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Sampled cross-section frame along the closed Interlagos-inspired racing spline.
@@ -40,7 +41,7 @@ data class TrackProjection(
 
 /**
  * Non-overlapping, continuously interpolated closed-loop test circuit inspired by Interlagos.
- * Mathematically verified minimum non-adjacent centerline clearance >= 83m (zero intersections!).
+ * Scaled 2.5x longer (~7.0 km) with generous high-speed sweepers and technical infield hairpins.
  * Counter-clockwise layout:
  *   Reta dos Boxes -> S do Senna -> Curva do Sol -> Reta Oposta -> Descida do Lago ->
  *   Ferradura -> Laranjinha -> Pinheirinho -> Bico de Pato -> Mergulho -> Junção -> Subida dos Boxes.
@@ -53,10 +54,17 @@ class InterlagosTrack {
     val maxX: Float
     val minZ: Float
     val maxZ: Float
+    val centerX: Float
+    val centerZ: Float
+    val maxRadius: Float
     val normalizedMinimapPoints: List<Pair<Float, Float>>
 
     init {
-        val controlPoints = listOf(
+        val horizontalScale = 2.5f
+        val elevationScale = 1.35f
+        val widthScale = 1.15f
+
+        val baseControlPoints = listOf(
             // Reta dos Boxes (uphill straight)
             Triple(Vec3(0f, 12.0f, -185f), 11.8f, "RETA DOS BOXES"),
             Triple(Vec3(0f, 13.8f, -60f), 11.8f, "RETA DOS BOXES"),
@@ -86,7 +94,7 @@ class InterlagosTrack {
             // Pinheirinho (wide left bowl turn)
             Triple(Vec3(-188f, 6.0f, -12f), 10.5f, "PINHEIRINHO"),
             Triple(Vec3(-108f, 5.4f, -78f), 10.4f, "PINHEIRINHO"),
-            // Bico de Pato (clean wide hairpin right — 84m clearance from Ferradura!)
+            // Bico de Pato (clean wide hairpin right)
             Triple(Vec3(-102f, 4.5f, -162f), 10.5f, "BICO DE PATO"),
             Triple(Vec3(-138f, 3.4f, -238f), 10.6f, "BICO DE PATO"),
             // Mergulho -> Junção (sweeping plunge & climb)
@@ -99,11 +107,19 @@ class InterlagosTrack {
             Triple(Vec3(28f, 10.6f, -205f), 11.8f, "SUBIDA DOS BOXES")
         )
 
-        // High density subdivision (696 samples -> ~4.0m per segment!) for buttery-smooth climbs
-        val subdivisionsPerSpan = 24
-        val rawPositions = ArrayList<Vec3>()
-        val rawWidths = ArrayList<Float>()
-        val rawSectors = ArrayList<String>()
+        val controlPoints = baseControlPoints.map { (pos, hw, sector) ->
+            Triple(
+                Vec3(pos.x * horizontalScale, pos.y * elevationScale, pos.z * horizontalScale),
+                hw * widthScale,
+                sector
+            )
+        }
+
+        // High density subdivision (1044 samples -> ~6.7m per segment!) for buttery-smooth 2.5x circuit
+        val subdivisionsPerSpan = 36
+        val rawPositions = ArrayList<Vec3>(controlPoints.size * subdivisionsPerSpan)
+        val rawWidths = ArrayList<Float>(controlPoints.size * subdivisionsPerSpan)
+        val rawSectors = ArrayList<String>(controlPoints.size * subdivisionsPerSpan)
         val n = controlPoints.size
 
         for (i in 0 until n) {
@@ -151,7 +167,7 @@ class InterlagosTrack {
             val segLen = (vIn.length() * vOut.length()).coerceAtLeast(1e-3f)
             val curvature = (crossY / segLen).coerceIn(-0.45f, 0.45f)
 
-            val bankingRad = (curvature * 0.14f).coerceIn(-0.075f, 0.075f)
+            val bankingRad = (curvature * 0.16f).coerceIn(-0.075f, 0.075f)
             val bankedRight = Vec3(
                 flatRight.x,
                 (flatRight.y + sin(bankingRad)).coerceIn(-0.14f, 0.14f),
@@ -160,8 +176,8 @@ class InterlagosTrack {
             val bankedUp = bankedRight.cross(fwd).normalized()
 
             val absCurv = abs(curvature)
-            val kerbLeft = curvature > 0.018f || absCurv > 0.055f
-            val kerbRight = curvature < -0.018f || absCurv > 0.055f
+            val kerbLeft = curvature > 0.011f || absCurv > 0.036f
+            val kerbRight = curvature < -0.011f || absCurv > 0.036f
 
             if (curr.x < loX) loX = curr.x
             if (curr.x > hiX) hiX = curr.x
@@ -193,13 +209,24 @@ class InterlagosTrack {
         maxX = hiX
         minZ = loZ
         maxZ = hiZ
+        centerX = (loX + hiX) * 0.5f
+        centerZ = (loZ + hiZ) * 0.5f
+
+        var maxR = 0f
+        for (s in builtSamples) {
+            val dx = s.position.x - centerX
+            val dz = s.position.z - centerZ
+            val r = sqrt(dx * dx + dz * dz) + s.halfWidth + 28f
+            if (r > maxR) maxR = r
+        }
+        maxRadius = maxR
 
         val spanX = (maxX - minX).coerceAtLeast(1f)
         val spanZ = (maxZ - minZ).coerceAtLeast(1f)
         val maxSpan = maxOf(spanX, spanZ)
         val padX = (maxSpan - spanX) * 0.5f
         val padZ = (maxSpan - spanZ) * 0.5f
-        val mapStep = (count / 96).coerceAtLeast(1)
+        val mapStep = (count / 116).coerceAtLeast(1)
         val mapPts = ArrayList<Pair<Float, Float>>()
         for (i in 0 until count step mapStep) {
             val p = samples[i].position
@@ -236,7 +263,7 @@ class InterlagosTrack {
 
     /**
      * Projects any world XZ coordinate onto the nearest continuous spline segment [i -> i+1].
-     * Always searches strictly locally when hintIndex is valid so adjacent hairpins never steal focus!
+     * Searches strictly locally when hintIndex is valid so adjacent hairpins never steal focus!
      */
     fun project(pos: Vec3, hintIndex: Int = -1): TrackProjection {
         val count = samples.size
@@ -266,8 +293,7 @@ class InterlagosTrack {
         }
 
         if (hintIndex in 0 until count) {
-            // Tight local window (±20 segments ≈ ±80m) keeps hairpin tracking rock-solid
-            for (offset in -20..20) {
+            for (offset in -24..24) {
                 evalSegment((hintIndex + offset + count) % count)
             }
         } else {
@@ -276,8 +302,7 @@ class InterlagosTrack {
             }
         }
 
-        // Only expand to full scan if truly lost (e.g. respawn)
-        if (bestDistSq > 1800f) {
+        if (bestDistSq > 3200f) {
             for (i in 0 until count) {
                 evalSegment(i)
             }
@@ -333,10 +358,11 @@ class InterlagosTrack {
 
     fun getStartGridTransform(slotIndex: Int): Pair<Vec3, Float> {
         val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(24)
-        val backOffset = (slotIndex / 2) * 14 + if (slotIndex == 0) 0 else 10
-        val idx = (startIdx - backOffset + samples.size) % samples.size
-        val sample = samples[idx]
-        val sideOffset = if (slotIndex % 2 == 0) -3.4f else 3.4f
+        val startDist = samples[startIdx].distance
+        val backMeters = (slotIndex / 2) * 11.5f + if (slotIndex == 0) 0f else 7.5f
+        val targetDist = ((startDist - backMeters) % totalLength + totalLength) % totalLength
+        val sample = sampleAtProgress((targetDist / totalLength).coerceIn(0f, 0.9999f))
+        val sideOffset = if (slotIndex % 2 == 0) -3.8f else 3.8f
         val pos = sample.position + sample.right * sideOffset + Vec3(0f, 0.04f, 0f)
         val yawRad = atan2(sample.forward.x, sample.forward.z)
         return pos to (yawRad * 180f / PI.toFloat())

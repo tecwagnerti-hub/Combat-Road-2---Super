@@ -183,14 +183,19 @@ class ShaderProgram {
 
                 vec3 baseColor = vColor.rgb;
 
-                // Crisp matte procedural asphalt aggregate texture (eliminates shiny/soapy road!)
+                // Crisp matte procedural asphalt aggregate texture streamed strictly around the car
                 if (uRoadPass > 0.5) {
-                    vec2 wp = vWorldPos.xz;
-                    float gFine = hash21(floor(wp * 14.0));
-                    float gMed = hash21(floor(wp * 3.8));
-                    float gPatch = sin(wp.x * 0.14) * cos(wp.y * 0.14) * 0.5 + 0.5;
-                    float grain = (gFine - 0.5) * 0.11 + (gMed - 0.5) * 0.07 + (gPatch - 0.5) * 0.04;
-                    vec3 asphaltCol = clamp(baseColor + vec3(grain * 0.72), 0.05, 0.34);
+                    float distR = length(uCameraPos - vWorldPos);
+                    vec3 asphaltCol = baseColor;
+                    if (distR < 420.0) {
+                        vec2 wp = vWorldPos.xz;
+                        float gFine = hash21(floor(wp * 14.0));
+                        float gMed = hash21(floor(wp * 3.8));
+                        float gPatch = sin(wp.x * 0.14) * cos(wp.y * 0.14) * 0.5 + 0.5;
+                        float grain = (gFine - 0.5) * 0.11 + (gMed - 0.5) * 0.07 + (gPatch - 0.5) * 0.04;
+                        float grainMask = 1.0 - smoothstep(180.0, 420.0, distR);
+                        asphaltCol = clamp(baseColor + vec3(grain * 0.72 * grainMask), 0.05, 0.34);
+                    }
 
                     vec3 Lsun = normalize(vec3(0.46, 0.80, 0.39));
                     float ndl = max(dot(N, Lsun), 0.0);
@@ -198,7 +203,6 @@ class ShaderProgram {
                     vec3 lit = asphaltCol * (mix(vec3(0.16, 0.18, 0.22), uKeyColor.rgb * 0.62, hemiR) * 0.65 + uKeyColor.rgb * uKeyColor.a * ndl * 0.72);
                     lit = lit / (lit + vec3(0.85)) * 1.32;
 
-                    float distR = length(uCameraPos - vWorldPos);
                     float fogR = clamp(exp(-pow(distR * uFogDensity, 2.0)), 0.0, 1.0);
                     gl_FragColor = vec4(mix(uFogColor, lit, fogR), 1.0);
                     return;

@@ -41,6 +41,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +90,8 @@ private fun formatLapTime(ms: Long): String {
 fun RaceHudOverlay(
     hud: RaceHudSnapshot,
     isPaused: Boolean,
+    onSteerLeftChanged: (Boolean) -> Unit,
+    onSteerRightChanged: (Boolean) -> Unit,
     onBrakeChanged: (Boolean) -> Unit,
     onToggleAutoThrottle: () -> Unit,
     onNitroTap: () -> Unit,
@@ -99,21 +106,28 @@ fun RaceHudOverlay(
         animationSpec = spring(stiffness = 280f, dampingRatio = 0.85f),
         label = "nitro_fill"
     )
+    var steerLeftPressed by remember { mutableStateOf(false) }
+    var steerRightPressed by remember { mutableStateOf(false) }
+    var brakePressed by remember { mutableStateOf(false) }
+
+    val cdSteerLeft = stringResource(R.string.cd_steer_left)
+    val cdSteerRight = stringResource(R.string.cd_steer_right)
+    val nitroReady = hud.nitroNormalized >= 0.16f
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Dynamic Nitro Warp Speed Lines around screen edges!
+        // 1. Dynamic Nitro Warp Speed Lines around screen edges
         if (hud.nitroActive) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 val cx = w * 0.5f
                 val cy = h * 0.52f
-                val lineColor = SignalCyan.copy(alpha = 0.32f)
-                for (i in 0 until 18) {
-                    val angle = (i * (Math.PI * 2.0) / 18.0)
+                val lineColor = SignalCyan.copy(alpha = 0.30f)
+                for (i in 0 until 20) {
+                    val angle = (i * (Math.PI * 2.0) / 20.0)
                     val cosA = kotlin.math.cos(angle).toFloat()
                     val sinA = kotlin.math.sin(angle).toFloat()
-                    val startR = minOf(w, h) * 0.40f
+                    val startR = minOf(w, h) * 0.38f
                     val endR = maxOf(w, h) * 0.72f
                     drawLine(
                         color = lineColor,
@@ -126,30 +140,7 @@ fun RaceHudOverlay(
             }
         }
 
-        // 2. Subtle left/right screen-edge steering chevrons (visual hint without blocking the road!)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.Center)
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Filled.ChevronLeft,
-                contentDescription = null,
-                tint = if (hud.steerVisual < -0.25f) RaceAmber.copy(alpha = 0.85f) else TelemetryWhite.copy(alpha = 0.16f),
-                modifier = Modifier.size(34.dp)
-            )
-            Icon(
-                imageVector = Icons.Filled.ChevronRight,
-                contentDescription = null,
-                tint = if (hud.steerVisual > 0.25f) RaceAmber.copy(alpha = 0.85f) else TelemetryWhite.copy(alpha = 0.16f),
-                modifier = Modifier.size(34.dp)
-            )
-        }
-
-        // 3. TOP-LEFT: GRID 2 Position + Lap + Live Lap Timer
+        // 2. TOP-LEFT: GRID 2 Position Badge + Lap/Timer + AUTO toggle chip
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -157,23 +148,30 @@ fun RaceHudOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Slanted Position Badge
+            // Slanted GRID 2 Position Badge with bold orange stripe
             Box(
                 modifier = Modifier
-                    .clip(slantButtonShape(16f))
+                    .clip(slantButtonShape(18f))
                     .background(CarbonPanelGlass)
-                    .border(1.5.dp, RaceOrange, slantButtonShape(16f))
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .border(1.5.dp, RaceOrange, slantButtonShape(18f))
             ) {
                 Row(
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier.padding(start = 14.dp, end = 16.dp, top = 4.dp, bottom = 5.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(26.dp)
+                            .background(RaceOrange)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "${hud.position}º",
                         style = MaterialTheme.typography.displaySmall.copy(
-                            fontSize = 28.sp,
-                            lineHeight = 28.sp
+                            fontSize = 29.sp,
+                            lineHeight = 29.sp,
+                            fontWeight = FontWeight.ExtraBold
                         ),
                         color = RaceAmber
                     )
@@ -181,23 +179,29 @@ fun RaceHudOverlay(
                         text = "/${hud.totalRacers}",
                         style = MaterialTheme.typography.labelMedium,
                         color = TelemetrySubtle,
-                        modifier = Modifier.padding(bottom = 3.dp)
+                        modifier = Modifier.padding(bottom = 3.dp, start = 2.dp)
                     )
                 }
             }
 
-            // Lap & Timer Strip
+            // Lap & Monospace Telemetry Strip
             Column(
                 modifier = Modifier
-                    .clip(chamferShape(12f))
+                    .clip(slantButtonShape(14f))
                     .background(CarbonPanelGlass)
-                    .border(1.dp, SteelBorder.copy(alpha = 0.8f), chamferShape(12f))
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .border(1.dp, SteelBorder.copy(alpha = 0.85f), slantButtonShape(14f))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "${stringResource(R.string.label_lap)} ${hud.lap}/${hud.totalLaps}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        ),
                         color = TelemetryWhite
                     )
                     Text(
@@ -217,9 +221,28 @@ fun RaceHudOverlay(
                     )
                 }
             }
+
+            // Compact AUTO-throttle toggle chip (>=48.dp touch target)
+            Box(
+                modifier = Modifier
+                    .height(48.dp)
+                    .clip(slantButtonShape(12f))
+                    .background(if (hud.autoThrottle) TrackGreen.copy(alpha = 0.22f) else CarbonPanelGlass)
+                    .border(1.dp, if (hud.autoThrottle) TrackGreen else SteelBorder, slantButtonShape(12f))
+                    .clickable(onClick = onToggleAutoThrottle)
+                    .testTag("race_auto_throttle_toggle")
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (hud.autoThrottle) "${stringResource(R.string.label_auto_throttle)} ON" else "${stringResource(R.string.label_auto_throttle)} OFF",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (hud.autoThrottle) TrackGreen else TelemetrySubtle
+                )
+            }
         }
 
-        // 4. TOP-CENTER: Starting Gantry Lights + Corner Name + Drift Pop-up
+        // 3. TOP-CENTER: Starting Gantry Lights + Sector/Recovery Banner + Live Drift Pop-up
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -228,12 +251,11 @@ fun RaceHudOverlay(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!hud.isRaceStarted) {
-                // Iconic 5 red starting gantry lights
                 Row(
                     modifier = Modifier
                         .clip(chamferShape(14f))
-                        .background(AsphaltObsidian.copy(alpha = 0.88f))
-                        .border(1.5.dp, SteelBorder, chamferShape(14f))
+                        .background(AsphaltObsidian.copy(alpha = 0.90f))
+                        .border(1.5.dp, RaceOrange.copy(alpha = 0.85f), chamferShape(14f))
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -249,21 +271,35 @@ fun RaceHudOverlay(
                     }
                 }
             } else {
-                // Corner / Sector Name Banner
+                val bannerBorder = when {
+                    hud.isRespawnGhost -> SignalCyan
+                    hud.isOffTrack -> CrimsonAlert
+                    else -> SteelBorder.copy(alpha = 0.78f)
+                }
+                val bannerTextColor = when {
+                    hud.isRespawnGhost -> SignalCyan
+                    hud.isOffTrack -> CrimsonAlert
+                    else -> TelemetryWhite
+                }
+                val bannerText = when {
+                    hud.isRespawnGhost -> stringResource(R.string.label_recovering)
+                    hud.isOffTrack -> "FORA DA PISTA"
+                    else -> hud.sectorName
+                }
                 Box(
                     modifier = Modifier
-                        .clip(slantButtonShape(14f))
-                        .background(CarbonPanelGlass.copy(alpha = 0.82f))
-                        .border(1.dp, if (hud.isOffTrack) CrimsonAlert else SteelBorder.copy(alpha = 0.7f), slantButtonShape(14f))
-                        .padding(horizontal = 16.dp, vertical = 3.dp)
+                        .clip(slantButtonShape(16f))
+                        .background(CarbonPanelGlass.copy(alpha = 0.88f))
+                        .border(1.2.dp, bannerBorder, slantButtonShape(16f))
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (hud.isOffTrack) "FORA DA PISTA" else hud.sectorName,
+                        text = bannerText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
+                            letterSpacing = 1.6.sp
                         ),
-                        color = if (hud.isOffTrack) CrimsonAlert else TelemetryWhite
+                        color = bannerTextColor
                     )
                 }
             }
@@ -276,20 +312,25 @@ fun RaceHudOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(slantButtonShape(12f))
-                        .background(RaceOrange.copy(alpha = 0.85f))
-                        .padding(horizontal = 14.dp, vertical = 2.dp)
+                        .clip(slantButtonShape(14f))
+                        .background(
+                            Brush.horizontalGradient(listOf(RaceOrange, RaceAmber))
+                        )
+                        .padding(horizontal = 16.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = "+${hud.activeDriftPoints} DRIFT",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp
+                        ),
                         color = AsphaltObsidian
                     )
                 }
             }
         }
 
-        // 5. TOP-RIGHT: Dynamic Interlagos Vector Minimap + Camera & Pause Buttons
+        // 4. TOP-RIGHT: Interlagos Vector Minimap + Pause & Camera Buttons
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -297,15 +338,14 @@ fun RaceHudOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Minimap Card
             InterlagosMinimap(
                 outline = hud.minimapOutline,
                 cars = hud.minimapCars,
                 modifier = Modifier
                     .size(width = 96.dp, height = 74.dp)
                     .clip(chamferShape(12f))
-                    .background(AsphaltObsidian.copy(alpha = 0.65f))
-                    .border(1.dp, SteelBorder.copy(alpha = 0.75f), chamferShape(12f))
+                    .background(AsphaltObsidian.copy(alpha = 0.70f))
+                    .border(1.dp, RaceOrange.copy(alpha = 0.55f), chamferShape(12f))
                     .padding(6.dp)
             )
 
@@ -353,108 +393,125 @@ fun RaceHudOverlay(
             }
         }
 
-        // 6. BOTTOM-LEFT: Brake/Drift Hold Button + Auto-Throttle Toggle + Active Input Pill
-        Column(
+        // 5. BOTTOM-LEFT: Dedicated GRID 2 Virtual Steering Pads (Left / Right)
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 18.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(start = 18.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Touch-friendly Brake/Drift pad using raw press/release
-                Box(
-                    modifier = Modifier
-                        .size(width = 88.dp, height = 52.dp)
-                        .clip(chamferShape(14f))
-                        .background(CrimsonAlert.copy(alpha = 0.25f))
-                        .border(1.5.dp, CrimsonAlert.copy(alpha = 0.85f), chamferShape(14f))
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                onBrakeChanged(true)
-                                waitForUpOrCancellation()
-                                onBrakeChanged(false)
-                            }
-                        }
-                        .testTag("race_brake_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.label_brake_drift),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
-                        ),
-                        color = TelemetryWhite
-                    )
-                }
+            val leftActive = steerLeftPressed || hud.steerVisual < -0.25f
+            val rightActive = steerRightPressed || hud.steerVisual > 0.25f
 
-                // Auto-Throttle Pill Toggle
-                Box(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(chamferShape(12f))
-                        .background(if (hud.autoThrottle) TrackGreen.copy(alpha = 0.22f) else CarbonPanelGlass)
-                        .border(1.dp, if (hud.autoThrottle) TrackGreen else SteelBorder, chamferShape(12f))
-                        .clickable(onClick = onToggleAutoThrottle)
-                        .testTag("race_auto_throttle_toggle")
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (hud.autoThrottle) "${stringResource(R.string.label_auto_throttle)} ON" else "${stringResource(R.string.label_auto_throttle)} OFF",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (hud.autoThrottle) TrackGreen else TelemetrySubtle
+            Box(
+                modifier = Modifier
+                    .size(width = 78.dp, height = 68.dp)
+                    .clip(slantButtonShape(16f))
+                    .background(
+                        if (leftActive) RaceOrange.copy(alpha = 0.42f) else CarbonPanelGlass.copy(alpha = 0.72f)
                     )
-                }
+                    .border(
+                        width = if (leftActive) 2.dp else 1.5.dp,
+                        color = if (leftActive) RaceAmber else SteelBorder.copy(alpha = 0.9f),
+                        shape = slantButtonShape(16f)
+                    )
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            steerLeftPressed = true
+                            onSteerLeftChanged(true)
+                            waitForUpOrCancellation()
+                            steerLeftPressed = false
+                            onSteerLeftChanged(false)
+                        }
+                    }
+                    .semantics { contentDescription = cdSteerLeft }
+                    .testTag("race_steer_left_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ChevronLeft,
+                    contentDescription = null,
+                    tint = if (leftActive) RaceAmber else TelemetryWhite.copy(alpha = 0.88f),
+                    modifier = Modifier.size(38.dp)
+                )
             }
 
-            // Compact input & camera hint line
-            Text(
-                text = "${hud.inputSource.label} • ${hud.cameraMode.label} • ${stringResource(R.string.hint_race_controls)}",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = TelemetryWhite.copy(alpha = 0.62f)
-            )
+            Box(
+                modifier = Modifier
+                    .size(width = 78.dp, height = 68.dp)
+                    .clip(slantButtonShape(16f))
+                    .background(
+                        if (rightActive) RaceOrange.copy(alpha = 0.42f) else CarbonPanelGlass.copy(alpha = 0.72f)
+                    )
+                    .border(
+                        width = if (rightActive) 2.dp else 1.5.dp,
+                        color = if (rightActive) RaceAmber else SteelBorder.copy(alpha = 0.9f),
+                        shape = slantButtonShape(16f)
+                    )
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            steerRightPressed = true
+                            onSteerRightChanged(true)
+                            waitForUpOrCancellation()
+                            steerRightPressed = false
+                            onSteerRightChanged(false)
+                        }
+                    }
+                    .semantics { contentDescription = cdSteerRight }
+                    .testTag("race_steer_right_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = if (rightActive) RaceAmber else TelemetryWhite.copy(alpha = 0.88f),
+                    modifier = Modifier.size(38.dp)
+                )
+            }
         }
 
-        // 7. BOTTOM-RIGHT: Iconic GRID 2 Tachometer Arc + Gear + Speed + NFS NITRO Bar!
+        // 6. BOTTOM-RIGHT: GRID 2 Telemetry Cluster + Right-Side NITRO & FREIO Controls
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Tachometer + Gear + Speed Cluster
+            // Slanted GRID 2 Tachometer Arc + Gear + Digital Speed + Integrated Nitro Bar
             Box(
                 modifier = Modifier
-                    .size(width = 166.dp, height = 84.dp)
-                    .clip(chamferShape(16f))
-                    .background(CarbonPanelGlass)
+                    .size(width = 184.dp, height = 82.dp)
+                    .clip(slantButtonShape(16f))
+                    .background(CarbonPanelGlass.copy(alpha = 0.90f))
                     .border(
                         1.5.dp,
-                        if (hud.nitroActive) SignalCyan else SteelBorder,
-                        chamferShape(16f)
+                        when {
+                            hud.nitroActive -> SignalCyan
+                            hud.isRespawnGhost -> SignalCyan.copy(alpha = 0.7f)
+                            hud.isDrifting -> RaceOrange
+                            else -> SteelBorder
+                        },
+                        slantButtonShape(16f)
                     )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
-                // Curved Tachometer RPM Bar
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 2.dp)
+                        .padding(top = 1.dp)
                 ) {
-                    val stroke = Stroke(width = 9f, cap = StrokeCap.Butt)
+                    val stroke = Stroke(width = 8.5f, cap = StrokeCap.Butt)
                     drawArc(
-                        color = SteelBorder.copy(alpha = 0.55f),
+                        color = SteelBorder.copy(alpha = 0.50f),
                         startAngle = 185f,
                         sweepAngle = 170f,
                         useCenter = false,
-                        topLeft = Offset(0f, 8f),
-                        size = Size(size.width, size.height * 1.45f),
+                        topLeft = Offset(0f, 6f),
+                        size = Size(size.width, size.height * 1.48f),
                         style = stroke
                     )
                     val rpmColor = when {
@@ -468,103 +525,98 @@ fun RaceHudOverlay(
                         startAngle = 185f,
                         sweepAngle = 170f * hud.rpmNormalized.coerceIn(0f, 1f),
                         useCenter = false,
-                        topLeft = Offset(0f, 8f),
-                        size = Size(size.width, size.height * 1.45f),
+                        topLeft = Offset(0f, 6f),
+                        size = Size(size.width, size.height * 1.48f),
                         style = stroke
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 18.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Giant Gear Indicator
-                    Text(
-                        text = hud.gear,
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 40.sp,
-                            lineHeight = 40.sp
-                        ),
-                        color = if (hud.nitroActive) SignalCyan else RaceAmber
-                    )
-                    // Digital Speedometer
-                    Column(horizontalAlignment = Alignment.End) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(top = 14.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = "${hud.speedKmh}",
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontSize = 34.sp,
-                                lineHeight = 32.sp
+                            text = hud.gear,
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 36.sp,
+                                lineHeight = 36.sp
                             ),
-                            color = TelemetryWhite
+                            color = if (hud.nitroActive) SignalCyan else RaceAmber
                         )
-                        Text(
-                            text = "KM/H",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = TelemetrySubtle
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "${hud.speedKmh}",
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontSize = 30.sp,
+                                    lineHeight = 28.sp
+                                ),
+                                color = TelemetryWhite
+                            )
+                            Text(
+                                text = "KM/H",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = TelemetrySubtle
+                            )
+                        }
+                    }
+
+                    // Slim integrated GRID 2 nitro charge bar inside the cluster
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .background(SteelBorder.copy(alpha = 0.45f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animNitro)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = if (hud.nitroActive) {
+                                            listOf(Color(0xFF00B4D8), Color(0xFFCAF0F8))
+                                        } else {
+                                            listOf(RaceOrange, SignalCyan)
+                                        }
+                                    )
+                                )
                         )
                     }
                 }
             }
 
-            // Need for Speed-style Glowing NITRO Bar (clickable backup + double-tap hint!)
-            Column(
-                modifier = Modifier
-                    .width(184.dp)
-                    .clip(slantButtonShape(14f))
-                    .background(AsphaltObsidian.copy(alpha = 0.86f))
-                    .border(
-                        1.5.dp,
-                        when {
-                            hud.nitroActive -> SignalCyan
-                            hud.nitroNormalized >= 0.16f -> SignalCyan.copy(alpha = 0.7f)
-                            else -> SteelBorder
-                        },
-                        slantButtonShape(14f)
-                    )
-                    .clickable(onClick = onNitroTap)
-                    .testTag("race_nitro_bar")
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            // Right-Hand Thumb Controls: NITRO Button + FREIO/DRIFT Hold Button
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bolt,
-                            contentDescription = null,
-                            tint = if (hud.nitroNormalized >= 0.16f) SignalCyan else TelemetrySubtle,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.label_nitro),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (hud.nitroActive) SignalCyan else TelemetryWhite
-                        )
-                    }
-                    Text(
-                        text = if (hud.nitroActive) "BOOST!" else stringResource(R.string.label_nitro_ready),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = if (hud.nitroActive) Color(0xFFFFFFFF) else SignalCyan.copy(alpha = 0.85f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
+                // Dedicated NITRO Button (replaces double-tap!)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .background(SteelBorder.copy(alpha = 0.45f))
+                        .size(width = 88.dp, height = 60.dp)
+                        .clip(slantButtonShape(16f))
+                        .background(AsphaltObsidian.copy(alpha = 0.85f))
+                        .border(
+                            width = if (hud.nitroActive || nitroReady) 2.dp else 1.dp,
+                            color = when {
+                                hud.nitroActive -> Color.White
+                                nitroReady -> SignalCyan
+                                else -> SteelBorder
+                            },
+                            shape = slantButtonShape(16f)
+                        )
+                        .clickable(onClick = onNitroTap)
+                        .testTag("race_nitro_button")
                 ) {
+                    // Live cyan fill meter directly inside button
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(animNitro)
@@ -572,18 +624,74 @@ fun RaceHudOverlay(
                             .background(
                                 Brush.horizontalGradient(
                                     colors = if (hud.nitroActive) {
-                                        listOf(Color(0xFF00B4D8), Color(0xFFCAF0F8))
+                                        listOf(SignalCyan.copy(alpha = 0.72f), Color(0xCCCAF0F8))
                                     } else {
-                                        listOf(RaceOrange, SignalCyan)
+                                        listOf(RaceOrange.copy(alpha = 0.45f), SignalCyan.copy(alpha = 0.55f))
                                     }
                                 )
                             )
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = if (nitroReady || hud.nitroActive) Color.White else TelemetrySubtle,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (hud.nitroActive) "BOOST!" else stringResource(R.string.label_nitro),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.2.sp
+                            ),
+                            color = if (nitroReady || hud.nitroActive) Color.White else TelemetrySubtle
+                        )
+                    }
+                }
+
+                // Dedicated Right-Side FREIO / DRIFT Hold Button
+                Box(
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 60.dp)
+                        .clip(slantButtonShape(16f))
+                        .background(
+                            if (brakePressed) CrimsonAlert.copy(alpha = 0.62f) else CrimsonAlert.copy(alpha = 0.28f)
+                        )
+                        .border(
+                            width = if (brakePressed) 2.dp else 1.5.dp,
+                            color = if (brakePressed) RaceAmber else CrimsonAlert.copy(alpha = 0.92f),
+                            shape = slantButtonShape(16f)
+                        )
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                brakePressed = true
+                                onBrakeChanged(true)
+                                waitForUpOrCancellation()
+                                brakePressed = false
+                                onBrakeChanged(false)
+                            }
+                        }
+                        .testTag("race_brake_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_brake_drift),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.4.sp
+                        ),
+                        color = TelemetryWhite
                     )
                 }
             }
         }
 
-        // 8. Pause Modal Overlay
+        // 7. Pause Modal Overlay
         AnimatedVisibility(
             visible = isPaused && !hud.isFinished,
             enter = fadeIn(),
@@ -647,7 +755,7 @@ fun RaceHudOverlay(
             }
         }
 
-        // 9. Race Finish Podium Overlay
+        // 8. Race Finish Podium Overlay
         AnimatedVisibility(
             visible = hud.isFinished,
             enter = fadeIn(),
@@ -743,15 +851,13 @@ private fun InterlagosMinimap(
         }
         path.close()
 
-        // Road outline
         drawPath(path, color = SteelBorder.copy(alpha = 0.85f), style = Stroke(width = 7f))
-        drawPath(path, color = TelemetryWhite.copy(alpha = 0.65f), style = Stroke(width = 3f))
+        drawPath(path, color = TelemetryWhite.copy(alpha = 0.70f), style = Stroke(width = 3f))
 
-        // Draw rivals first, then player on top
         cars.forEach { dot ->
             if (!dot.isPlayer) {
                 drawCircle(
-                    color = TelemetryWhite.copy(alpha = 0.85f),
+                    color = TelemetryWhite.copy(alpha = 0.88f),
                     radius = 4f,
                     center = Offset(dot.x * size.width, dot.y * size.height)
                 )

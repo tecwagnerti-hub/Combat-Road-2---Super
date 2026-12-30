@@ -86,6 +86,7 @@ data class RaceHudSnapshot(
     val isRaceStarted: Boolean = false,
     val isFinished: Boolean = false,
     val isOffTrack: Boolean = false,
+    val isRespawnGhost: Boolean = false,
     val inputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO,
     val cameraMode: RaceCameraMode = RaceCameraMode.CHASE_DYNAMIC,
     val minimapOutline: List<Pair<Float, Float>> = emptyList(),
@@ -154,6 +155,14 @@ class RacePhysicsEngine(
         private set
     var isOffTrack: Boolean = false
         private set
+    var respawnGhostTimer: Float = 0f
+        private set
+    val isRespawnGhost: Boolean
+        get() = respawnGhostTimer > 0f
+    val isRespawnBlinkVisible: Boolean
+        get() = respawnGhostTimer <= 0f || ((respawnGhostTimer * 10f).toInt() % 2 == 0)
+    val trackProgress: Float
+        get() = lastProgress
     var lap: Int = 1
         private set
     var isFinished: Boolean = false
@@ -235,6 +244,7 @@ class RacePhysicsEngine(
     private var omegaRad: Float = 0f            // + = turning RIGHT
     private var driftDir: Float = 0f            // -1 = drifting LEFT, +1 = drifting RIGHT
     private var driftHoldTimer: Float = 0f
+    private var trailBrakeMemory: Float = 0f
     private var exitBoostTimer: Float = 0f
 
     // Spring-damper suspension state
@@ -264,7 +274,7 @@ class RacePhysicsEngine(
     }
     private val maxSpeedMs: Float = (playerCarId.topSpeedKmh / 3.6f).coerceIn(82f, 108f)
     private val peakAccelMs2: Float = (playerCarId.horsepower / massKg * 28.5f).coerceIn(11.5f, 17.5f)
-    private val maxBrakeDecelMs2: Float = 28.0f
+    private val maxBrakeDecelMs2: Float = 14.5f
     private val baseMaxLatAccelMs2: Float = (14.8f + gripScore * 4.4f) // ~1.75G–2.0G planted grip!
 
     private val gearRatios = floatArrayOf(3.22f, 2.24f, 1.66f, 1.28f, 1.02f, 0.84f)
@@ -325,6 +335,7 @@ class RacePhysicsEngine(
         driftFactor = 0f
         driftDir = 0f
         driftHoldTimer = 0f
+        trailBrakeMemory = 0f
         exitBoostTimer = 0f
         suspY = 0f
         suspVelY = 0f
@@ -349,6 +360,7 @@ class RacePhysicsEngine(
         isDrifting = false
         isBraking = false
         isOffTrack = false
+        respawnGhostTimer = 0f
         lap = 1
         isFinished = false
         passedHalfway = false
@@ -456,6 +468,7 @@ class RacePhysicsEngine(
         if (collisionSoundCooldown > 0f) collisionSoundCooldown = (collisionSoundCooldown - dt).coerceAtLeast(0f)
         if (collisionCameraShake > 0f) collisionCameraShake = (collisionCameraShake * exp(-dt * 10.0).toFloat()).coerceAtLeast(0f)
         if (exitBoostTimer > 0f) exitBoostTimer = (exitBoostTimer - dt).coerceAtLeast(0f)
+        if (respawnGhostTimer > 0f) respawnGhostTimer = (respawnGhostTimer - dt).coerceAtLeast(0f)
         scrapeIntensity = (scrapeIntensity * exp(-dt * 14.0).toFloat()).coerceAtLeast(0f)
 
         // Starting lights countdown
@@ -523,31 +536,39 @@ class RacePhysicsEngine(
         val onKerb = abs(preProj.lateralOffset) in (halfW - 0.1f)..(halfW + 1.5f)
         isOffTrack = abs(preProj.lateralOffset) > halfW + 1.0f
 
-        // --- 3. SIMCADE DRIFT STATE MACHINE (Need for Speed + Blur Brake-to-Drift!) ---
+        // --- 3. WEIGHT & SPEED-DRIVEN DRIFT STATE MACHINE (Brake-then-turn OR Brake+turn!) ---
         val absSteer = abs(steerSmoothed)
         val speedAbs = sqrt(vFwd * vFwd + vRight * vRight)
-        val canDrift = !isOffTrack && vFwd > 14f && !isFinished
-        val counterSteeringOutOfDrift = driftFactor > 0.15f && rawSteer != 0f && sign(rawSteer) != driftDir && brakeInput < 0.10f
+        if (brakeInput > 0.14f && vFwd > 10f) {
+            trailBrakeMemory = 0.45f
+        } else if (trailBrakeMemory > 0f) {
+            trailBrakeMemory = (trailBrakeMemory - dt).coerceAtLeast(0f)
+        }
+        val canDrift = !isOffTrack && vFwd > 11f && !isFinished
+        val speedWeightFactor = (vFwd / 58f).coerceIn(0.45f, 1.35f) * (massKg / 1450f).coerceIn(0.90f, 1.25f)
+        val counterSteeringOutOfDrift = driftFactor > 0.16f && rawSteer != 0f && sign(rawSteer) != driftDir && brakeInput < 0.10f && trailBrakeMemory < 0.08f
+        val brakeTurningDrift = (brakeInput > 0.10f || trailBrakeMemory > 0.06f) && absSteer > 0.14f
+        val highSpeedSnapDrift = vFwd > 44f && absSteer > 0.78f && brakeInput > 0.04f
         val initiateDrift = canDrift && !counterSteeringOutOfDrift && (
-            (brakeInput > 0.16f && absSteer > 0.24f) ||
-                (driftFactor > 0.28f && brakeInput > 0.06f && absSteer > 0.16f)
+            brakeTurningDrift || highSpeedSnapDrift ||
+                (driftFactor > 0.25f && absSteer > 0.14f && (brakeInput > 0.04f || throttleInput > 0.45f))
             )
 
         if (initiateDrift) {
-            if (driftFactor < 0.18f || (absSteer > 0.45f && sign(steerSmoothed) != driftDir)) {
+            if (driftFactor < 0.18f || (absSteer > 0.42f && sign(steerSmoothed) != driftDir)) {
                 driftDir = sign(steerSmoothed)
             }
-            driftHoldTimer = 0.22f
-            driftFactor = (driftFactor + dt * 4.8f).coerceAtMost(1f)
+            driftHoldTimer = 0.34f
+            driftFactor = (driftFactor + dt * (4.6f + speedWeightFactor * 1.4f)).coerceAtMost(1f)
         } else {
-            if (driftHoldTimer > 0f && !counterSteeringOutOfDrift && absSteer > 0.22f && brakeInput > 0.05f && vFwd > 14f) {
+            if (driftHoldTimer > 0f && !counterSteeringOutOfDrift && absSteer > 0.16f && vFwd > 11f) {
                 driftHoldTimer -= dt
             } else {
-                val wasDrifting = driftFactor > 0.48f
-                val decayRate = if (counterSteeringOutOfDrift) 8.5f else 5.8f
+                val wasDrifting = driftFactor > 0.45f
+                val decayRate = if (counterSteeringOutOfDrift) 7.5f else 4.6f
                 driftFactor = (driftFactor - dt * decayRate).coerceAtLeast(0f)
-                // Signature NFS/Blur mini-boost when cleanly straightening out of a sustained drift!
-                if (wasDrifting && driftFactor < 0.12f && throttleInput > 0.5f && vFwd > 22f) {
+                // Signature mini-boost when cleanly straightening out of a sustained drift!
+                if (wasDrifting && driftFactor < 0.12f && throttleInput > 0.5f && vFwd > 20f) {
                     exitBoostTimer = 0.55f
                 }
             }
@@ -605,10 +626,10 @@ class RacePhysicsEngine(
 
         if (brakeInput > 0.01f) {
             if (vFwd > 1.2f) {
-                val brakeScale = if (driftFactor > 0.25f) 0.32f else 1.0f
+                val brakeScale = if (driftFactor > 0.20f) 0.24f else 1.0f
                 aFwd -= maxBrakeDecelMs2 * brakeInput * brakeScale
             } else if (vFwd > -18f) {
-                aFwd -= 9.5f * brakeInput
+                aFwd -= 8.0f * brakeInput
             }
         }
 
@@ -677,21 +698,24 @@ class RacePhysicsEngine(
         vFwd = rotFwd
         vRight = rotRight + gravRightAccel * dt * (if (driftFactor > 0.20f) 0.65f else 0.18f)
 
-        // Desired slip angle: 0 in grip mode (tracks on rails!), controlled tail-out angle ONLY during drift!
-        val desiredDriftSlip = if (driftFactor > 0.14f && vFwd > 12f) {
-            val slipFrac = (0.24f * driftDir + steerSmoothed * 0.12f).coerceIn(-0.36f, 0.36f)
+        // Desired slip angle: 0 in grip mode, weighty speed-driven tail-out angle during drift!
+        val desiredDriftSlip = if (driftFactor > 0.12f && vFwd > 11f) {
+            val weightBias = (massKg / 1450f).coerceIn(0.85f, 1.25f)
+            val spdBias = (vFwd / 54f).coerceIn(0.55f, 1.22f)
+            val slipBase = (0.26f * weightBias * spdBias).coerceIn(0.18f, 0.34f)
+            val slipFrac = (slipBase * driftDir + steerSmoothed * 0.12f).coerceIn(-0.42f, 0.42f)
             vFwd * slipFrac * driftFactor
         } else {
             0f
         }
         val lateralGripRate = when {
             isOffTrack -> 6.5f
-            driftFactor > 0.20f -> 6.8f
-            else -> 24.0f // Planted NFS/Blur front+rear tire bite! Zero unwanted sideways slide!
+            driftFactor > 0.20f -> 6.2f
+            else -> 24.0f // Planted front+rear tire bite in grip mode!
         }
         vRight += (desiredDriftSlip - vRight) * (1f - exp(-dt * lateralGripRate).toFloat())
         // Strict slip clamp keeps normal steering laser-precise and drifts exhilarating yet controllable
-        val maxAllowedSlipSpeed = abs(vFwd) * (if (driftFactor > 0.20f) 0.42f else 0.08f) + 0.35f
+        val maxAllowedSlipSpeed = abs(vFwd) * (if (driftFactor > 0.20f) 0.48f else 0.08f) + 0.35f
         vRight = vRight.coerceIn(-maxAllowedSlipSpeed, maxAllowedSlipSpeed)
 
         // Clean, zero-noise centripetal lateral acceleration for body roll feel (+ = accelerating RIGHT -> leans LEFT)
@@ -786,42 +810,73 @@ class RacePhysicsEngine(
 
             if (vn < 0f) {
                 val impactSpeed = -vn
-                if (isGlancing) {
-                    // Clean NFS/Blur rail scrape: deflect gently off barrier, retain momentum, ZERO wild spin!
-                    val bounce = 0.08f
-                    velX -= (1f + bounce) * vn * nx
-                    velZ -= (1f + bounce) * vn * nz
-                    // Small realistic rail friction drag (discourages wall-riding while staying super fun)
-                    velX -= vt * tx * (dt * 0.65f).coerceAtMost(0.08f)
-                    velZ -= vt * tz * (dt * 0.65f).coerceAtMost(0.08f)
-                    // Gently calm spinning so glancing hits feel controlled and cinematic
-                    omegaRad *= exp(-dt * 12.0).toFloat()
-                    driftFactor *= exp(-dt * 5.0).toFloat()
-                } else {
-                    // Solid head-on / steep angle hit: realistic damped rebound + weight jolt
-                    val bounce = if (impactSpeed > 6f) 0.22f else 0.10f
-                    velX -= (1f + bounce) * vn * nx
-                    velZ -= (1f + bounce) * vn * nz
-                    velX *= 0.78f
-                    velZ *= 0.78f
-                    omegaRad *= 0.35f
+                val hardFrontalCrash = !isRespawnGhost && !isFinished && (
+                    (!isGlancing && impactSpeed >= 13.5f) ||
+                        (cosImpact >= 0.35f && impactSpeed >= 24.0f)
+                    )
+                if (hardFrontalCrash) {
+                    // Reset car onto track centerline pointing forward at medium speed, blinking & intangible
+                    val recSample = proj.sample
+                    val recYawDeg = atan2(recSample.forward.x, recSample.forward.z) * RAD_TO_DEG
+                    val recSpeed = (maxSpeedMs * 0.42f).coerceIn(32f, 42f)
+                    position = Vec3(recSample.position.x, proj.groundY + 0.04f, recSample.position.z)
+                    headingYawDeg = recYawDeg
+                    velX = recSample.forward.x * recSpeed
+                    velZ = recSample.forward.z * recSpeed
+                    forwardSpeedMs = recSpeed
+                    lateralSpeedMs = 0f
+                    speedMs = recSpeed
+                    omegaRad = 0f
                     driftFactor = 0f
-                }
-
-                if (impactSpeed > 1.8f || (isGlancing && tangSpeed > 7f)) {
-                    val intensity = if (isGlancing) {
-                        ((impactSpeed / 22f) + (tangSpeed / 58f)).coerceIn(0.14f, 0.52f)
-                    } else {
-                        (impactSpeed / 16f).coerceIn(0.22f, 1.0f)
-                    }
-                    collisionCameraShake = maxOf(collisionCameraShake, intensity)
-                    suspVelY += intensity * 0.45f
-                    suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 8f else 20f)
-                    suspRollVel += -hitSide * intensity * (if (isGlancing) 10f else 18f)
-                    if (impactSpeed > 2.5f && collisionSoundCooldown <= 0f) {
+                    driftDir = 0f
+                    driftHoldTimer = 0f
+                    trailBrakeMemory = 0f
+                    steerSmoothed = 0f
+                    suspPitchVel = 0f
+                    suspRollVel = 0f
+                    respawnGhostTimer = 2.6f
+                    collisionCameraShake = 1.0f
+                    if (collisionSoundCooldown <= 0f) {
                         collisionEventSeq++
-                        lastCollisionIntensity = intensity
-                        collisionSoundCooldown = 0.22f
+                        lastCollisionIntensity = 1.0f
+                        collisionSoundCooldown = 0.35f
+                    }
+                } else {
+                    if (isGlancing) {
+                        // Clean rail scrape: deflect gently off barrier, retain momentum, ZERO wild spin!
+                        val bounce = 0.08f
+                        velX -= (1f + bounce) * vn * nx
+                        velZ -= (1f + bounce) * vn * nz
+                        velX -= vt * tx * (dt * 0.65f).coerceAtMost(0.08f)
+                        velZ -= vt * tz * (dt * 0.65f).coerceAtMost(0.08f)
+                        omegaRad *= exp(-dt * 12.0).toFloat()
+                        driftFactor *= exp(-dt * 5.0).toFloat()
+                    } else {
+                        // Solid moderate impact: realistic damped rebound + weight jolt
+                        val bounce = if (impactSpeed > 6f) 0.22f else 0.10f
+                        velX -= (1f + bounce) * vn * nx
+                        velZ -= (1f + bounce) * vn * nz
+                        velX *= 0.78f
+                        velZ *= 0.78f
+                        omegaRad *= 0.35f
+                        driftFactor = 0f
+                    }
+
+                    if (impactSpeed > 1.8f || (isGlancing && tangSpeed > 7f)) {
+                        val intensity = if (isGlancing) {
+                            ((impactSpeed / 22f) + (tangSpeed / 58f)).coerceIn(0.14f, 0.52f)
+                        } else {
+                            (impactSpeed / 16f).coerceIn(0.22f, 1.0f)
+                        }
+                        collisionCameraShake = maxOf(collisionCameraShake, intensity)
+                        suspVelY += intensity * 0.45f
+                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 8f else 20f)
+                        suspRollVel += -hitSide * intensity * (if (isGlancing) 10f else 18f)
+                        if (impactSpeed > 2.5f && collisionSoundCooldown <= 0f) {
+                            collisionEventSeq++
+                            lastCollisionIntensity = intensity
+                            collisionSoundCooldown = 0.22f
+                        }
                     }
                 }
             }
@@ -829,34 +884,36 @@ class RacePhysicsEngine(
             hintSampleIndex = proj.sampleIndex
         }
 
-        // --- 7. CAR-TO-CAR BUMP COLLISIONS ---
-        for (rival in rivals) {
-            val dx = position.x - rival.position.x
-            val dz = position.z - rival.position.z
-            val distSq = dx * dx + dz * dz
-            val minSep = 2.42f
-            if (distSq in 0.001f..(minSep * minSep)) {
-                val dist = sqrt(distSq)
-                val nx = dx / dist
-                val nz = dz / dist
-                val pen = minSep - dist
-                position = Vec3(position.x + nx * pen * 0.72f, position.y, position.z + nz * pen * 0.72f)
+        // --- 7. CAR-TO-CAR BUMP COLLISIONS (skipped while blinking intangible after a hard crash) ---
+        if (!isRespawnGhost) {
+            for (rival in rivals) {
+                val dx = position.x - rival.position.x
+                val dz = position.z - rival.position.z
+                val distSq = dx * dx + dz * dz
+                val minSep = 2.42f
+                if (distSq in 0.001f..(minSep * minSep)) {
+                    val dist = sqrt(distSq)
+                    val nx = dx / dist
+                    val nz = dz / dist
+                    val pen = minSep - dist
+                    position = Vec3(position.x + nx * pen * 0.72f, position.y, position.z + nz * pen * 0.72f)
 
-                val rYaw = rival.yawDeg * DEG_TO_RAD
-                val rvx = sin(rYaw) * rival.speedMs
-                val rvz = cos(rYaw) * rival.speedMs
-                val rvn = (velX - rvx) * nx + (velZ - rvz) * nz
-                if (rvn < 0f) {
-                    val push = -1.25f * rvn * 0.55f
-                    velX += push * nx
-                    velZ += push * nz
-                    val intensity = (-rvn / 16f).coerceIn(0.22f, 1.0f)
-                    collisionCameraShake = maxOf(collisionCameraShake, intensity * 0.85f)
-                    suspRollVel += -(nx * nRightX + nz * nRightZ) * intensity * 16f
-                    if (-rvn > 2.4f && collisionSoundCooldown <= 0f) {
-                        collisionEventSeq++
-                        lastCollisionIntensity = intensity
-                        collisionSoundCooldown = 0.22f
+                    val rYaw = rival.yawDeg * DEG_TO_RAD
+                    val rvx = sin(rYaw) * rival.speedMs
+                    val rvz = cos(rYaw) * rival.speedMs
+                    val rvn = (velX - rvx) * nx + (velZ - rvz) * nz
+                    if (rvn < 0f) {
+                        val push = -1.25f * rvn * 0.55f
+                        velX += push * nx
+                        velZ += push * nz
+                        val intensity = (-rvn / 16f).coerceIn(0.22f, 1.0f)
+                        collisionCameraShake = maxOf(collisionCameraShake, intensity * 0.85f)
+                        suspRollVel += -(nx * nRightX + nz * nRightZ) * intensity * 16f
+                        if (-rvn > 2.4f && collisionSoundCooldown <= 0f) {
+                            collisionEventSeq++
+                            lastCollisionIntensity = intensity
+                            collisionSoundCooldown = 0.22f
+                        }
                     }
                 }
             }
@@ -1059,6 +1116,7 @@ class RacePhysicsEngine(
             isRaceStarted = isRaceStarted,
             isFinished = isFinished,
             isOffTrack = isOffTrack,
+            isRespawnGhost = isRespawnGhost,
             inputSource = currentInputSource,
             cameraMode = cameraMode,
             minimapOutline = track.normalizedMinimapPoints,

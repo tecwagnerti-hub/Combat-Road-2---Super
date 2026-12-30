@@ -3,7 +3,6 @@ package com.example.showroom.engine.race
 import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLSurfaceView
-import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -13,8 +12,7 @@ import kotlin.math.abs
 /**
  * Full-featured, reusable GLSurfaceView for racing on the Interlagos test circuit.
  * Supports seamlessly:
- *  - Touch controls: left half steers left, right half steers right, mobile auto-throttle ON,
- *    double-tap anywhere activates NITRO!
+ *  - Virtual HUD touch controls: left/right steering pads on the left, BRAKE and NITRO on the right.
  *  - Keyboard: A/D or Arrow keys to steer, W/Up throttle, S/Down brake/drift, Space/Shift/N Nitro,
  *    C camera, R restart, Esc pause.
  *  - Joystick / Gamepad: analog left stick (AXIS_X / AXIS_Z), triggers (RTRIGGER/GAS, LTRIGGER/BRAKE),
@@ -43,10 +41,10 @@ class RaceGLView(
     // Multi-touch tracking
     private var touchSteerLeft = false
     private var touchSteerRight = false
+    private var hudSteerLeft = false
+    private var hudSteerRight = false
     private var hudBrakeHeld = false
     private var autoThrottleEnabled = true
-    private var lastTapUpTimeMs = 0L
-    private var lastTapSide = 0
 
     // Keyboard tracking
     private val pressedKeys = HashSet<Int>()
@@ -82,6 +80,7 @@ class RaceGLView(
     }
 
     override fun onDetachedFromWindow() {
+        raceRenderer.release()
         audioEngine.release()
         super.onDetachedFromWindow()
     }
@@ -91,7 +90,20 @@ class RaceGLView(
         audioEngine.setPaused(paused)
     }
 
+    fun setHudSteerLeftHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudSteerLeft = held
+        pushInput()
+    }
+
+    fun setHudSteerRightHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudSteerRight = held
+        pushInput()
+    }
+
     fun setHudBrakeHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
         hudBrakeHeld = held
         pushInput()
     }
@@ -120,12 +132,6 @@ class RaceGLView(
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 activeSource = ActiveInputSource.TOUCH_AUTO
-                val now = SystemClock.uptimeMillis()
-                val side = if (event.x < halfWidth) -1 else 1
-                if (side == lastTapSide && now - lastTapUpTimeMs in 45..280) {
-                    // Same-side double-tap triggers NFS-style NITRO without misfiring on left-right steering!
-                    raceRenderer.requestNitro()
-                }
                 updateTouchSteering(event, halfWidth)
                 return true
             }
@@ -138,15 +144,7 @@ class RaceGLView(
                 updateTouchSteering(event, halfWidth, ignoreIndex = upIndex)
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                lastTapSide = if (event.x < halfWidth) -1 else 1
-                lastTapUpTimeMs = SystemClock.uptimeMillis()
-                touchSteerLeft = false
-                touchSteerRight = false
-                pushInput()
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 touchSteerLeft = false
                 touchSteerRight = false
                 pushInput()
@@ -259,10 +257,12 @@ class RaceGLView(
         val keyThrottle = pressedKeys.contains(KeyEvent.KEYCODE_W) || pressedKeys.contains(KeyEvent.KEYCODE_DPAD_UP)
         val keyBrake = pressedKeys.contains(KeyEvent.KEYCODE_S) || pressedKeys.contains(KeyEvent.KEYCODE_DPAD_DOWN)
 
+        val steerLeft = touchSteerLeft || hudSteerLeft || keyLeft
+        val steerRight = touchSteerRight || hudSteerRight || keyRight
         val steer = when {
             abs(gamepadSteer) > 0.12f -> gamepadSteer
-            (touchSteerLeft || keyLeft) && !(touchSteerRight || keyRight) -> -1f
-            (touchSteerRight || keyRight) && !(touchSteerLeft || keyLeft) -> 1f
+            steerLeft && !steerRight -> -1f
+            steerRight && !steerLeft -> 1f
             else -> 0f
         }
 
