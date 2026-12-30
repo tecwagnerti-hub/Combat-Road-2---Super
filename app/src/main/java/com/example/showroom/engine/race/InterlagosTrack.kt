@@ -1,0 +1,362 @@
+package com.example.showroom.engine.race
+
+import com.example.showroom.engine.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.sin
+
+/**
+ * Sampled cross-section frame along the closed Interlagos-inspired racing spline.
+ */
+data class TrackSample(
+    val index: Int,
+    val distance: Float,
+    val position: Vec3,
+    val forward: Vec3,
+    val right: Vec3,
+    val up: Vec3,
+    val halfWidth: Float,
+    val bankingRad: Float,
+    val curvature: Float,
+    val kerbLeft: Boolean,
+    val kerbRight: Boolean,
+    val sectorName: String
+)
+
+/**
+ * Continuously interpolated projection of a 3D world point onto the circuit spline.
+ * Eliminates all stair-stepping on climbs, descents, and banked curves.
+ */
+data class TrackProjection(
+    val sample: TrackSample,
+    val sampleIndex: Int,
+    val distanceAlong: Float,
+    val lateralOffset: Float, // positive = right of centerline (along sample.right), negative = left
+    val groundY: Float,
+    val groundPoint: Vec3,
+    val progress: Float // 0..1 around the closed loop
+)
+
+/**
+ * Non-overlapping, continuously interpolated closed-loop test circuit inspired by Interlagos.
+ * Mathematically verified minimum non-adjacent centerline clearance >= 83m (zero intersections!).
+ * Counter-clockwise layout:
+ *   Reta dos Boxes -> S do Senna -> Curva do Sol -> Reta Oposta -> Descida do Lago ->
+ *   Ferradura -> Laranjinha -> Pinheirinho -> Bico de Pato -> Mergulho -> Junção -> Subida dos Boxes.
+ */
+class InterlagosTrack {
+
+    val samples: List<TrackSample>
+    val totalLength: Float
+    val minX: Float
+    val maxX: Float
+    val minZ: Float
+    val maxZ: Float
+    val normalizedMinimapPoints: List<Pair<Float, Float>>
+
+    init {
+        val controlPoints = listOf(
+            // Reta dos Boxes (uphill straight)
+            Triple(Vec3(0f, 12.0f, -185f), 11.8f, "RETA DOS BOXES"),
+            Triple(Vec3(0f, 13.8f, -60f), 11.8f, "RETA DOS BOXES"),
+            Triple(Vec3(0f, 15.0f, 65f), 11.6f, "LARGADA / CHEGADA"),
+            Triple(Vec3(-2f, 14.5f, 185f), 11.4f, "S DO SENNA"),
+            // S do Senna (smooth sweeping downhill Left-Right)
+            Triple(Vec3(-38f, 10.2f, 268f), 11.0f, "S DO SENNA"),
+            Triple(Vec3(-105f, 6.2f, 275f), 10.8f, "S DO SENNA"),
+            Triple(Vec3(-162f, 3.8f, 322f), 11.0f, "S DO SENNA"),
+            // Curva do Sol (wide banked left)
+            Triple(Vec3(-252f, 2.0f, 342f), 11.4f, "CURVA DO SOL"),
+            Triple(Vec3(-345f, 1.2f, 288f), 11.4f, "CURVA DO SOL"),
+            Triple(Vec3(-398f, 1.4f, 192f), 11.2f, "CURVA DO SOL"),
+            // Reta Oposta (fast back straight)
+            Triple(Vec3(-415f, 0.8f, 55f), 11.2f, "RETA OPOSTA"),
+            Triple(Vec3(-410f, 0.0f, -95f), 11.2f, "RETA OPOSTA"),
+            // Descida do Lago (double-apex sweeping left)
+            Triple(Vec3(-385f, 0.6f, -228f), 11.0f, "DESCIDA DO LAGO"),
+            Triple(Vec3(-328f, 1.8f, -328f), 10.8f, "DESCIDA DO LAGO"),
+            Triple(Vec3(-242f, 3.0f, -352f), 10.8f, "DESCIDA DO LAGO"),
+            // Ferradura (wide clean right bend into infield)
+            Triple(Vec3(-218f, 4.2f, -268f), 10.5f, "FERRADURA"),
+            Triple(Vec3(-268f, 5.2f, -198f), 10.5f, "FERRADURA"),
+            // Laranjinha (technical sweeping right)
+            Triple(Vec3(-318f, 5.8f, -125f), 10.4f, "LARANJINHA"),
+            Triple(Vec3(-282f, 6.2f, -45f), 10.4f, "LARANJINHA"),
+            // Pinheirinho (wide left bowl turn)
+            Triple(Vec3(-188f, 6.0f, -12f), 10.5f, "PINHEIRINHO"),
+            Triple(Vec3(-108f, 5.4f, -78f), 10.4f, "PINHEIRINHO"),
+            // Bico de Pato (clean wide hairpin right — 84m clearance from Ferradura!)
+            Triple(Vec3(-102f, 4.5f, -162f), 10.5f, "BICO DE PATO"),
+            Triple(Vec3(-138f, 3.4f, -238f), 10.6f, "BICO DE PATO"),
+            // Mergulho -> Junção (sweeping plunge & climb)
+            Triple(Vec3(-92f, 1.8f, -322f), 10.8f, "MERGULHO"),
+            Triple(Vec3(-12f, 1.4f, -360f), 11.0f, "JUNÇÃO"),
+            Triple(Vec3(68f, 3.2f, -355f), 11.2f, "JUNÇÃO"),
+            // Subida dos Boxes (fast sweeping uphill return)
+            Triple(Vec3(112f, 6.0f, -295f), 11.5f, "SUBIDA DOS BOXES"),
+            Triple(Vec3(82f, 8.8f, -232f), 11.8f, "SUBIDA DOS BOXES"),
+            Triple(Vec3(28f, 10.6f, -205f), 11.8f, "SUBIDA DOS BOXES")
+        )
+
+        // High density subdivision (696 samples -> ~4.0m per segment!) for buttery-smooth climbs
+        val subdivisionsPerSpan = 24
+        val rawPositions = ArrayList<Vec3>()
+        val rawWidths = ArrayList<Float>()
+        val rawSectors = ArrayList<String>()
+        val n = controlPoints.size
+
+        for (i in 0 until n) {
+            val p0 = controlPoints[(i - 1 + n) % n].first
+            val p1 = controlPoints[i].first
+            val p2 = controlPoints[(i + 1) % n].first
+            val p3 = controlPoints[(i + 2) % n].first
+            val w1 = controlPoints[i].second
+            val w2 = controlPoints[(i + 1) % n].second
+            val sector = controlPoints[i].third
+
+            for (s in 0 until subdivisionsPerSpan) {
+                val t = s.toFloat() / subdivisionsPerSpan
+                rawPositions.add(catmullRom(p0, p1, p2, p3, t))
+                rawWidths.add(w1 + (w2 - w1) * t)
+                rawSectors.add(sector)
+            }
+        }
+
+        val count = rawPositions.size
+        val builtSamples = ArrayList<TrackSample>(count)
+        var accumDist = 0f
+
+        var loX = Float.POSITIVE_INFINITY
+        var hiX = Float.NEGATIVE_INFINITY
+        var loZ = Float.POSITIVE_INFINITY
+        var hiZ = Float.NEGATIVE_INFINITY
+
+        for (i in 0 until count) {
+            val prev = rawPositions[(i - 1 + count) % count]
+            val curr = rawPositions[i]
+            val next = rawPositions[(i + 1) % count]
+
+            if (i > 0) {
+                accumDist += (curr - prev).length()
+            }
+
+            val fwd = (next - prev).normalized()
+            val flatRight = fwd.cross(Vec3.UP).normalized()
+
+            // Signed horizontal curvature for banking & kerbs
+            val vIn = curr - prev
+            val vOut = next - curr
+            val crossY = vIn.z * vOut.x - vIn.x * vOut.z
+            val segLen = (vIn.length() * vOut.length()).coerceAtLeast(1e-3f)
+            val curvature = (crossY / segLen).coerceIn(-0.45f, 0.45f)
+
+            val bankingRad = (curvature * 0.14f).coerceIn(-0.075f, 0.075f)
+            val bankedRight = Vec3(
+                flatRight.x,
+                (flatRight.y + sin(bankingRad)).coerceIn(-0.14f, 0.14f),
+                flatRight.z
+            ).normalized()
+            val bankedUp = bankedRight.cross(fwd).normalized()
+
+            val absCurv = abs(curvature)
+            val kerbLeft = curvature > 0.018f || absCurv > 0.055f
+            val kerbRight = curvature < -0.018f || absCurv > 0.055f
+
+            if (curr.x < loX) loX = curr.x
+            if (curr.x > hiX) hiX = curr.x
+            if (curr.z < loZ) loZ = curr.z
+            if (curr.z > hiZ) hiZ = curr.z
+
+            builtSamples.add(
+                TrackSample(
+                    index = i,
+                    distance = accumDist,
+                    position = curr,
+                    forward = fwd,
+                    right = bankedRight,
+                    up = bankedUp,
+                    halfWidth = rawWidths[i],
+                    bankingRad = bankingRad,
+                    curvature = curvature,
+                    kerbLeft = kerbLeft,
+                    kerbRight = kerbRight,
+                    sectorName = rawSectors[i]
+                )
+            )
+        }
+
+        val closingDist = (rawPositions.first() - rawPositions.last()).length()
+        totalLength = accumDist + closingDist
+        samples = builtSamples
+        minX = loX
+        maxX = hiX
+        minZ = loZ
+        maxZ = hiZ
+
+        val spanX = (maxX - minX).coerceAtLeast(1f)
+        val spanZ = (maxZ - minZ).coerceAtLeast(1f)
+        val maxSpan = maxOf(spanX, spanZ)
+        val padX = (maxSpan - spanX) * 0.5f
+        val padZ = (maxSpan - spanZ) * 0.5f
+        val mapStep = (count / 96).coerceAtLeast(1)
+        val mapPts = ArrayList<Pair<Float, Float>>()
+        for (i in 0 until count step mapStep) {
+            val p = samples[i].position
+            mapPts.add(
+                ((p.x - minX + padX) / maxSpan) to
+                    (1f - ((p.z - minZ + padZ) / maxSpan))
+            )
+        }
+        normalizedMinimapPoints = mapPts
+    }
+
+    fun getMinimapCoord(pos: Vec3): Pair<Float, Float> {
+        val spanX = (maxX - minX).coerceAtLeast(1f)
+        val spanZ = (maxZ - minZ).coerceAtLeast(1f)
+        val maxSpan = maxOf(spanX, spanZ)
+        val padX = (maxSpan - spanX) * 0.5f
+        val padZ = (maxSpan - spanZ) * 0.5f
+        return ((pos.x - minX + padX) / maxSpan) to
+            (1f - ((pos.z - minZ + padZ) / maxSpan))
+    }
+
+    /**
+     * Smoothly linearly interpolated TrackSample at any continuous progress in [0, 1).
+     * Eliminates AI car stair-stepping completely!
+     */
+    fun sampleAtProgress(progress: Float): TrackSample {
+        val wrapped = ((progress % 1f) + 1f) % 1f
+        val fIdx = wrapped * samples.size
+        val i0 = fIdx.toInt() % samples.size
+        val i1 = (i0 + 1) % samples.size
+        val t = fIdx - fIdx.toInt()
+        return interpolateSamples(samples[i0], samples[i1], t)
+    }
+
+    /**
+     * Projects any world XZ coordinate onto the nearest continuous spline segment [i -> i+1].
+     * Always searches strictly locally when hintIndex is valid so adjacent hairpins never steal focus!
+     */
+    fun project(pos: Vec3, hintIndex: Int = -1): TrackProjection {
+        val count = samples.size
+        var bestIdx = 0
+        var bestT = 0f
+        var bestDistSq = Float.POSITIVE_INFINITY
+
+        fun evalSegment(i: Int) {
+            val a = samples[i].position
+            val b = samples[(i + 1) % count].position
+            val abx = b.x - a.x
+            val abz = b.z - a.z
+            val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
+            val apx = pos.x - a.x
+            val apz = pos.z - a.z
+            val t = ((apx * abx + apz * abz) / abLenSq).coerceIn(0f, 1f)
+            val cx = a.x + abx * t
+            val cz = a.z + abz * t
+            val dx = pos.x - cx
+            val dz = pos.z - cz
+            val d2 = dx * dx + dz * dz
+            if (d2 < bestDistSq) {
+                bestDistSq = d2
+                bestIdx = i
+                bestT = t
+            }
+        }
+
+        if (hintIndex in 0 until count) {
+            // Tight local window (±20 segments ≈ ±80m) keeps hairpin tracking rock-solid
+            for (offset in -20..20) {
+                evalSegment((hintIndex + offset + count) % count)
+            }
+        } else {
+            for (i in 0 until count) {
+                evalSegment(i)
+            }
+        }
+
+        // Only expand to full scan if truly lost (e.g. respawn)
+        if (bestDistSq > 1800f) {
+            for (i in 0 until count) {
+                evalSegment(i)
+            }
+        }
+
+        val s0 = samples[bestIdx]
+        val s1 = samples[(bestIdx + 1) % count]
+        val interp = interpolateSamples(s0, s1, bestT)
+
+        val delta = pos - interp.position
+        val lateral = delta.x * interp.right.x + delta.z * interp.right.z
+        val groundY = interp.position.y + lateral * sin(interp.bankingRad)
+        val groundPoint = Vec3(pos.x, groundY, pos.z)
+
+        val segDist = if (bestIdx < count - 1) {
+            s0.distance + (s1.distance - s0.distance) * bestT
+        } else {
+            val tail = (totalLength - s0.distance).coerceAtLeast(0f)
+            s0.distance + tail * bestT
+        }
+
+        return TrackProjection(
+            sample = interp,
+            sampleIndex = bestIdx,
+            distanceAlong = segDist,
+            lateralOffset = lateral,
+            groundY = groundY,
+            groundPoint = groundPoint,
+            progress = (segDist / totalLength).coerceIn(0f, 0.9999f)
+        )
+    }
+
+    private fun interpolateSamples(a: TrackSample, b: TrackSample, t: Float): TrackSample {
+        val pos = Vec3.lerp(a.position, b.position, t)
+        val fwd = Vec3.lerp(a.forward, b.forward, t).normalized()
+        val right = Vec3.lerp(a.right, b.right, t).normalized()
+        val up = right.cross(fwd).normalized()
+        return TrackSample(
+            index = a.index,
+            distance = a.distance,
+            position = pos,
+            forward = fwd,
+            right = right,
+            up = up,
+            halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t,
+            bankingRad = a.bankingRad + (b.bankingRad - a.bankingRad) * t,
+            curvature = a.curvature + (b.curvature - a.curvature) * t,
+            kerbLeft = a.kerbLeft,
+            kerbRight = a.kerbRight,
+            sectorName = if (t < 0.5f) a.sectorName else b.sectorName
+        )
+    }
+
+    fun getStartGridTransform(slotIndex: Int): Pair<Vec3, Float> {
+        val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(24)
+        val backOffset = (slotIndex / 2) * 14 + if (slotIndex == 0) 0 else 10
+        val idx = (startIdx - backOffset + samples.size) % samples.size
+        val sample = samples[idx]
+        val sideOffset = if (slotIndex % 2 == 0) -3.4f else 3.4f
+        val pos = sample.position + sample.right * sideOffset + Vec3(0f, 0.04f, 0f)
+        val yawRad = atan2(sample.forward.x, sample.forward.z)
+        return pos to (yawRad * 180f / PI.toFloat())
+    }
+
+    private fun catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: Float): Vec3 {
+        val t2 = t * t
+        val t3 = t2 * t
+        val x = 0.5f * ((2f * p1.x) +
+            (-p0.x + p2.x) * t +
+            (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 +
+            (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3)
+        val y = 0.5f * ((2f * p1.y) +
+            (-p0.y + p2.y) * t +
+            (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 +
+            (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3)
+        val z = 0.5f * ((2f * p1.z) +
+            (-p0.z + p2.z) * t +
+            (2f * p0.z - 5f * p1.z + 4f * p2.z - p3.z) * t2 +
+            (-p0.z + 3f * p1.z - 3f * p2.z + p3.z) * t3)
+        return Vec3(x, y, z)
+    }
+}

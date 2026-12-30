@@ -1,0 +1,502 @@
+package com.example.showroom.engine.math
+
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Packed interleaved vertex buffer data:
+ * stride = 14 floats per vertex:
+ * [px, py, pz,  nx, ny, nz,  r, g, b, a,  metallic, roughness, emissive, clearCoat]
+ */
+class MeshData(val vertices: FloatArray, val vertexCount: Int) {
+    companion object {
+        const val FLOATS_PER_VERTEX = 14
+    }
+}
+
+/**
+ * Senior-level procedural low-poly mesh builder.
+ * Every helper produces chamfered, beveled, lofted, or revolved geometry —
+ * intentionally avoiding raw single 8-vertex cubes across the entire scene.
+ */
+class MeshBuilder {
+    private val data = ArrayList<Float>(16384)
+    private var vertexCount = 0
+
+    fun addVertex(p: Vec3, n: Vec3, c: Color4, m: VertexMaterial) {
+        data.add(p.x); data.add(p.y); data.add(p.z)
+        data.add(n.x); data.add(n.y); data.add(n.z)
+        data.add(c.r); data.add(c.g); data.add(c.b); data.add(c.a)
+        data.add(m.metallic); data.add(m.roughness); data.add(m.emissive); data.add(m.clearCoat)
+        vertexCount++
+    }
+
+    /**
+     * Emits a flat-faceted triangle with optional micro-variation for crisp low-poly planes.
+     */
+    fun addTri(a: Vec3, b: Vec3, c: Vec3, color: Color4, material: VertexMaterial, customNormal: Vec3? = null) {
+        val n = customNormal ?: Vec3.computeNormal(a, b, c)
+        addVertex(a, n, color, material)
+        addVertex(b, n, color, material)
+        addVertex(c, n, color, material)
+    }
+
+    /**
+     * Emits a flat-faceted quad (split cleanly into two co-planar or crisp faceted triangles).
+     */
+    fun addQuad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color4, material: VertexMaterial, flipDiagonal: Boolean = false) {
+        if (!flipDiagonal) {
+            addTri(a, b, c, color, material)
+            addTri(a, c, d, color, material)
+        } else {
+            addTri(a, b, d, color, material)
+            addTri(b, c, d, color, material)
+        }
+    }
+
+    /**
+     * Adds a triangle and automatically mirrors it across X = 0 with corrected winding order.
+     */
+    fun addMirroredTri(a: Vec3, b: Vec3, c: Vec3, color: Color4, material: VertexMaterial) {
+        addTri(a, b, c, color, material)
+        addTri(a.mirrorX(), c.mirrorX(), b.mirrorX(), color, material)
+    }
+
+    /**
+     * Adds a quad and mirrors it cleanly across X = 0 with inverted winding order.
+     */
+    fun addMirroredQuad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color4, material: VertexMaterial) {
+        addQuad(a, b, c, d, color, material)
+        addQuad(a.mirrorX(), d.mirrorX(), c.mirrorX(), b.mirrorX(), color, material)
+    }
+
+    /**
+     * Adds a double-sided quad (useful for thin aero blades, wing endplates, louvers).
+     */
+    fun addDoubleSidedQuad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color4, material: VertexMaterial) {
+        addQuad(a, b, c, d, color, material)
+        addQuad(a, d, c, b, color, material)
+    }
+
+    /**
+     * Lofts across a list of closed or open vertex rings, building sculpted chassis/fuselage geometry.
+     * Each ring must contain the same number of vertices.
+     */
+    fun addLoft(
+        rings: List<List<Vec3>>,
+        color: Color4,
+        material: VertexMaterial,
+        closedRing: Boolean = false,
+        capStart: Boolean = false,
+        capEnd: Boolean = false,
+        ringColorFn: ((ringIdx: Int, segIdx: Int) -> Color4)? = null,
+        ringMaterialFn: ((ringIdx: Int, segIdx: Int) -> VertexMaterial)? = null
+    ) {
+        if (rings.size < 2) return
+        val n = rings[0].size
+        for (i in 0 until rings.size - 1) {
+            val r0 = rings[i]
+            val r1 = rings[i + 1]
+            val limit = if (closedRing) n else n - 1
+            for (j in 0 until limit) {
+                val jNext = (j + 1) % n
+                val col = ringColorFn?.invoke(i, j) ?: color
+                val mat = ringMaterialFn?.invoke(i, j) ?: material
+                addQuad(r0[j], r1[j], r1[jNext], r0[jNext], col, mat)
+            }
+        }
+        if (capStart && rings.first().size >= 3) {
+            val first = rings.first()
+            val center = first.fold(Vec3.ZERO) { acc, v -> acc + v } * (1f / first.size)
+            for (j in first.indices) {
+                val jNext = (j + 1) % first.size
+                val col = ringColorFn?.invoke(0, j) ?: color
+                val mat = ringMaterialFn?.invoke(0, j) ?: material
+                addTri(center, first[jNext], first[j], col, mat)
+            }
+        }
+        if (capEnd && rings.last().size >= 3) {
+            val last = rings.last()
+            val endIdx = (rings.size - 2).coerceAtLeast(0)
+            val center = last.fold(Vec3.ZERO) { acc, v -> acc + v } * (1f / last.size)
+            for (j in last.indices) {
+                val jNext = (j + 1) % last.size
+                val col = ringColorFn?.invoke(endIdx, j) ?: color
+                val mat = ringMaterialFn?.invoke(endIdx, j) ?: material
+                addTri(center, last[j], last[jNext], col, mat)
+            }
+        }
+    }
+
+    /**
+     * Builds a beveled/chamfered extruded octagonal prism (replaces raw 8-vertex cubes everywhere).
+     * Creates realistic specular edge catches on every structural part, cabinet, pillar, and trim!
+     */
+    fun addChamferedPrism(
+        center: Vec3,
+        halfX: Float,
+        halfY: Float,
+        halfZ: Float,
+        bevel: Float,
+        color: Color4,
+        material: VertexMaterial,
+        taperTopX: Float = 1f,
+        taperTopZ: Float = 1f,
+        rotY: Float = 0f,
+        rotX: Float = 0f,
+        rotZ: Float = 0f
+    ) {
+        val bx = bevel.coerceAtMost(halfX * 0.45f)
+        val by = bevel.coerceAtMost(halfY * 0.45f)
+        val bz = bevel.coerceAtMost(halfZ * 0.45f)
+
+        fun xform(v: Vec3): Vec3 {
+            var p = v
+            if (rotX != 0f) p = p.rotateX(rotX)
+            if (rotZ != 0f) p = p.rotateZ(rotZ)
+            if (rotY != 0f) p = p.rotateY(rotY)
+            return p + center
+        }
+
+        fun ringAt(y: Float, sx: Float, sz: Float, insetX: Float, insetZ: Float): List<Vec3> {
+            val hx = (halfX * sx - insetX).coerceAtLeast(0.001f)
+            val hz = (halfZ * sz - insetZ).coerceAtLeast(0.001f)
+            val cx = (hx - bx * 0.85f).coerceAtLeast(0.0005f)
+            val cz = (hz - bz * 0.85f).coerceAtLeast(0.0005f)
+            return listOf(
+                xform(Vec3(-cx, y, hz)),
+                xform(Vec3(cx, y, hz)),
+                xform(Vec3(hx, y, cz)),
+                xform(Vec3(hx, y, -cz)),
+                xform(Vec3(cx, y, -hz)),
+                xform(Vec3(-cx, y, -hz)),
+                xform(Vec3(-hx, y, -cz)),
+                xform(Vec3(-hx, y, cz))
+            )
+        }
+
+        val rings = listOf(
+            ringAt(-halfY, 1f, 1f, bx * 0.7f, bz * 0.7f),
+            ringAt(-halfY + by, 1f, 1f, 0f, 0f),
+            ringAt(halfY - by, taperTopX, taperTopZ, 0f, 0f),
+            ringAt(halfY, taperTopX, taperTopZ, bx * 0.7f, bz * 0.7f)
+        )
+        addLoft(rings, color, material, closedRing = true, capStart = true, capEnd = true)
+    }
+
+    /**
+     * Revolves a 2D radial profile around the X axis (for wheels, tires, brake discs, rims)
+     * or Y axis (for turntable podium, bollards, overhead spotlight housings).
+     */
+    fun addLatheY(
+        center: Vec3,
+        profileRZ: List<Pair<Float, Float>>, // (radius, yOffset)
+        segments: Int,
+        color: Color4,
+        material: VertexMaterial,
+        startAngle: Float = 0f,
+        sweepAngle: Float = (PI * 2.0).toFloat(),
+        closed: Boolean = true,
+        capBottom: Boolean = false,
+        capTop: Boolean = false,
+        colorFn: ((profileIdx: Int, segIdx: Int) -> Color4)? = null
+    ) {
+        val rings = ArrayList<List<Vec3>>(profileRZ.size)
+        val count = if (closed) segments else segments + 1
+        for ((r, y) in profileRZ) {
+            val ring = ArrayList<Vec3>(count)
+            for (s in 0 until count) {
+                val frac = s.toFloat() / segments
+                val angle = startAngle + frac * sweepAngle
+                ring.add(Vec3(center.x + cos(angle) * r, center.y + y, center.z + sin(angle) * r))
+            }
+            rings.add(ring)
+        }
+        addLoft(
+            rings = rings,
+            color = color,
+            material = material,
+            closedRing = closed,
+            capStart = capBottom,
+            capEnd = capTop,
+            ringColorFn = colorFn
+        )
+    }
+
+    /**
+     * Revolves a 2D radial profile around the X axis (ideal for wheels, tires, discs, exhaust pipes).
+     */
+    fun addLatheX(
+        center: Vec3,
+        profileRX: List<Pair<Float, Float>>, // (radius, xOffset)
+        segments: Int,
+        color: Color4,
+        material: VertexMaterial,
+        capStart: Boolean = false,
+        capEnd: Boolean = false,
+        colorFn: ((profileIdx: Int, segIdx: Int) -> Color4)? = null
+    ) {
+        val rings = ArrayList<List<Vec3>>(profileRX.size)
+        for ((r, xOff) in profileRX) {
+            val ring = ArrayList<Vec3>(segments)
+            for (s in 0 until segments) {
+                val angle = (s.toFloat() / segments) * (PI * 2.0).toFloat()
+                ring.add(Vec3(center.x + xOff, center.y + sin(angle) * r, center.z + cos(angle) * r))
+            }
+            rings.add(ring)
+        }
+        addLoft(
+            rings = rings,
+            color = color,
+            material = material,
+            closedRing = true,
+            capStart = capStart,
+            capEnd = capEnd,
+            ringColorFn = colorFn
+        )
+    }
+
+    /**
+     * Extrudes a 2D polygon in the YZ plane symmetrically along X from x0 to x1 (great for aero fins,
+     * swan-neck wing pylons, structural gussets, brake calipers).
+     */
+    fun addExtrudedYZ(
+        polygonYZ: List<Pair<Float, Float>>, // (y, z)
+        x0: Float,
+        x1: Float,
+        color: Color4,
+        material: VertexMaterial,
+        bevelScale: Float = 0f,
+        mirrorAcrossX: Boolean = false
+    ) {
+        if (polygonYZ.size < 3) return
+        val n = polygonYZ.size
+        val cy = polygonYZ.sumOf { it.first.toDouble() }.toFloat() / n
+        val cz = polygonYZ.sumOf { it.second.toDouble() }.toFloat() / n
+
+        fun emitOneSide(xa: Float, xb: Float) {
+            val r0 = polygonYZ.map { Vec3(xa, it.first, it.second) }
+            val r1 = polygonYZ.map { Vec3(xb, it.first, it.second) }
+            if (bevelScale > 0f) {
+                val r0b = polygonYZ.map { Vec3(xa, cy + (it.first - cy) * bevelScale, cz + (it.second - cz) * bevelScale) }
+                val r1b = polygonYZ.map { Vec3(xb, cy + (it.first - cy) * bevelScale, cz + (it.second - cz) * bevelScale) }
+                val midA = xa + (xb - xa) * 0.16f
+                val midB = xa + (xb - xa) * 0.84f
+                val m0 = polygonYZ.map { Vec3(midA, it.first, it.second) }
+                val m1 = polygonYZ.map { Vec3(midB, it.first, it.second) }
+                addLoft(listOf(r0b, m0, m1, r1b), color, material, closedRing = true, capStart = true, capEnd = true)
+            } else {
+                addLoft(listOf(r0, r1), color, material, closedRing = true, capStart = true, capEnd = true)
+            }
+        }
+
+        val low = minOf(x0, x1)
+        val high = maxOf(x0, x1)
+        emitOneSide(low, high)
+        if (mirrorAcrossX) {
+            emitOneSide(-high, -low)
+        }
+    }
+
+    /**
+     * Builds an angled tubular strut between two 3D points (roll-cages, trusses, mirror stems, exhaust runs).
+     */
+    fun addStrut(
+        start: Vec3,
+        end: Vec3,
+        radius: Float,
+        sides: Int = 6,
+        color: Color4,
+        material: VertexMaterial
+    ) {
+        val dir = (end - start)
+        if (dir.length() < 1e-5f) return
+        val fwd = dir.normalized()
+        val ref = if (kotlin.math.abs(fwd.y) < 0.9f) Vec3.UP else Vec3.RIGHT
+        val u = fwd.cross(ref).normalized()
+        val v = fwd.cross(u).normalized()
+
+        val r0 = ArrayList<Vec3>(sides)
+        val r1 = ArrayList<Vec3>(sides)
+        for (i in 0 until sides) {
+            val angle = (i.toFloat() / sides) * (PI * 2.0).toFloat()
+            val offset = (u * cos(angle) + v * sin(angle)) * radius
+            r0.add(start + offset)
+            r1.add(end + offset)
+        }
+        addLoft(listOf(r0, r1), color, material, closedRing = true, capStart = true, capEnd = true)
+    }
+
+    /**
+     * Builds an architectural flanged I-beam between start and end (for authentic garage steel frames).
+     */
+    fun addIBeam(
+        start: Vec3,
+        end: Vec3,
+        width: Float,
+        depth: Float,
+        flangeThickness: Float,
+        webThickness: Float,
+        color: Color4,
+        material: VertexMaterial
+    ) {
+        val delta = end - start
+        val len = delta.length()
+        if (len < 1e-4f) return
+        val fwd = delta * (1f / len)
+        val ref = if (kotlin.math.abs(fwd.y) < 0.9f) Vec3.UP else Vec3.FORWARD
+        val right = fwd.cross(ref).normalized()
+        val up = right.cross(fwd).normalized()
+
+        val hw = width * 0.5f
+        val hd = depth * 0.5f
+        val hweb = webThickness * 0.5f
+        val ft = flangeThickness
+
+        // 12-vertex I-beam cross-section profile (CCW)
+        val profile = listOf(
+            -hw to -hd, hw to -hd, hw to (-hd + ft), hweb to (-hd + ft),
+            hweb to (hd - ft), hw to (hd - ft), hw to hd, -hw to hd,
+            -hw to (hd - ft), -hweb to (hd - ft), -hweb to (-hd + ft), -hw to (-hd + ft)
+        )
+        val r0 = profile.map { (rx, ry) -> start + right * rx + up * ry }
+        val r1 = profile.map { (rx, ry) -> end + right * rx + up * ry }
+        addLoft(listOf(r0, r1), color, material, closedRing = true, capStart = true, capEnd = true)
+    }
+
+    /**
+     * Builds a hollow cylinder/pipe oriented along Z (perfect for sculpted exhaust tips & spotlight shrouds).
+     */
+    fun addPipeZ(
+        center: Vec3,
+        innerR: Float,
+        outerR: Float,
+        length: Float,
+        segments: Int,
+        outerColor: Color4,
+        innerColor: Color4,
+        material: VertexMaterial,
+        slantTopZ: Float = 0f
+    ) {
+        val hz = length * 0.5f
+        val outer0 = ArrayList<Vec3>(segments)
+        val outer1 = ArrayList<Vec3>(segments)
+        val inner0 = ArrayList<Vec3>(segments)
+        val inner1 = ArrayList<Vec3>(segments)
+
+        for (i in 0 until segments) {
+            val a = (i.toFloat() / segments) * (PI * 2.0).toFloat()
+            val c = cos(a)
+            val s = sin(a)
+            val slant = s * slantTopZ
+            outer0.add(Vec3(center.x + c * outerR, center.y + s * outerR, center.z - hz))
+            outer1.add(Vec3(center.x + c * outerR, center.y + s * outerR, center.z + hz + slant))
+            inner0.add(Vec3(center.x + c * innerR, center.y + s * innerR, center.z - hz))
+            inner1.add(Vec3(center.x + c * innerR, center.y + s * innerR, center.z + hz + slant))
+        }
+        addLoft(listOf(outer0, outer1), outerColor, material, closedRing = true)
+        addLoft(listOf(outer1, inner1), outerColor.brighten(0.85f), material, closedRing = true)
+        addLoft(listOf(inner1, inner0), innerColor, VertexMaterial.MATTE_RUBBER, closedRing = true)
+    }
+
+    /**
+     * Builds a THICK, SOLID, closed-manifold flared fender arch deeply anchored into the car body
+     * with a sealed dark wheel-well inner liner and backplate — zero paper-thin edges or gaps!
+     */
+    fun addWheelArchFlare(
+        centerX: Float,
+        centerY: Float,
+        centerZ: Float,
+        innerRadius: Float,
+        outerRadius: Float,
+        width: Float,
+        segments: Int,
+        color: Color4,
+        material: VertexMaterial
+    ) {
+        val sign = if (centerX >= 0f) 1f else -1f
+        val wellColor = Color4.fromHex(0x0B0D11)
+        val wellMat = VertexMaterial.DARK_PLASTIC
+
+        // Sweep cleanly from lower rear-quarter to lower front-bumper corner
+        val anchorRings = ArrayList<List<Vec3>>(segments + 1)
+        for (i in 0..segments) {
+            val t = i.toFloat() / segments
+            val angle = (-0.14f + t * 1.28f) * PI.toFloat()
+            val cz = cos(angle)
+            val sy = sin(angle)
+
+            // Taper the flare thickness smoothly down at bottom front/rear ends so it merges flush into sill & bumper
+            val endBlend = sin(t * PI.toFloat()).coerceIn(0f, 1f)
+            val flareOut = width * (0.55f + 0.50f * endBlend)
+            val rBodyBlend = outerRadius + 0.048f * (0.45f + 0.55f * endBlend)
+            val rBrow = outerRadius + 0.014f * endBlend
+            val rLip = innerRadius + 0.012f
+            val rInner = innerRadius - 0.008f
+
+            // Anchor deep inside chassis flank so there is NEVER a floating gap at any viewing angle
+            val xDeepBody = centerX - sign * 0.24f
+            val xOuterShoulder = centerX + sign * (flareOut * 0.62f)
+            val xOuterLip = centerX + sign * (flareOut + 0.016f)
+            val xReturnLip = centerX + sign * (flareOut - 0.018f)
+            val xWellBack = centerX - sign * 0.30f
+
+            val pAnchor = Vec3(xDeepBody, (centerY + sy * rBodyBlend).coerceAtLeast(0.14f), centerZ + cz * rBodyBlend)
+            val pShoulder = Vec3(xOuterShoulder, (centerY + sy * rBrow).coerceAtLeast(0.14f), centerZ + cz * rBrow)
+            val pLip = Vec3(xOuterLip, (centerY + sy * rLip).coerceAtLeast(0.14f), centerZ + cz * rLip)
+            val pReturn = Vec3(xReturnLip, (centerY + sy * rInner).coerceAtLeast(0.14f), centerZ + cz * rInner)
+            val pWell = Vec3(xWellBack, (centerY + sy * (rInner - 0.01f)).coerceAtLeast(0.14f), centerZ + cz * (rInner - 0.01f))
+            val pBackTop = Vec3(xDeepBody, (centerY + sy * rBodyBlend).coerceAtLeast(0.14f), centerZ + cz * (rBodyBlend - 0.015f))
+
+            if (sign > 0f) {
+                anchorRings.add(listOf(pAnchor, pShoulder, pLip, pReturn, pWell, pBackTop))
+            } else {
+                anchorRings.add(listOf(pAnchor, pBackTop, pWell, pReturn, pLip, pShoulder))
+            }
+        }
+
+        // Solid closed 6-vertex cross-section loft with capped front/rear ends
+        addLoft(
+            rings = anchorRings,
+            color = color,
+            material = material,
+            closedRing = true,
+            capStart = true,
+            capEnd = true,
+            ringColorFn = { _, segIdx ->
+                if (sign > 0f) {
+                    if (segIdx in 3..5) wellColor else color
+                } else {
+                    if (segIdx in 0..2) wellColor else color
+                }
+            },
+            ringMaterialFn = { _, segIdx ->
+                if (sign > 0f) {
+                    if (segIdx in 3..5) wellMat else material
+                } else {
+                    if (segIdx in 0..2) wellMat else material
+                }
+            }
+        )
+
+        // Solid dark inner wheel-well bulkhead backplate (seals off the void behind the wheel completely!)
+        val xWall = centerX - sign * 0.28f
+        val wellCenter = Vec3(xWall, centerY, centerZ)
+        for (i in 0 until segments) {
+            val t0 = i.toFloat() / segments
+            val t1 = (i + 1).toFloat() / segments
+            val a0 = (-0.14f + t0 * 1.28f) * PI.toFloat()
+            val a1 = (-0.14f + t1 * 1.28f) * PI.toFloat()
+            val p0 = Vec3(xWall, (centerY + sin(a0) * innerRadius).coerceAtLeast(0.14f), centerZ + cos(a0) * innerRadius)
+            val p1 = Vec3(xWall, (centerY + sin(a1) * innerRadius).coerceAtLeast(0.14f), centerZ + cos(a1) * innerRadius)
+            if (sign > 0f) {
+                addTri(wellCenter, p1, p0, wellColor, wellMat)
+            } else {
+                addTri(wellCenter, p0, p1, wellColor, wellMat)
+            }
+        }
+    }
+
+    fun build(): MeshData = MeshData(data.toFloatArray(), vertexCount)
+}

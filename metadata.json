@@ -1,0 +1,6 @@
+{
+  "name": "Apex Garage",
+  "description": "Menu de corrida com showroom 3D procedural low-poly em garagem ao estilo Grid 2, pronto para importar em jogos Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

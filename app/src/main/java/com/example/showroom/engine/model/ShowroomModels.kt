@@ -1,0 +1,301 @@
+package com.example.showroom.engine.model
+
+import com.example.showroom.engine.math.Color4
+
+/**
+ * Pure Kotlin models for the standalone 3D Showroom engine.
+ * Can be imported directly into any Android game without Compose dependencies.
+ */
+
+enum class ShowroomCarId(
+    val displayName: String,
+    val manufacturer: String,
+    val carClass: String,
+    val year: Int,
+    val horsepower: Int,
+    val topSpeedKmh: Int,
+    val zeroToHundred: Float,
+    val weightKg: Int,
+    val powerScore: Float,
+    val speedScore: Float,
+    val accelScore: Float,
+    val gripScore: Float,
+    val defaultPaintIndex: Int,
+    val defaultSpoiler: SpoilerStyle,
+    val defaultRim: RimStyle,
+    val wheelBase: Float,
+    val trackHalfWidth: Float,
+    val wheelRadius: Float
+) {
+    FORD_GT_2017(
+        displayName = "FORD GT '17",
+        manufacturer = "FORD PERFORMANCE",
+        carClass = "SUPERCAR LE MANS",
+        year = 2017,
+        horsepower = 656,
+        topSpeedKmh = 348,
+        zeroToHundred = 2.8f,
+        weightKg = 1385,
+        powerScore = 0.90f,
+        speedScore = 0.95f,
+        accelScore = 0.93f,
+        gripScore = 0.97f,
+        defaultPaintIndex = 0,
+        defaultSpoiler = SpoilerStyle.GT_WING,
+        defaultRim = RimStyle.SPLIT_FIVE,
+        wheelBase = 2.71f,
+        trackHalfWidth = 0.98f,
+        wheelRadius = 0.36f
+    ),
+    AVENTADOR_SVJ(
+        displayName = "AVENTADOR SVJ",
+        manufacturer = "LAMBORGHINI",
+        carClass = "HYPER V12",
+        year = 2020,
+        horsepower = 770,
+        topSpeedKmh = 351,
+        zeroToHundred = 2.6f,
+        weightKg = 1525,
+        powerScore = 0.97f,
+        speedScore = 0.97f,
+        accelScore = 0.98f,
+        gripScore = 0.94f,
+        defaultPaintIndex = 1,
+        defaultSpoiler = SpoilerStyle.GT_WING,
+        defaultRim = RimStyle.DEEP_MESH,
+        wheelBase = 2.70f,
+        trackHalfWidth = 1.01f,
+        wheelRadius = 0.368f
+    ),
+    VULCAN_GT3(
+        displayName = "VULCAN GT3",
+        manufacturer = "KORSEN MOTORSPORT",
+        carClass = "CLASSE GT3",
+        year = 2025,
+        horsepower = 685,
+        topSpeedKmh = 338,
+        zeroToHundred = 2.8f,
+        weightKg = 1260,
+        powerScore = 0.88f,
+        speedScore = 0.92f,
+        accelScore = 0.94f,
+        gripScore = 0.96f,
+        defaultPaintIndex = 2,
+        defaultSpoiler = SpoilerStyle.GT_WING,
+        defaultRim = RimStyle.SPLIT_FIVE,
+        wheelBase = 2.74f,
+        trackHalfWidth = 0.96f,
+        wheelRadius = 0.36f
+    ),
+    MONZA_RS(
+        displayName = "MONZA RS",
+        manufacturer = "VALENTINO CORSA",
+        carClass = "HYPER STREET",
+        year = 2026,
+        horsepower = 780,
+        topSpeedKmh = 356,
+        zeroToHundred = 2.5f,
+        weightKg = 1320,
+        powerScore = 0.96f,
+        speedScore = 0.98f,
+        accelScore = 0.98f,
+        gripScore = 0.89f,
+        defaultPaintIndex = 3,
+        defaultSpoiler = SpoilerStyle.DUCKTAIL,
+        defaultRim = RimStyle.TURBOFAN,
+        wheelBase = 2.70f,
+        trackHalfWidth = 0.99f,
+        wheelRadius = 0.365f
+    ),
+    TITAN_V8(
+        displayName = "TITAN V8",
+        manufacturer = "IRONWORKS R&D",
+        carClass = "TRANS-AM PRO",
+        year = 2024,
+        horsepower = 610,
+        topSpeedKmh = 312,
+        zeroToHundred = 3.2f,
+        weightKg = 1410,
+        powerScore = 0.82f,
+        speedScore = 0.80f,
+        accelScore = 0.85f,
+        gripScore = 0.78f,
+        defaultPaintIndex = 6,
+        defaultSpoiler = SpoilerStyle.CLEAN_LIP,
+        defaultRim = RimStyle.DEEP_MESH,
+        wheelBase = 2.82f,
+        trackHalfWidth = 0.95f,
+        wheelRadius = 0.37f
+    )
+}
+
+data class PaintSwatch(
+    val id: String,
+    val label: String,
+    val hex: Long,
+    val accentHex: Long,
+    val caliperHex: Long,
+    val metallic: Float,
+    val roughness: Float,
+    val clearCoat: Float
+)
+
+val SHOWROOM_PAINTS: List<PaintSwatch> = listOf(
+    PaintSwatch("ford_liquid_blue", "Azul Liquid GT", 0xFF0BA5E0, 0xFF10141B, 0xFFE6C229, metallic = 0.58f, roughness = 0.18f, clearCoat = 1.0f),
+    PaintSwatch("svj_rosso_mars", "Rosso SVJ", 0xFFD9262A, 0xFF14171D, 0xFFF2C94C, metallic = 0.55f, roughness = 0.20f, clearCoat = 1.0f),
+    PaintSwatch("apex_orange", "Laranja Apex", 0xFFE65319, 0xFF1A1E24, 0xFFFFB703, metallic = 0.65f, roughness = 0.22f, clearCoat = 1.0f),
+    PaintSwatch("rosso_corsa", "Vermelho Corsa", 0xFFCC1F2D, 0xFF15171C, 0xFFF2C94C, metallic = 0.55f, roughness = 0.20f, clearCoat = 1.0f),
+    PaintSwatch("cobalt_steel", "Azul Cobalto", 0xFF1B65B8, 0xFF0E131B, 0xFFFF6B1A, metallic = 0.78f, roughness = 0.22f, clearCoat = 0.95f),
+    PaintSwatch("arctic_pearl", "Branco Pérola", 0xFFDCE3EB, 0xFF1B2029, 0xFFE63946, metallic = 0.35f, roughness = 0.20f, clearCoat = 1.0f),
+    PaintSwatch("gunmetal_matte", "Titânio Fosco", 0xFF47515E, 0xFFFF5E1A, 0xFFFF5E1A, metallic = 0.72f, roughness = 0.52f, clearCoat = 0.20f),
+    PaintSwatch("acid_lime", "Verde Circuito", 0xFF68B823, 0xFF14181E, 0xFFFFD166, metallic = 0.58f, roughness = 0.24f, clearCoat = 0.95f),
+    PaintSwatch("midnight_obsidian", "Ônix Carbono", 0xFF181D26, 0xFFFF5E1A, 0xFF22D3EE, metallic = 0.85f, roughness = 0.28f, clearCoat = 0.90f),
+    PaintSwatch("solar_gold", "Ouro Metálico", 0xFFD89A1C, 0xFF1A1D24, 0xFFD92638, metallic = 0.88f, roughness = 0.20f, clearCoat = 1.0f)
+)
+
+enum class RimStyle(val label: String) {
+    SPLIT_FIVE("5 Raios GT"),
+    TURBOFAN("Turbofan"),
+    DEEP_MESH("Raiada Pro")
+}
+
+enum class SpoilerStyle(val label: String) {
+    GT_WING("Asa GT3"),
+    DUCKTAIL("Ducktail"),
+    CLEAN_LIP("Limpo")
+}
+
+enum class CameraPreset(
+    val label: String,
+    val yawDeg: Float,
+    val pitchDeg: Float,
+    val distance: Float,
+    val targetX: Float = 0f,
+    val targetY: Float = 0.62f,
+    val targetZ: Float = 0f,
+    val fovDeg: Float = 44f
+) {
+    HERO_THREE_QUARTER("3/4 Herói", 38f, 11f, 5.45f, 0f, 0.56f, 0.12f, 44f),
+    FRONT_AGGRESSIVE("Frente", 12f, 7f, 4.75f, 0f, 0.50f, 0.38f, 42f),
+    REAR_DIFFUSER("Traseira", 148f, 13f, 5.10f, 0f, 0.58f, -0.25f, 44f),
+    WHEEL_DETAIL("Roda", 68f, 4.5f, 3.05f, 0.72f, 0.36f, 1.18f, 36f),
+    SIDE_PROFILE("Perfil", 90f, 7.5f, 5.85f, 0f, 0.55f, 0f, 40f),
+    TOP_STUDIO("Estúdio", 32f, 44f, 6.20f, 0f, 0.45f, 0f, 42f)
+}
+
+enum class GarageLightingPreset(
+    val label: String,
+    val skyHex: Long,
+    val fogHex: Long,
+    val keyColorHex: Long,
+    val keyIntensity: Float,
+    val fillColorHex: Long,
+    val fillIntensity: Float,
+    val rimColorHex: Long,
+    val rimIntensity: Float,
+    val floorTintHex: Long,
+    val ringGlowHex: Long,
+    val ambientStrength: Float,
+    val tubeColorHex: Long
+) {
+    GRID_INDUSTRIAL(
+        label = "Garagem Grid",
+        skyHex = 0x0A0E14,
+        fogHex = 0x0C1118,
+        keyColorHex = 0xFFF2DC,
+        keyIntensity = 1.35f,
+        fillColorHex = 0x6D94C5,
+        fillIntensity = 0.58f,
+        rimColorHex = 0xFF7B2F,
+        rimIntensity = 1.05f,
+        floorTintHex = 0x1B212A,
+        ringGlowHex = 0xFF651A,
+        ambientStrength = 0.28f,
+        tubeColorHex = 0xE6F1FF
+    ),
+    COLD_STUDIO(
+        label = "Estúdio Frio",
+        skyHex = 0x091018,
+        fogHex = 0x0C1520,
+        keyColorHex = 0xEBF5FF,
+        keyIntensity = 1.45f,
+        fillColorHex = 0x4EA8DE,
+        fillIntensity = 0.65f,
+        rimColorHex = 0x22D3EE,
+        rimIntensity = 1.15f,
+        floorTintHex = 0x18212D,
+        ringGlowHex = 0x22D3EE,
+        ambientStrength = 0.30f,
+        tubeColorHex = 0xDDF4FF
+    ),
+    NIGHT_PADDOCK(
+        label = "Paddock Noturno",
+        skyHex = 0x06070B,
+        fogHex = 0x090B12,
+        keyColorHex = 0xFFB86C,
+        keyIntensity = 1.28f,
+        fillColorHex = 0x49567A,
+        fillIntensity = 0.45f,
+        rimColorHex = 0xFF4757,
+        rimIntensity = 1.20f,
+        floorTintHex = 0x13161F,
+        ringGlowHex = 0xFF3E4D,
+        ambientStrength = 0.22f,
+        tubeColorHex = 0xFFE2BE
+    ),
+    GOLDEN_HANGAR(
+        label = "Hangar Dourado",
+        skyHex = 0x120E0A,
+        fogHex = 0x16110C,
+        keyColorHex = 0xFFD99C,
+        keyIntensity = 1.50f,
+        fillColorHex = 0x8AA0B8,
+        fillIntensity = 0.48f,
+        rimColorHex = 0xFF9F1C,
+        rimIntensity = 1.18f,
+        floorTintHex = 0x221E1A,
+        ringGlowHex = 0xFFB703,
+        ambientStrength = 0.29f,
+        tubeColorHex = 0xFFF0CF
+    )
+}
+
+/**
+ * Snapshot sent from UI/Game logic into the 3D ShowroomRenderer.
+ */
+data class CarBuildConfig(
+    val carId: ShowroomCarId = ShowroomCarId.FORD_GT_2017,
+    val paint: PaintSwatch = SHOWROOM_PAINTS[0],
+    val rimStyle: RimStyle = RimStyle.SPLIT_FIVE,
+    val spoilerStyle: SpoilerStyle = SpoilerStyle.GT_WING,
+    val lighting: GarageLightingPreset = GarageLightingPreset.GRID_INDUSTRIAL
+) {
+    fun accentColor(): Color4 = Color4.fromHex(paint.accentHex)
+    fun paintColor(): Color4 = Color4.fromHex(paint.hex)
+    fun caliperColor(): Color4 = Color4.fromHex(paint.caliperHex)
+}
+
+enum class RaceMode(val label: String, val shortDesc: String) {
+    CIRCUIT("CIRCUITO", "3 voltas • Grid completo"),
+    DUEL("DUELO 1V1", "Eliminação • Reta final"),
+    TIME_ATTACK("VOLTA RÁPIDA", "Sem tráfego • Recorde"),
+    DRIFT("DRIFT", "Pontuação por ângulo")
+}
+
+data class RaceTrack(
+    val id: String,
+    val name: String,
+    val country: String,
+    val lengthKm: Float,
+    val turns: Int,
+    val laps: Int,
+    val difficulty: String,
+    val timeOfDay: String
+)
+
+val SHOWROOM_TRACKS: List<RaceTrack> = listOf(
+    RaceTrack("interlagos_night", "Autódromo do Sul", "BRASIL", 4.31f, 15, 3, "PRO", "Entardecer"),
+    RaceTrack("yokohama_docks", "Docas de Yokohama", "JAPÃO", 3.68f, 12, 3, "MÉDIO", "Noite"),
+    RaceTrack("amalfi_coast", "Costa Amalfitana", "ITÁLIA", 5.14f, 18, 2, "MÉDIO", "Golden Hour"),
+    RaceTrack("alpine_pass", "Passo Alpino", "SUÍÇA", 6.02f, 22, 2, "ELITE", "Nublado")
+)

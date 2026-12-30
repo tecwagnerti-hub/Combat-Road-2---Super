@@ -1,0 +1,288 @@
+package com.example.showroom.engine.race
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.opengl.GLSurfaceView
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import com.example.showroom.engine.model.CarBuildConfig
+import kotlin.math.abs
+
+/**
+ * Full-featured, reusable GLSurfaceView for racing on the Interlagos test circuit.
+ * Supports seamlessly:
+ *  - Touch controls: left half steers left, right half steers right, mobile auto-throttle ON,
+ *    double-tap anywhere activates NITRO!
+ *  - Keyboard: A/D or Arrow keys to steer, W/Up throttle, S/Down brake/drift, Space/Shift/N Nitro,
+ *    C camera, R restart, Esc pause.
+ *  - Joystick / Gamepad: analog left stick (AXIS_X / AXIS_Z), triggers (RTRIGGER/GAS, LTRIGGER/BRAKE),
+ *    A/X/R1/L1 Nitro, Y/Select camera, Start pause.
+ */
+@SuppressLint("ViewConstructor")
+class RaceGLView(
+    context: Context,
+    playerBuild: CarBuildConfig,
+    totalLaps: Int = 3,
+    private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
+    private val onTogglePause: () -> Unit
+) : GLSurfaceView(context) {
+
+    private val audioEngine = RaceAudioEngine(context.applicationContext)
+
+    val raceRenderer = RaceRenderer(
+        playerBuild = playerBuild,
+        totalLaps = totalLaps,
+        onHudSnapshot = onHudSnapshot,
+        onAudioTick = { snap, shiftSeq, colSeq, colIntensity ->
+            audioEngine.update(snap, shiftSeq, colSeq, colIntensity)
+        }
+    )
+
+    // Multi-touch tracking
+    private var touchSteerLeft = false
+    private var touchSteerRight = false
+    private var hudBrakeHeld = false
+    private var autoThrottleEnabled = true
+    private var lastTapUpTimeMs = 0L
+
+    // Keyboard tracking
+    private val pressedKeys = HashSet<Int>()
+
+    // Gamepad tracking
+    private var gamepadSteer = 0f
+    private var gamepadThrottle = 0f
+    private var gamepadBrake = 0f
+
+    private var activeSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
+
+    init {
+        setEGLContextClientVersion(2)
+        // RGBA8888 + 16-bit depth + 8-bit stencil for exact car-silhouette cast shadows!
+        setEGLConfigChooser(8, 8, 8, 8, 16, 8)
+        setRenderer(raceRenderer)
+        renderMode = RENDERMODE_CONTINUOUSLY
+        preserveEGLContextOnPause = true
+        isFocusable = true
+        isFocusableInTouchMode = true
+        requestFocus()
+        audioEngine.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        audioEngine.setPaused(raceRenderer.isPaused)
+    }
+
+    override fun onPause() {
+        audioEngine.setPaused(true)
+        super.onPause()
+    }
+
+    override fun onDetachedFromWindow() {
+        audioEngine.release()
+        super.onDetachedFromWindow()
+    }
+
+    fun setPaused(paused: Boolean) {
+        raceRenderer.isPaused = paused
+        audioEngine.setPaused(paused)
+    }
+
+    fun setHudBrakeHeld(held: Boolean) {
+        hudBrakeHeld = held
+        pushInput()
+    }
+
+    fun setAutoThrottle(enabled: Boolean) {
+        autoThrottleEnabled = enabled
+        pushInput()
+    }
+
+    fun triggerNitro() {
+        raceRenderer.requestNitro()
+    }
+
+    fun restartRace() {
+        raceRenderer.requestRestart()
+        raceRenderer.isPaused = false
+    }
+
+    fun cycleCamera(): RaceCameraMode = raceRenderer.cycleCameraMode()
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        val halfWidth = width.coerceAtLeast(1) * 0.5f
+
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                activeSource = ActiveInputSource.TOUCH_AUTO
+                val now = SystemClock.uptimeMillis()
+                if (now - lastTapUpTimeMs in 45..320) {
+                    // Double-tap anywhere triggers NFS-style NITRO!
+                    raceRenderer.requestNitro()
+                }
+                updateTouchSteering(event, halfWidth)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
+                updateTouchSteering(event, halfWidth)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val upIndex = event.actionIndex
+                updateTouchSteering(event, halfWidth, ignoreIndex = upIndex)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                lastTapUpTimeMs = SystemClock.uptimeMillis()
+                touchSteerLeft = false
+                touchSteerRight = false
+                pushInput()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                touchSteerLeft = false
+                touchSteerRight = false
+                pushInput()
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun updateTouchSteering(event: MotionEvent, halfWidth: Float, ignoreIndex: Int = -1) {
+        var left = false
+        var right = false
+        for (i in 0 until event.pointerCount) {
+            if (i == ignoreIndex) continue
+            val x = event.getX(i)
+            if (x < halfWidth) left = true else right = true
+        }
+        touchSteerLeft = left
+        touchSteerRight = right
+        pushInput()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleRaceKeyDown(keyCode, event)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleRaceKeyUp(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    fun handleRaceKeyDown(keyCode: Int, event: KeyEvent? = null): Boolean {
+        val isGamepad = event?.let { (it.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD } == true
+        when (keyCode) {
+            KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                pressedKeys.add(keyCode)
+                pushInput()
+                return true
+            }
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
+            KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_X,
+            KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1 -> {
+                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                raceRenderer.requestNitro()
+                return true
+            }
+            KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                raceRenderer.cycleCameraMode()
+                return true
+            }
+            KeyEvent.KEYCODE_R -> {
+                restartRace()
+                return true
+            }
+            KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_BUTTON_START -> {
+                onTogglePause()
+                return true
+            }
+        }
+        return false
+    }
+
+    fun handleRaceKeyUp(keyCode: Int): Boolean {
+        if (pressedKeys.remove(keyCode)) {
+            pushInput()
+            return true
+        }
+        return false
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (handleRaceJoystickMotion(event)) return true
+        return super.onGenericMotionEvent(event)
+    }
+
+    fun handleRaceJoystickMotion(event: MotionEvent): Boolean {
+        if ((event.source and InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK &&
+            (event.source and InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+        ) {
+            return false
+        }
+        activeSource = ActiveInputSource.GAMEPAD
+        val rawX = event.getAxisValue(MotionEvent.AXIS_X)
+        val rawZ = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val stick = if (abs(rawX) > abs(rawZ)) rawX else rawZ
+        gamepadSteer = if (abs(stick) > 0.12f) stick.coerceIn(-1f, 1f) else 0f
+
+        val gas = maxOf(
+            event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_GAS)
+        )
+        val brk = maxOf(
+            event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_BRAKE)
+        )
+        gamepadThrottle = if (gas > 0.08f) gas.coerceIn(0f, 1f) else 0f
+        gamepadBrake = if (brk > 0.08f) brk.coerceIn(0f, 1f) else 0f
+        pushInput()
+        return true
+    }
+
+    private fun pushInput() {
+        val keyLeft = pressedKeys.contains(KeyEvent.KEYCODE_A) || pressedKeys.contains(KeyEvent.KEYCODE_DPAD_LEFT)
+        val keyRight = pressedKeys.contains(KeyEvent.KEYCODE_D) || pressedKeys.contains(KeyEvent.KEYCODE_DPAD_RIGHT)
+        val keyThrottle = pressedKeys.contains(KeyEvent.KEYCODE_W) || pressedKeys.contains(KeyEvent.KEYCODE_DPAD_UP)
+        val keyBrake = pressedKeys.contains(KeyEvent.KEYCODE_S) || pressedKeys.contains(KeyEvent.KEYCODE_DPAD_DOWN)
+
+        val steer = when {
+            abs(gamepadSteer) > 0.12f -> gamepadSteer
+            (touchSteerLeft || keyLeft) && !(touchSteerRight || keyRight) -> -1f
+            (touchSteerRight || keyRight) && !(touchSteerLeft || keyLeft) -> 1f
+            else -> 0f
+        }
+
+        val manualThrottle = when {
+            gamepadThrottle > 0.08f -> gamepadThrottle
+            keyThrottle -> 1f
+            else -> 0f
+        }
+
+        val brake = when {
+            gamepadBrake > 0.08f -> gamepadBrake
+            keyBrake || hudBrakeHeld -> 1f
+            else -> 0f
+        }
+
+        raceRenderer.updateInput(
+            RaceInput(
+                steer = steer,
+                throttle = manualThrottle,
+                brake = brake,
+                autoThrottle = autoThrottleEnabled,
+                inputSource = activeSource
+            )
+        )
+    }
+}

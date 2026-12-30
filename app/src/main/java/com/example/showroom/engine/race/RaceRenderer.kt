@@ -1,0 +1,493 @@
+package com.example.showroom.engine.race
+
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import com.example.showroom.engine.geometry.CarMeshGenerator
+import com.example.showroom.engine.geometry.GeneratedCarMeshes
+import com.example.showroom.engine.gl.GlMeshBuffer
+import com.example.showroom.engine.gl.ShaderProgram
+import com.example.showroom.engine.math.Color4
+import com.example.showroom.engine.math.MeshBuilder
+import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.math.VertexMaterial
+import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.SHOWROOM_PAINTS
+import com.example.showroom.engine.model.ShowroomCarId
+import com.example.showroom.engine.model.SpoilerStyle
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private class GlCarBundle(meshes: GeneratedCarMeshes) {
+    val body = GlMeshBuffer(meshes.body)
+    val wheel = GlMeshBuffer(meshes.wheelSpin)
+    val caliper = GlMeshBuffer(meshes.caliper)
+    val shadow = GlMeshBuffer(meshes.contactShadow)
+}
+
+/**
+ * High-FPS OpenGL ES race renderer for the Interlagos-inspired test circuit.
+ * Renders crisp unlit ground-hugging contact AO shadows aligned to road slope/bank
+ * and follows real 3D velocity & drift angles seamlessly.
+ */
+class RaceRenderer(
+    private val playerBuild: CarBuildConfig,
+    private val totalLaps: Int = 3,
+    private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
+    private val onAudioTick: (RaceHudSnapshot, Int, Int, Float) -> Unit = { _, _, _, _ -> }
+) : GLSurfaceView.Renderer {
+
+    private val shader = ShaderProgram()
+    val track = InterlagosTrack()
+    val physics = RacePhysicsEngine(track, playerBuild.carId, playerBuild.spoilerStyle, totalLaps)
+
+    // Reusable matrices (zero per-frame heap allocations)
+    private val projMatrix = FloatArray(16)
+    private val viewMatrix = FloatArray(16)
+    private val vpMatrix = FloatArray(16)
+    private val modelMatrix = FloatArray(16)
+    private val shadowMatrix = FloatArray(16)
+    private val shadowProjMatrix = FloatArray(16)
+    private val shadowWheelMatrix = FloatArray(16)
+    private val mvpMatrix = FloatArray(16)
+    private val normalMatrix = FloatArray(9)
+    private val baseCarMatrix = FloatArray(16)
+    private val suspCarMatrix = FloatArray(16)
+
+    // Scene GPU buffers
+    private var asphaltBuffer: GlMeshBuffer? = null
+    private var roadDetailsBuffer: GlMeshBuffer? = null
+    private var envBuffer: GlMeshBuffer? = null
+    private var trackEmissiveBuffer: GlMeshBuffer? = null
+    private var skyDomeBuffer: GlMeshBuffer? = null
+    private var nitroFlameBuffer: GlMeshBuffer? = null
+    private var playerCarBundle: GlCarBundle? = null
+    private val rivalBundles = ArrayList<GlCarBundle>(3)
+
+    // Camera state
+    @Volatile var cameraMode: RaceCameraMode = RaceCameraMode.CHASE_DYNAMIC
+    @Volatile var isPaused: Boolean = false
+    @Volatile private var inputState: RaceInput = RaceInput()
+    @Volatile private var pendingNitroTrigger: Boolean = false
+    @Volatile private var pendingReset: Boolean = false
+
+    private var camPos = Vec3(0f, 18f, 40f)
+    private var camLook = Vec3(0f, 15f, 65f)
+    private var camFov = 54f
+    private var camYawSmoothed = 0f
+    private var hasInitializedCam = false
+
+    private var lastFrameNanos = 0L
+    private var elapsedTime = 0f
+    private var hudTimer = 0f
+    private var aspectRatio = 1.77f
+
+    fun updateInput(input: RaceInput) {
+        inputState = input
+    }
+
+    fun requestNitro() {
+        pendingNitroTrigger = true
+    }
+
+    fun requestRestart() {
+        pendingReset = true
+    }
+
+    fun cycleCameraMode(): RaceCameraMode {
+        val all = RaceCameraMode.entries
+        val next = all[(all.indexOf(cameraMode) + 1) % all.size]
+        cameraMode = next
+        return next
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        shader.compile()
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        val trackMeshes = TrackMeshGenerator.generate(track)
+        asphaltBuffer = GlMeshBuffer(trackMeshes.asphalt)
+        roadDetailsBuffer = GlMeshBuffer(trackMeshes.roadDetails)
+        envBuffer = GlMeshBuffer(trackMeshes.environment)
+        trackEmissiveBuffer = GlMeshBuffer(trackMeshes.emissives)
+        skyDomeBuffer = GlMeshBuffer(trackMeshes.skyDome)
+        nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
+
+        playerCarBundle = GlCarBundle(CarMeshGenerator.generate(playerBuild))
+        rivalBundles.clear()
+        for (rival in physics.rivals) {
+            val paint = SHOWROOM_PAINTS.firstOrNull { it.hex == rival.paintHex } ?: SHOWROOM_PAINTS[1]
+            val rBuild = CarBuildConfig(
+                carId = rival.carId,
+                paint = paint,
+                rimStyle = rival.carId.defaultRim,
+                spoilerStyle = SpoilerStyle.GT_WING
+            )
+            rivalBundles.add(GlCarBundle(CarMeshGenerator.generate(rBuild)))
+        }
+
+        lastFrameNanos = System.nanoTime()
+        hasInitializedCam = false
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        val safeH = if (height <= 0) 1 else height
+        aspectRatio = width.toFloat() / safeH.toFloat()
+        GLES20.glViewport(0, 0, width, safeH)
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        val now = System.nanoTime()
+        val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        lastFrameNanos = now
+
+        if (pendingReset) {
+            pendingReset = false
+            physics.reset()
+            hasInitializedCam = false
+        }
+
+        if (!isPaused) {
+            elapsedTime += dt
+            val nitroReq = pendingNitroTrigger
+            pendingNitroTrigger = false
+            physics.step(dt, inputState.copy(nitroRequested = nitroReq || inputState.nitroRequested))
+        }
+
+        updateCamera(dt)
+
+        Matrix.perspectiveM(projMatrix, 0, camFov, aspectRatio, 0.35f, 1450f)
+        Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, camLook.x, camLook.y, camLook.z, 0f, 1f, 0f)
+        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+
+        GLES20.glClearColor(0.11f, 0.13f, 0.20f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+
+        GLES20.glUseProgram(shader.programId)
+        uploadGoldenHourUniforms()
+
+        // 1. Seamless 360° Sunset Sky Dome centered on camera (no depth write, zero fog!)
+        GLES20.glDepthMask(false)
+        GLES20.glUniform1f(shader.uFogDensity, 0f)
+        GLES20.glUniform1f(shader.uRoadPass, 0f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, camPos.x, camPos.y - 28f, camPos.z)
+        uploadMatrices(modelMatrix)
+        skyDomeBuffer?.draw(shader)
+        GLES20.glDepthMask(true)
+
+        // 2. Interlagos Circuit (textured matte asphalt pass first, then kerbs/guardrails/terrain!)
+        GLES20.glUniform1f(shader.uFogDensity, 0.0011f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        uploadMatrices(modelMatrix)
+
+        GLES20.glUniform1f(shader.uRoadPass, 1f)
+        asphaltBuffer?.draw(shader)
+        GLES20.glUniform1f(shader.uRoadPass, 0f)
+
+        roadDetailsBuffer?.draw(shader)
+        envBuffer?.draw(shader)
+        trackEmissiveBuffer?.draw(shader)
+
+        // 3. Draw 3 AI Rival Cars
+        physics.rivals.forEachIndexed { idx, rival ->
+            val bundle = rivalBundles.getOrNull(idx) ?: return@forEachIndexed
+            drawCar(
+                bundle = bundle,
+                carId = rival.carId,
+                pos = rival.position,
+                groundY = rival.groundY,
+                roadPitchDeg = rival.roadPitchDeg,
+                roadBankDeg = rival.roadBankDeg,
+                yawDeg = rival.yawDeg,
+                pitchDeg = rival.pitchDeg,
+                rollDeg = rival.rollDeg,
+                steerDeg = 0f,
+                wheelSpinDeg = rival.wheelSpinDeg,
+                showNitro = false
+            )
+        }
+
+        // 4. Draw Player's Customized Car using interpolated render pose (zero stutter!)
+        playerCarBundle?.let { bundle ->
+            drawCar(
+                bundle = bundle,
+                carId = physics.playerCarId,
+                pos = physics.renderPosition,
+                groundY = physics.renderGroundY,
+                roadPitchDeg = physics.renderRoadPitchDeg,
+                roadBankDeg = physics.renderRoadBankDeg,
+                yawDeg = physics.renderYawDeg,
+                pitchDeg = physics.renderPitchDeg,
+                rollDeg = physics.renderRollDeg,
+                steerDeg = physics.steerVisualDeg,
+                wheelSpinDeg = physics.wheelSpinDeg,
+                showNitro = physics.nitroActive
+            )
+        }
+
+        hudTimer += dt
+        if (hudTimer >= 0.048f) {
+            hudTimer = 0f
+            val snap = physics.buildHudSnapshot(cameraMode)
+            onHudSnapshot(snap)
+            onAudioTick(snap, physics.shiftEventSeq, physics.collisionEventSeq, physics.lastCollisionIntensity)
+        }
+    }
+
+    private fun updateCamera(dt: Float) {
+        val targetPos = physics.renderPosition
+        val carYaw = physics.renderYawDeg
+        // Follow blended velocity direction when moving forward so the car visibly rotates/slides on its own wheels!
+        val speed = physics.speedMs
+        val targetYaw = if (speed > 7f && physics.forwardSpeedMs > 3.5f && cameraMode != RaceCameraMode.HOOD) {
+            val velYawDeg = Math.toDegrees(kotlin.math.atan2(physics.velX.toDouble(), physics.velZ.toDouble())).toFloat()
+            val blend = ((speed - 7f) / 28f).coerceIn(0f, 0.58f)
+            carYaw + wrapAngleDeg(velYawDeg - carYaw) * blend
+        } else {
+            carYaw
+        }
+
+        if (!hasInitializedCam) {
+            camYawSmoothed = targetYaw
+            hasInitializedCam = true
+        }
+        val diff = wrapAngleDeg(targetYaw - camYawSmoothed)
+        val yawFollowRate = if (cameraMode == RaceCameraMode.HOOD) 18.0 else 7.2
+        camYawSmoothed += diff * (1f - kotlin.math.exp(-dt * yawFollowRate)).toFloat()
+
+        val yawRad = camYawSmoothed * (PI.toFloat() / 180f)
+        val fwd = Vec3(sin(yawRad), 0f, cos(yawRad))
+        val nitroSurge = if (physics.nitroActive) 1.0f else 0.0f
+        val colShakeAmt = physics.collisionCameraShake
+        val shake = if ((physics.nitroActive || colShakeAmt > 0.01f) && !isPaused) {
+            Vec3(
+                sin(elapsedTime * 68f) * (0.032f * nitroSurge + 0.16f * colShakeAmt),
+                cos(elapsedTime * 52f) * (0.025f * nitroSurge + 0.11f * colShakeAmt),
+                0f
+            )
+        } else {
+            Vec3.ZERO
+        }
+
+        val slopeYOffset = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
+
+        val (desiredPos, desiredLook, desiredFov) = when (cameraMode) {
+            RaceCameraMode.CHASE_DYNAMIC -> Triple(
+                targetPos - fwd * (7.35f + nitroSurge * 0.55f) + Vec3(0f, 2.82f - slopeYOffset * 0.4f, 0f) + shake,
+                targetPos + fwd * 10.5f + Vec3(0f, 1.05f + slopeYOffset * 0.7f, 0f),
+                53f + (physics.speedMs * 0.12f) + (nitroSurge * 12f)
+            )
+            RaceCameraMode.CHASE_CLOSE -> Triple(
+                targetPos - fwd * (5.35f + nitroSurge * 0.4f) + Vec3(0f, 2.12f, 0f) + shake,
+                targetPos + fwd * 11.5f + Vec3(0f, 0.95f + slopeYOffset * 0.6f, 0f),
+                58f + (physics.speedMs * 0.11f) + (nitroSurge * 13f)
+            )
+            RaceCameraMode.HOOD -> Triple(
+                targetPos + fwd * 0.62f + Vec3(0f, 1.24f, 0f) + shake * 0.4f,
+                targetPos + fwd * 24f + Vec3(0f, 1.05f + slopeYOffset * 1.1f, 0f),
+                66f + (nitroSurge * 9f)
+            )
+            RaceCameraMode.HELI -> Triple(
+                targetPos - fwd * 12.8f + Vec3(0f, 11.4f, 0f),
+                targetPos + fwd * 6.5f + Vec3(0f, 0.6f, 0f),
+                50f + (nitroSurge * 8f)
+            )
+        }
+
+        val posDamp = (1f - kotlin.math.exp(-dt * (if (cameraMode == RaceCameraMode.HOOD) 28.0 else 15.0))).toFloat()
+        camPos = Vec3.lerp(camPos, desiredPos, posDamp)
+        camLook = Vec3.lerp(camLook, desiredLook, posDamp)
+        camFov += (desiredFov.coerceIn(48f, 78f) - camFov) * (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
+    }
+
+    private fun drawCar(
+        bundle: GlCarBundle,
+        carId: ShowroomCarId,
+        pos: Vec3,
+        groundY: Float,
+        roadPitchDeg: Float,
+        roadBankDeg: Float,
+        yawDeg: Float,
+        pitchDeg: Float,
+        rollDeg: Float,
+        steerDeg: Float,
+        wheelSpinDeg: Float,
+        showNitro: Boolean
+    ) {
+        val zFront = carId.wheelBase * 0.5f
+        val zRear = -carId.wheelBase * 0.5f
+        val trackX = carId.trackHalfWidth
+        val wheelY = carId.wheelRadius
+        val wheelOffsets = listOf(
+            Triple(trackX, zFront, steerDeg),
+            Triple(-trackX, zFront, steerDeg),
+            Triple(trackX, zRear, 0f),
+            Triple(-trackX, zRear, 0f)
+        )
+
+        // 1. REAL Stencil-Masked Planar Projected Car-Silhouette Shadow (exact roof, wing, mirrors & 4 wheels!)
+        // Road-plane root transform sitting cleanly at groundY beneath the car
+        Matrix.setIdentityM(shadowMatrix, 0)
+        Matrix.translateM(shadowMatrix, 0, pos.x, groundY + 0.048f, pos.z)
+        Matrix.rotateM(shadowMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(shadowMatrix, 0, roadPitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(shadowMatrix, 0, roadBankDeg, 0f, 0f, 1f)
+
+        // Build planar sun-projection skew in car-local frame (matches Lsun = 0.46, 0.80, 0.39)
+        val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
+        val cy = cos(yawRad); val sy = sin(yawRad)
+        val worldSunX = 0.46f; val worldSunY = 0.80f; val worldSunZ = 0.39f
+        val localSunX = worldSunX * cy - worldSunZ * sy
+        val localSunZ = worldSunX * sy + worldSunZ * cy
+        val sx = localSunX / worldSunY
+        val sz = localSunZ / worldSunY
+
+        Matrix.setIdentityM(shadowProjMatrix, 0)
+        shadowProjMatrix[4] = -sx   // x' = x - sx * y
+        shadowProjMatrix[5] = 0.0f  // flatten onto road tangent plane y' = 0
+        shadowProjMatrix[6] = -sz   // z' = z - sz * y
+
+        // Include dynamic suspension lift/squat/roll in the cast shadow!
+        val suspLift = (pos.y - groundY).coerceAtLeast(0.02f)
+        val suspPitch = pitchDeg - roadPitchDeg
+        val suspRoll = rollDeg - roadBankDeg
+        Matrix.setIdentityM(suspCarMatrix, 0)
+        Matrix.translateM(suspCarMatrix, 0, 0f, suspLift, 0f)
+        Matrix.rotateM(suspCarMatrix, 0, suspPitch, 1f, 0f, 0f)
+        Matrix.rotateM(suspCarMatrix, 0, suspRoll, 0f, 0f, 1f)
+
+        GLES20.glDepthMask(false)
+        GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
+        GLES20.glPolygonOffset(-2.0f, -2.0f)
+        GLES20.glUniform1f(shader.uShadowPass, 1f)
+
+        // Tight 4-tire contact AO patches right beneath the rubber
+        uploadMatrices(shadowMatrix)
+        bundle.shadow.draw(shader)
+
+        // Stencil-masked exact projected car silhouette (GL_INCR turns 0 -> 1 so overlaps NEVER double-darken!)
+        GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+        GLES20.glStencilMask(0xFF)
+        GLES20.glStencilFunc(GLES20.GL_EQUAL, 0, 0xFF)
+        GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_INCR)
+
+        // Project car body mesh
+        Matrix.multiplyMM(modelMatrix, 0, shadowMatrix, 0, shadowProjMatrix, 0)
+        Matrix.multiplyMM(shadowWheelMatrix, 0, modelMatrix, 0, suspCarMatrix, 0)
+        uploadMatrices(shadowWheelMatrix)
+        bundle.body.draw(shader)
+
+        // Project all 4 steering/spinning wheel meshes
+        for ((wx, wz, sDeg) in wheelOffsets) {
+            val isLeft = wx < 0f
+            System.arraycopy(shadowWheelMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+            if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
+            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+            uploadMatrices(modelMatrix)
+            bundle.wheel.draw(shader)
+        }
+
+        GLES20.glDisable(GLES20.GL_STENCIL_TEST)
+        GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)
+        GLES20.glUniform1f(shader.uShadowPass, 0f)
+        GLES20.glDepthMask(true)
+
+        // 2. Car chassis matrix (includes real dynamic suspension bounce, squat & cornering roll!)
+        Matrix.setIdentityM(baseCarMatrix, 0)
+        Matrix.translateM(baseCarMatrix, 0, pos.x, pos.y, pos.z)
+        Matrix.rotateM(baseCarMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(baseCarMatrix, 0, pitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(baseCarMatrix, 0, rollDeg, 0f, 0f, 1f)
+
+        uploadMatrices(baseCarMatrix)
+        bundle.body.draw(shader)
+
+        // 3. NFS-style glowing twin exhaust Nitro flames shooting straight backward along -Z
+        if (showNitro) {
+            val flicker = 0.85f + 0.35f * sin(elapsedTime * 75f)
+            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, 0f, 0.30f, -2.26f)
+            Matrix.scaleM(modelMatrix, 0, 1f, 1f, flicker)
+            uploadMatrices(modelMatrix)
+            nitroFlameBuffer?.draw(shader)
+        }
+
+        // 4. Four wheels + upright brake calipers
+        for ((wx, wz, sDeg) in wheelOffsets) {
+            val isLeft = wx < 0f
+            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+            if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
+            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+            val spinDir = if (isLeft) -wheelSpinDeg else wheelSpinDeg
+            Matrix.rotateM(modelMatrix, 0, spinDir, 1f, 0f, 0f)
+            uploadMatrices(modelMatrix)
+            bundle.wheel.draw(shader)
+
+            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+            if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
+            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+            uploadMatrices(modelMatrix)
+            bundle.caliper.draw(shader)
+        }
+    }
+
+    private fun buildNitroFlamesMesh() = MeshBuilder().apply {
+        val outerCyan = Color4.fromHex(0x22D3EE)
+        val coreWhite = Color4.fromHex(0xF0FCFF)
+        val emStrong = VertexMaterial(0f, 0.2f, emissive = 2.4f, clearCoat = 0f)
+        for (sign in listOf(-1f, 1f)) {
+            val ox = sign * 0.34f
+            addStrut(Vec3(ox, 0f, 0.04f), Vec3(ox, 0f, -1.35f), radius = 0.072f, sides = 6, color = outerCyan, material = emStrong)
+            addStrut(Vec3(ox, 0f, 0.04f), Vec3(ox, 0f, -0.78f), radius = 0.042f, sides = 6, color = coreWhite, material = emStrong)
+        }
+    }.build()
+
+    private fun uploadGoldenHourUniforms() {
+        val key = Color4.fromHex(0xFFE0B2)
+        val fill = Color4.fromHex(0x7DA7D9)
+        val rim = Color4.fromHex(0xFF7B2F)
+        val fog = Color4.fromHex(0xB56E52)
+
+        GLES20.glUniform3f(shader.uCameraPos, camPos.x, camPos.y, camPos.z)
+        GLES20.glUniform4f(shader.uKeyColor, key.r, key.g, key.b, 1.38f)
+        GLES20.glUniform4f(shader.uFillColor, fill.r, fill.g, fill.b, 0.62f)
+        GLES20.glUniform4f(shader.uRimColor, rim.r, rim.g, rim.b, 0.92f)
+        GLES20.glUniform3f(shader.uFogColor, fog.r, fog.g, fog.b)
+        GLES20.glUniform1f(shader.uFogDensity, 0.0011f)
+        GLES20.glUniform1f(shader.uAmbientStrength, 0.28f)
+        GLES20.glUniform1f(shader.uReflectionPass, 0f)
+        GLES20.glUniform1f(shader.uShadowPass, 0f)
+        GLES20.glUniform1f(shader.uRoadPass, 0f)
+        GLES20.glUniform1f(shader.uTime, elapsedTime)
+        GLES20.glUniform1f(shader.uRevIntensity, if (physics.nitroActive) 0.9f else 0f)
+    }
+
+    private fun uploadMatrices(model: FloatArray) {
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, model, 0)
+        GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, model, 0)
+
+        normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
+        normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
+        normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
+        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+    }
+
+    private fun wrapAngleDeg(deg: Float): Float {
+        var a = deg % 360f
+        if (a > 180f) a -= 360f
+        if (a < -180f) a += 360f
+        return a
+    }
+}
