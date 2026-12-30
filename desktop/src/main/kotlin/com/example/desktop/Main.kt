@@ -385,13 +385,15 @@ fun main() {
                     isPressed(window, GLFW.GLFW_KEY_N)
 
                 val steer = (if (right) 1f else 0f) - (if (left) 1f else 0f)
-                val brake = if (down || space) 1f else 0f
+                val brake = if (down) 1f else 0f
+                val handbrake = if (space) 1f else 0f
                 val throttle = if (up) 1f else 0f
                 renderer.updateInput(
                     RaceInput(
                         steer = steer,
                         throttle = throttle,
                         brake = brake,
+                        handbrake = handbrake,
                         autoThrottle = false,
                         nitroHeld = nitro,
                         nitroHoldControl = true,

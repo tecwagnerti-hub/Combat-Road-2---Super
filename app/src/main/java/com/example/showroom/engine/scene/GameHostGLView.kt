@@ -110,6 +110,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var gamepadL2Btn = false
     private var gamepadR2Btn = false
     private var gamepadNitroHeld = false
+    private var gamepadHandbrakeHeld = false
     private var gamepadStickUpHeld = false
     private var gamepadStickDownHeld = false
     private var gamepadHatUpHeld = false
@@ -199,6 +200,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         gamepadL2Btn = false
         gamepadR2Btn = false
         gamepadNitroHeld = false
+        gamepadHandbrakeHeld = false
         gamepadStickUpHeld = false
         gamepadStickDownHeld = false
         gamepadHatUpHeld = false
@@ -658,13 +660,13 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 pushInput()
                 return true
             }
-            // Joystick B = hold Nitro while pressed (release stops) / Back-Cancel in pause & finish
+            // Joystick B = Handbrake (smooth drift!) / Back-Cancel in pause & finish
             KeyEvent.KEYCODE_BUTTON_B -> {
                 activeSource = ActiveInputSource.GAMEPAD
                 if (inMenuState) {
                     if (!isRepeat) backCallback?.invoke()
                 } else {
-                    gamepadNitroHeld = true
+                    gamepadHandbrakeHeld = true
                     pushInput()
                 }
                 return true
@@ -705,12 +707,11 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 if (!isRepeat) rr.cycleCameraMode()
                 return true
             }
-            // Joystick R1 = cycle locked target
+            // Joystick R1 = hold Nitro while pressed (release stops)
             KeyEvent.KEYCODE_BUTTON_R1 -> {
                 activeSource = ActiveInputSource.GAMEPAD
-                if (!isRepeat && isCombatMode) {
-                    cycleLockedTarget()
-                }
+                gamepadNitroHeld = true
+                pushInput()
                 return true
             }
             // Joystick L2 = brake
@@ -790,6 +791,11 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         if (!isRaceSceneActive) return false
         when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_B -> {
+                gamepadHandbrakeHeld = false
+                pushInput()
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_R1 -> {
                 gamepadNitroHeld = false
                 pushInput()
                 return true
@@ -877,8 +883,9 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
             if (gamepadL2Btn || keyBrake || hudBrakeHeld) 1f else 0f
         )
 
+        val handbrake = if (gamepadHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f
+
         val nitroHeld = gamepadNitroHeld || hudNitroHeld ||
-            pressedKeys.contains(KeyEvent.KEYCODE_SPACE) ||
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_LEFT) ||
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_RIGHT) ||
             pressedKeys.contains(KeyEvent.KEYCODE_N)
@@ -888,6 +895,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 steer = steer,
                 throttle = manualThrottle,
                 brake = brake,
+                handbrake = handbrake,
                 autoThrottle = autoThrottleEnabled,
                 nitroHeld = nitroHeld,
                 nitroHoldControl = true,

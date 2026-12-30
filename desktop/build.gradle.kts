@@ -48,6 +48,7 @@ sourceSets {
             // Shared track, physics & Combat Road engine
             "com/example/showroom/engine/race/InterlagosTrack.kt",
             "com/example/showroom/engine/race/TrackMeshGenerator.kt",
+            "com/example/showroom/engine/race/RaceAiController.kt",
             "com/example/showroom/engine/race/RacePhysicsEngine.kt",
             "com/example/showroom/engine/race/CombatModels.kt",
             "com/example/showroom/engine/race/CombatEngine.kt",

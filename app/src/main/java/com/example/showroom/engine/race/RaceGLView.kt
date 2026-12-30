@@ -129,6 +129,7 @@ class RaceGLView(
     private var gamepadL2Btn = false
     private var gamepadR2Btn = false
     private var gamepadNitroHeld = false
+    private var gamepadHandbrakeHeld = false
     private var gamepadStickUpHeld = false
     private var gamepadStickDownHeld = false
     private var gamepadHatUpHeld = false
@@ -386,7 +387,7 @@ class RaceGLView(
                 if (inMenuState) {
                     if (!isRepeat) onBack?.invoke()
                 } else {
-                    gamepadNitroHeld = true
+                    gamepadHandbrakeHeld = true
                     pushInput()
                 }
                 return true
@@ -425,9 +426,8 @@ class RaceGLView(
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
                 activeSource = ActiveInputSource.GAMEPAD
-                if (!isRepeat && isCombatMode) {
-                    cycleLockedTarget()
-                }
+                gamepadNitroHeld = true
+                pushInput()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L2 -> {
@@ -504,6 +504,11 @@ class RaceGLView(
     fun handleRaceKeyUp(keyCode: Int): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_B -> {
+                gamepadHandbrakeHeld = false
+                pushInput()
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_R1 -> {
                 gamepadNitroHeld = false
                 pushInput()
                 return true
@@ -589,8 +594,9 @@ class RaceGLView(
             if (gamepadL2Btn || keyBrake || hudBrakeHeld) 1f else 0f
         )
 
+        val handbrake = if (gamepadHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f
+
         val nitroHeld = gamepadNitroHeld || hudNitroHeld ||
-            pressedKeys.contains(KeyEvent.KEYCODE_SPACE) ||
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_LEFT) ||
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_RIGHT) ||
             pressedKeys.contains(KeyEvent.KEYCODE_N)
@@ -600,6 +606,7 @@ class RaceGLView(
                 steer = steer,
                 throttle = manualThrottle,
                 brake = brake,
+                handbrake = handbrake,
                 autoThrottle = autoThrottleEnabled,
                 nitroHeld = nitroHeld,
                 nitroHoldControl = true,

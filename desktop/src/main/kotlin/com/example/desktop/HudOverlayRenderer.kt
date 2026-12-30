@@ -141,7 +141,7 @@ class HudOverlayRenderer {
         // Top-right Controls hint & mode
         fillRect(w - 290f, 18f, 270f, 82f, 0.05f, 0.07f, 0.11f, 0.76f)
         drawText(if (hud.isCombatMode) "COMBAT ROAD" else "CORRIDA", w - 274f, 28f, 1.45f, 0.22f, 0.85f, 1.0f, 1.0f)
-        drawText("WASD/SETAS  SHIFT:NITRO", w - 274f, 52f, 1.1f, 0.84f, 0.90f, 0.98f, 0.92f)
+        drawText("WASD SPACE:DRIFT SHIFT:NITRO", w - 278f, 52f, 1.0f, 0.84f, 0.90f, 0.98f, 0.92f)
         if (hud.isCombatMode) {
             drawText("Q/E:ITEM  F:FRENTE  G:TRAS", w - 274f, 70f, 1.1f, 1.0f, 0.66f, 0.22f, 0.95f)
         } else {
