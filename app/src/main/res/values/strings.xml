@@ -71,4 +71,22 @@
     <string name="cd_next_car">Próximo carro</string>
     <string name="cd_pause_race">Pausar corrida</string>
     <string name="cd_switch_camera">Trocar câmera da corrida</string>
+    <string name="update_title">ATUALIZAÇÃO DISPONÍVEL</string>
+    <string name="update_subtitle">Nova versão encontrada no GitHub</string>
+    <string name="update_version_compare">Atual: v%1$s (Build %2$d) → Nova: v%3$s (Build %4$d)</string>
+    <string name="update_action_now">ATUALIZAR</string>
+    <string name="update_action_ignore">IGNORAR</string>
+    <string name="update_action_cancel">CANCELAR</string>
+    <string name="update_action_retry">TENTAR NOVAMENTE</string>
+    <string name="update_action_close">FECHAR</string>
+    <string name="update_action_install">INSTALAR AGORA</string>
+    <string name="update_action_permission">PERMITIR</string>
+    <string name="update_downloading_title">BAIXANDO ATUALIZAÇÃO…</string>
+    <string name="update_ready_title">PRONTA PARA INSTALAR</string>
+    <string name="update_ready_message">O pacote foi baixado. Toque em INSTALAR AGORA para atualizar sem perder seus dados.</string>
+    <string name="update_permission_title">PERMITIR INSTALAÇÃO</string>
+    <string name="update_permission_message">Ative \"Instalar apps desconhecidos\" para o Apex Garage concluir a atualização automaticamente.</string>
+    <string name="update_error_title">FALHA NA ATUALIZAÇÃO</string>
+    <string name="update_error_download">Não foi possível baixar o APK agora. Verifique sua conexão.</string>
+    <string name="update_error_installer">Não foi possível abrir o instalador do Android.</string>
 </resources>
