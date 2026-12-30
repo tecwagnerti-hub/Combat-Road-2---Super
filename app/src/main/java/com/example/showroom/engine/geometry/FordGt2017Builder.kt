@@ -61,15 +61,15 @@ object FordGt2017Builder {
         val rWheel = car.wheelRadius      // 0.36
         val trackX = car.trackHalfWidth   // 0.98
 
-        // 1. Sculpted 15-station teardrop fuselage (dramatically pinched rear waist for flying buttresses!)
+        // 1. Sculpted 15-station teardrop fuselage with Catmull-Rom smoothing & raised front fender crown
         val stations = listOf(
-            Station(2.36f, 0.15f, 0.50f, 0.21f, 0.64f, 0.27f, 0.72f, 0.34f, 0.72f, 0.38f, 0.52f, 0.38f),
-            Station(2.20f, 0.14f, 0.72f, 0.23f, 0.84f, 0.32f, 0.91f, 0.45f, 0.90f, 0.46f, 0.64f, 0.43f),
-            Station(1.90f, 0.14f, 0.84f, 0.29f, 0.96f, 0.43f, 1.00f, 0.60f, 0.96f, 0.56f, 0.65f, 0.52f),
-            Station(1.58f, 0.15f, 0.84f, 0.38f, 0.97f, 0.54f, 1.03f, 0.69f, 0.99f, 0.64f, 0.66f, 0.59f),
-            Station(zFront, 0.15f, 0.76f, 0.45f, 0.92f, 0.59f, 1.04f, 0.72f, 1.00f, 0.67f, 0.67f, 0.63f),
-            Station(1.02f, 0.14f, 0.86f, 0.32f, 0.95f, 0.47f, 1.00f, 0.71f, 0.96f, 0.70f, 0.66f, 0.69f),
-            Station(0.64f, 0.13f, 0.88f, 0.24f, 0.92f, 0.39f, 0.92f, 0.69f, 0.88f, 0.72f, 0.64f, 0.72f),
+            Station(2.36f, 0.15f, 0.50f, 0.21f, 0.64f, 0.27f, 0.72f, 0.345f, 0.72f, 0.38f, 0.52f, 0.38f),
+            Station(2.20f, 0.14f, 0.72f, 0.23f, 0.84f, 0.32f, 0.91f, 0.455f, 0.90f, 0.46f, 0.64f, 0.43f),
+            Station(1.90f, 0.14f, 0.84f, 0.29f, 0.96f, 0.43f, 1.00f, 0.605f, 0.97f, 0.56f, 0.65f, 0.52f),
+            Station(1.58f, 0.15f, 0.84f, 0.38f, 0.97f, 0.54f, 1.03f, 0.715f, 1.00f, 0.64f, 0.66f, 0.59f),
+            Station(zFront, 0.15f, 0.76f, 0.45f, 0.92f, 0.60f, 1.05f, 0.758f, 1.02f, 0.68f, 0.67f, 0.63f),
+            Station(1.02f, 0.14f, 0.86f, 0.32f, 0.95f, 0.48f, 1.01f, 0.728f, 0.97f, 0.70f, 0.66f, 0.69f),
+            Station(0.64f, 0.13f, 0.88f, 0.24f, 0.92f, 0.39f, 0.92f, 0.695f, 0.88f, 0.72f, 0.64f, 0.72f),
             Station(0.16f, 0.13f, 0.86f, 0.24f, 0.88f, 0.39f, 0.86f, 0.68f, 0.82f, 0.73f, 0.60f, 0.73f),
             // Narrow teardrop fuselage through the rear mid-engine bay (creates genuine air gap under buttresses!)
             Station(-0.34f, 0.14f, 0.74f, 0.25f, 0.75f, 0.40f, 0.72f, 0.68f, 0.68f, 0.74f, 0.52f, 0.74f),
@@ -81,7 +81,20 @@ object FordGt2017Builder {
             Station(-2.34f, 0.32f, 0.62f, 0.40f, 0.72f, 0.49f, 0.75f, 0.62f, 0.73f, 0.66f, 0.49f, 0.66f)
         )
 
-        val rings = stations.map { st ->
+        val smoothedStations = ArrayList<Station>()
+        val subDivs = 4
+        for (i in 0 until stations.size - 1) {
+            val s0 = stations[(i - 1).coerceAtLeast(0)]
+            val s1 = stations[i]
+            val s2 = stations[i + 1]
+            val s3 = stations[(i + 2).coerceAtMost(stations.lastIndex)]
+            for (k in 0 until subDivs) {
+                smoothedStations.add(interpStation(s0, s1, s2, s3, k.toFloat() / subDivs))
+            }
+        }
+        smoothedStations.add(stations.last())
+
+        val rings = smoothedStations.map { st ->
             listOf(
                 Vec3(0f, st.bottomY, st.z),
                 Vec3(st.hwBottom, st.bottomY, st.z),
@@ -177,10 +190,10 @@ object FordGt2017Builder {
             )
         }
 
-        // 3. Smooth 24-segment flared wheel arches clamped safely beneath fender crown
+        // 3. Ultra-smooth 40-segment flush OEM stamped wheel lips
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX - 0.01f), rWheel, zFront, rWheel + 0.020f, rWheel + 0.056f, 0.095f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.69f)
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zRear, rWheel + 0.020f, rWheel + 0.062f, 0.11f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
         }
 
         // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
@@ -345,20 +358,25 @@ object FordGt2017Builder {
                 )
             }
         }
-        // Thin sculpted A-pillars & single clean windshield wiper
+        // Smooth flush-lofted continuous A-pillar -> roof arch & single clean windshield wiper
         for (sign in listOf(-1f, 1f)) {
-            mb.addStrut(
-                Vec3(sign * 0.72f, 0.69f, 0.96f),
-                Vec3(sign * 0.52f, 1.05f, 0.36f),
-                radius = 0.025f, sides = 6, color = paint, material = paintMat
-            )
-            mb.addStrut(
-                Vec3(sign * 0.52f, 1.05f, 0.36f),
-                Vec3(sign * 0.48f, 1.09f, -0.28f),
-                radius = 0.024f, sides = 6, color = paint, material = paintMat
+            CarDetailAssembly.buildFlushPillar(
+                mb = mb,
+                sideSign = sign,
+                spinePoints = listOf(
+                    Vec3(sign * 0.70f, 0.68f, 0.97f),
+                    Vec3(sign * 0.60f, 0.88f, 0.68f),
+                    Vec3(sign * 0.52f, 1.045f, 0.36f),
+                    Vec3(sign * 0.49f, 1.095f, 0.08f),
+                    Vec3(sign * 0.48f, 1.088f, -0.28f)
+                ),
+                widths = listOf(0.052f, 0.044f, 0.040f, 0.038f, 0.044f),
+                thicknesses = listOf(0.032f, 0.028f, 0.026f, 0.025f, 0.028f),
+                color = paint,
+                material = paintMat
             )
         }
-        mb.addStrut(Vec3(0.08f, 0.71f, 0.95f), Vec3(-0.18f, 0.86f, 0.72f), 0.010f, 4, darkTrim, VertexMaterial.DARK_PLASTIC)
+        mb.addStrut(Vec3(0.08f, 0.71f, 0.95f), Vec3(-0.18f, 0.86f, 0.72f), 0.008f, 4, darkTrim, VertexMaterial.DARK_PLASTIC)
 
         // 8. ICONIC HOLLOW FLYING BUTTRESSES (real air tunnel bridging roof to rear fenders!)
         for (sign in listOf(-1f, 1f)) {
@@ -406,16 +424,16 @@ object FordGt2017Builder {
             )
         }
 
-        // 9. Ultra-flush recessed multi-projector teardrop headlights aligned to Ford GT nose slope
+        // 9. Ultra-flush recessed multi-projector teardrop headlights seated cleanly ON the Ford GT nose slope
         for (sign in listOf(-1f, 1f)) {
             CarDetailAssembly.buildSculptedHeadlight(
                 mb = mb,
                 sideSign = sign,
-                center = Vec3(sign * 0.68f, 0.54f, 1.92f),
+                center = Vec3(sign * 0.68f, 0.588f, 1.92f),
                 halfW = 0.135f,
                 halfH = 0.024f,
-                halfD = 0.095f,
-                rotX = 0.36f,
+                halfD = 0.092f,
+                rotX = 0.34f,
                 rotY = sign * -0.18f,
                 projectorCount = 3,
                 drlStyle = CarDetailAssembly.HeadlightDrlStyle.STACKED_BLADE,
@@ -495,23 +513,52 @@ object FordGt2017Builder {
                         Vec3(lo, wy - 0.005f, wz - 0.13f),
                         stripeCol, stripeMat
                     )
-                    // Slim dark hydraulic twin wing pylons
+                    // Deeply seated hydraulic twin wing pylons + subtle aero endplates
                     mb.addExtrudedYZ(
-                        polygonYZ = listOf(0.68f to -2.02f, wy to -2.08f, wy to -2.20f, 0.68f to -2.14f),
-                        x0 = sign * 0.24f - 0.016f, x1 = sign * 0.24f + 0.016f,
+                        polygonYZ = listOf(0.63f to -2.02f, (wy + 0.008f) to -2.08f, (wy + 0.008f) to -2.20f, 0.63f to -2.14f),
+                        x0 = sign * 0.24f - 0.017f, x1 = sign * 0.24f + 0.017f,
                         color = darkTrim, material = VertexMaterial.DARK_PLASTIC
+                    )
+                    mb.addExtrudedYZ(
+                        polygonYZ = listOf((wy - 0.048f) to -2.01f, (wy + 0.055f) to -2.03f, (wy + 0.048f) to -2.27f, (wy - 0.042f) to -2.24f),
+                        x0 = sign * 0.78f - 0.010f, x1 = sign * 0.78f + 0.010f,
+                        color = carbon, material = VertexMaterial.CARBON_FIBER
                     )
                 }
             }
             SpoilerStyle.DUCKTAIL -> {
                 mb.addChamferedPrism(
-                    Vec3(0f, 0.74f, -2.22f), 0.66f, 0.036f, 0.10f, 0.016f,
+                    Vec3(0f, 0.71f, -2.22f), 0.66f, 0.052f, 0.11f, 0.016f,
                     paint, paintMat, taperTopX = 0.90f, taperTopZ = 0.70f, rotX = -0.34f
                 )
             }
             SpoilerStyle.CLEAN_LIP -> {
-                // Retracted active aero flush lip!
+                mb.addChamferedPrism(
+                    Vec3(0f, 0.692f, -2.24f), 0.64f, 0.022f, 0.054f, 0.007f,
+                    carbon, VertexMaterial.CARBON_FIBER, rotX = -0.24f
+                )
             }
         }
     }
+
+    private fun catmull(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
+        val t2 = t * t
+        val t3 = t2 * t
+        return 0.5f * ((2f * p1) + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
+    }
+
+    private fun interpStation(s0: Station, s1: Station, s2: Station, s3: Station, t: Float) = Station(
+        z = catmull(s0.z, s1.z, s2.z, s3.z, t),
+        bottomY = catmull(s0.bottomY, s1.bottomY, s2.bottomY, s3.bottomY, t),
+        hwBottom = catmull(s0.hwBottom, s1.hwBottom, s2.hwBottom, s3.hwBottom, t),
+        sillY = catmull(s0.sillY, s1.sillY, s2.sillY, s3.sillY, t),
+        hwSill = catmull(s0.hwSill, s1.hwSill, s2.hwSill, s3.hwSill, t),
+        midY = catmull(s0.midY, s1.midY, s2.midY, s3.midY, t),
+        hwMid = catmull(s0.hwMid, s1.hwMid, s2.hwMid, s3.hwMid, t),
+        fenderY = catmull(s0.fenderY, s1.fenderY, s2.fenderY, s3.fenderY, t),
+        hwFender = catmull(s0.hwFender, s1.hwFender, s2.hwFender, s3.hwFender, t),
+        hoodEdgeY = catmull(s0.hoodEdgeY, s1.hoodEdgeY, s2.hoodEdgeY, s3.hoodEdgeY, t),
+        hwHood = catmull(s0.hwHood, s1.hwHood, s2.hwHood, s3.hwHood, t),
+        centerY = catmull(s0.centerY, s1.centerY, s2.centerY, s3.centerY, t)
+    )
 }

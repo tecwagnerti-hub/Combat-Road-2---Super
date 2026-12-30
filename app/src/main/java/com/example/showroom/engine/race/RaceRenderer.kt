@@ -18,6 +18,7 @@ import com.example.showroom.engine.model.SpoilerStyle
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -100,6 +101,10 @@ class RaceRenderer(
     private var camLook = Vec3(0f, 15f, 65f)
     private var camFov = 54f
     private var camYawSmoothed = 0f
+    private var camDistSmoothed = 6.95f
+    private var camHeightSmoothed = 2.68f
+    private var camSlopeSmoothed = 0f
+    private var camDtSmoothed = 1f / 60f
     private var hasInitializedCam = false
 
     private var lastFrameNanos = 0L
@@ -169,8 +174,11 @@ class RaceRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
-        val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.002f, 0.045f)
         lastFrameNanos = now
+        // Smooth frame-time micro-jitter so physics & camera advance fluidly on every refresh rate
+        camDtSmoothed += (rawDt - camDtSmoothed) * 0.25f
+        val dt = camDtSmoothed.coerceIn(0.004f, 0.040f)
 
         if (pendingReset) {
             pendingReset = false
@@ -276,67 +284,89 @@ class RaceRenderer(
     private fun updateCamera(dt: Float) {
         val targetPos = physics.renderPosition
         val carYaw = physics.renderYawDeg
-        // Follow blended velocity direction when moving forward so the car visibly rotates/slides on its own wheels!
+        // NFS / Blur style chase camera: stays locked onto chassis heading with gentle drift swing
+        // and ZERO world-space lag along the forward axis (eliminates forward/back jitter completely!).
         val speed = physics.speedMs
-        val targetYaw = if (speed > 7f && physics.forwardSpeedMs > 3.5f && cameraMode != RaceCameraMode.HOOD) {
-            val velYawDeg = Math.toDegrees(kotlin.math.atan2(physics.velX.toDouble(), physics.velZ.toDouble())).toFloat()
-            val blend = ((speed - 7f) / 28f).coerceIn(0f, 0.58f)
-            carYaw + wrapAngleDeg(velYawDeg - carYaw) * blend
+        val targetYaw = if (speed > 10f && physics.forwardSpeedMs > 5f && cameraMode != RaceCameraMode.HOOD) {
+            val velYawDeg = Math.toDegrees(atan2(physics.velX.toDouble(), physics.velZ.toDouble())).toFloat()
+            val driftSwing = ((abs(physics.slipAngleDeg) - 8f) / 24f).coerceIn(0f, 1f) * 0.22f
+            carYaw + wrapAngleDeg(velYawDeg - carYaw) * driftSwing
         } else {
             carYaw
         }
 
-        if (!hasInitializedCam) {
-            camYawSmoothed = targetYaw
-            hasInitializedCam = true
-        }
-        val diff = wrapAngleDeg(targetYaw - camYawSmoothed)
-        val yawFollowRate = if (cameraMode == RaceCameraMode.HOOD) 18.0 else 7.2
-        camYawSmoothed += diff * (1f - kotlin.math.exp(-dt * yawFollowRate)).toFloat()
-
-        val yawRad = camYawSmoothed * (PI.toFloat() / 180f)
-        val fwd = Vec3(sin(yawRad), 0f, cos(yawRad))
         val nitroSurge = if (physics.nitroActive) 1.0f else 0.0f
         val colShakeAmt = physics.collisionCameraShake
         val shake = if ((physics.nitroActive || colShakeAmt > 0.01f) && !isPaused) {
             Vec3(
-                sin(elapsedTime * 68f) * (0.032f * nitroSurge + 0.16f * colShakeAmt),
-                cos(elapsedTime * 52f) * (0.025f * nitroSurge + 0.11f * colShakeAmt),
+                sin(elapsedTime * 68f) * (0.025f * nitroSurge + 0.12f * colShakeAmt),
+                cos(elapsedTime * 52f) * (0.020f * nitroSurge + 0.08f * colShakeAmt),
                 0f
             )
         } else {
             Vec3.ZERO
         }
 
-        val slopeYOffset = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
-
-        val (desiredPos, desiredLook, desiredFov) = when (cameraMode) {
-            RaceCameraMode.CHASE_DYNAMIC -> Triple(
-                targetPos - fwd * (7.35f + nitroSurge * 0.55f) + Vec3(0f, 2.82f - slopeYOffset * 0.4f, 0f) + shake,
-                targetPos + fwd * 10.5f + Vec3(0f, 1.05f + slopeYOffset * 0.7f, 0f),
-                53f + (physics.speedMs * 0.12f) + (nitroSurge * 12f)
+        val targetSlope = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
+        val (targetDist, targetHeight, targetLookDist, targetLookY, desiredFov) = when (cameraMode) {
+            RaceCameraMode.CHASE_DYNAMIC -> floatArrayOf(
+                6.85f + nitroSurge * 0.55f + (speed * 0.008f).coerceAtMost(0.65f),
+                2.64f,
+                12.5f,
+                1.08f,
+                52f + (speed * 0.14f) + (nitroSurge * 10f)
             )
-            RaceCameraMode.CHASE_CLOSE -> Triple(
-                targetPos - fwd * (5.35f + nitroSurge * 0.4f) + Vec3(0f, 2.12f, 0f) + shake,
-                targetPos + fwd * 11.5f + Vec3(0f, 0.95f + slopeYOffset * 0.6f, 0f),
-                58f + (physics.speedMs * 0.11f) + (nitroSurge * 13f)
+            RaceCameraMode.CHASE_CLOSE -> floatArrayOf(
+                5.15f + nitroSurge * 0.35f,
+                2.04f,
+                13.0f,
+                0.96f,
+                57f + (speed * 0.13f) + (nitroSurge * 11f)
             )
-            RaceCameraMode.HOOD -> Triple(
-                targetPos + fwd * 0.62f + Vec3(0f, 1.24f, 0f) + shake * 0.4f,
-                targetPos + fwd * 24f + Vec3(0f, 1.05f + slopeYOffset * 1.1f, 0f),
+            RaceCameraMode.HOOD -> floatArrayOf(
+                -0.62f,
+                1.24f,
+                24.0f,
+                1.05f,
                 66f + (nitroSurge * 9f)
             )
-            RaceCameraMode.HELI -> Triple(
-                targetPos - fwd * 12.8f + Vec3(0f, 11.4f, 0f),
-                targetPos + fwd * 6.5f + Vec3(0f, 0.6f, 0f),
-                50f + (nitroSurge * 8f)
+            RaceCameraMode.HELI -> floatArrayOf(
+                12.6f,
+                11.2f,
+                6.5f,
+                0.6f,
+                50f + (nitroSurge * 7f)
             )
         }
 
-        val posDamp = (1f - kotlin.math.exp(-dt * (if (cameraMode == RaceCameraMode.HOOD) 28.0 else 15.0))).toFloat()
-        camPos = Vec3.lerp(camPos, desiredPos, posDamp)
-        camLook = Vec3.lerp(camLook, desiredLook, posDamp)
-        camFov += (desiredFov.coerceIn(48f, 78f) - camFov) * (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
+        if (!hasInitializedCam) {
+            camYawSmoothed = targetYaw
+            camDistSmoothed = targetDist
+            camHeightSmoothed = targetHeight
+            camSlopeSmoothed = targetSlope
+            camFov = desiredFov
+            hasInitializedCam = true
+        } else {
+            val yawDiff = wrapAngleDeg(targetYaw - camYawSmoothed)
+            val yawFollowRate = when (cameraMode) {
+                RaceCameraMode.HOOD -> 26.0
+                RaceCameraMode.HELI -> 7.5
+                else -> 14.0 // Firm crisp follow — car turns immediately on screen!
+            }
+            camYawSmoothed += yawDiff * (1f - kotlin.math.exp(-dt * yawFollowRate)).toFloat()
+            val relDamp = (1f - kotlin.math.exp(-dt * 10.0)).toFloat()
+            camDistSmoothed += (targetDist - camDistSmoothed) * relDamp
+            camHeightSmoothed += (targetHeight - camHeightSmoothed) * relDamp
+            camSlopeSmoothed += (targetSlope - camSlopeSmoothed) * relDamp
+            camFov += (desiredFov.coerceIn(48f, 76f) - camFov) * (1f - kotlin.math.exp(-dt * 8.0)).toFloat()
+        }
+
+        val yawRad = camYawSmoothed * (PI.toFloat() / 180f)
+        val fwd = Vec3(sin(yawRad), 0f, cos(yawRad))
+        // Directly anchored in car-relative coordinates -> 100% stutter-free forward motion!
+        val hOffset = if (cameraMode == RaceCameraMode.CHASE_DYNAMIC) -camSlopeSmoothed * 0.35f else 0f
+        camPos = targetPos - fwd * camDistSmoothed + Vec3(0f, camHeightSmoothed + hOffset, 0f) + shake
+        camLook = targetPos + fwd * targetLookDist + Vec3(0f, targetLookY + camSlopeSmoothed * 0.72f, 0f)
     }
 
     private fun drawCar(

@@ -58,30 +58,43 @@ object AventadorSvjBuilder {
         val rWheel = car.wheelRadius      // 0.368
         val trackX = car.trackHalfWidth   // 1.01
 
-        // 1. Ultra-sharp 15-station angular wedge silhouette (low wide SVJ stance!)
-        val stations = listOf(
-            Station(2.40f, 0.14f, 0.56f, 0.21f, 0.72f, 0.28f, 0.80f, 0.35f, 0.79f, 0.38f, 0.60f, 0.36f),
-            Station(2.22f, 0.14f, 0.78f, 0.24f, 0.90f, 0.33f, 0.96f, 0.45f, 0.94f, 0.47f, 0.70f, 0.44f),
-            Station(1.92f, 0.14f, 0.88f, 0.30f, 0.98f, 0.43f, 1.02f, 0.57f, 0.99f, 0.58f, 0.72f, 0.56f),
-            Station(1.60f, 0.15f, 0.86f, 0.38f, 0.98f, 0.53f, 1.05f, 0.66f, 1.02f, 0.66f, 0.73f, 0.64f),
-            Station(zFront, 0.15f, 0.78f, 0.45f, 0.94f, 0.59f, 1.06f, 0.71f, 1.03f, 0.70f, 0.74f, 0.68f),
-            Station(0.98f, 0.14f, 0.88f, 0.32f, 0.96f, 0.47f, 1.02f, 0.71f, 0.99f, 0.73f, 0.73f, 0.72f),
-            Station(0.56f, 0.13f, 0.91f, 0.26f, 0.96f, 0.42f, 0.95f, 0.71f, 0.92f, 0.75f, 0.73f, 0.75f),
+        // 1. Sculpted 15-station angular wedge silhouette with raised smooth front fender crown (matches real Aventador photo!)
+        val rawStations = listOf(
+            Station(2.40f, 0.14f, 0.56f, 0.21f, 0.72f, 0.28f, 0.80f, 0.355f, 0.79f, 0.38f, 0.60f, 0.36f),
+            Station(2.22f, 0.14f, 0.78f, 0.24f, 0.90f, 0.33f, 0.96f, 0.460f, 0.94f, 0.47f, 0.70f, 0.44f),
+            Station(1.92f, 0.14f, 0.88f, 0.30f, 0.98f, 0.44f, 1.02f, 0.585f, 1.00f, 0.58f, 0.72f, 0.56f),
+            Station(1.62f, 0.15f, 0.86f, 0.38f, 0.98f, 0.54f, 1.05f, 0.695f, 1.04f, 0.66f, 0.73f, 0.64f),
+            Station(zFront, 0.15f, 0.78f, 0.45f, 0.94f, 0.61f, 1.07f, 0.768f, 1.05f, 0.71f, 0.74f, 0.68f),
+            Station(0.98f, 0.14f, 0.88f, 0.32f, 0.96f, 0.49f, 1.03f, 0.735f, 1.01f, 0.73f, 0.73f, 0.72f),
+            Station(0.56f, 0.13f, 0.91f, 0.26f, 0.96f, 0.42f, 0.95f, 0.715f, 0.93f, 0.75f, 0.73f, 0.75f),
             Station(0.06f, 0.13f, 0.92f, 0.25f, 0.95f, 0.41f, 0.93f, 0.72f, 0.92f, 0.78f, 0.74f, 0.78f),
             Station(-0.46f, 0.13f, 0.94f, 0.28f, 1.00f, 0.46f, 1.04f, 0.77f, 1.03f, 0.82f, 0.77f, 0.82f),
-            Station(-0.96f, 0.14f, 0.96f, 0.35f, 1.04f, 0.53f, 1.10f, 0.83f, 1.08f, 0.86f, 0.78f, 0.85f),
-            Station(zRear, 0.15f, 0.82f, 0.47f, 0.96f, 0.63f, 1.11f, 0.86f, 1.09f, 0.87f, 0.77f, 0.86f),
+            Station(-0.96f, 0.14f, 0.96f, 0.35f, 1.04f, 0.53f, 1.10f, 0.835f, 1.08f, 0.86f, 0.78f, 0.85f),
+            Station(zRear, 0.15f, 0.82f, 0.47f, 0.96f, 0.63f, 1.11f, 0.865f, 1.09f, 0.87f, 0.77f, 0.86f),
             Station(-1.72f, 0.18f, 0.90f, 0.37f, 1.00f, 0.54f, 1.07f, 0.84f, 1.05f, 0.85f, 0.75f, 0.83f),
             Station(-2.04f, 0.22f, 0.86f, 0.34f, 0.96f, 0.49f, 1.01f, 0.79f, 0.99f, 0.81f, 0.70f, 0.79f),
             Station(-2.24f, 0.26f, 0.80f, 0.37f, 0.89f, 0.50f, 0.94f, 0.74f, 0.92f, 0.76f, 0.65f, 0.75f),
             Station(-2.36f, 0.31f, 0.72f, 0.40f, 0.80f, 0.51f, 0.84f, 0.70f, 0.83f, 0.72f, 0.60f, 0.71f)
         )
 
-        val rings = stations.map { st ->
+        val subDivs = 4
+        val smoothedStations = ArrayList<Station>()
+        for (i in 0 until rawStations.size - 1) {
+            val s0 = rawStations[(i - 1).coerceAtLeast(0)]
+            val s1 = rawStations[i]
+            val s2 = rawStations[i + 1]
+            val s3 = rawStations[(i + 2).coerceAtMost(rawStations.lastIndex)]
+            for (k in 0 until subDivs) {
+                smoothedStations.add(interpStation(s0, s1, s2, s3, k.toFloat() / subDivs))
+            }
+        }
+        smoothedStations.add(rawStations.last())
+
+        val rings = smoothedStations.map { st ->
             listOf(
                 Vec3(0f, st.bottomY, st.z),
                 Vec3(st.hwBottom, st.bottomY, st.z),
-                Vec3(st.hwSill, st.sillY, st.z),
+                Vec3(st.halfWSillSafe, st.sillY, st.z),
                 Vec3(st.hwMid, st.midY, st.z),
                 Vec3(st.hwShoulder, st.shoulderY, st.z),
                 Vec3(st.hwHood, st.hoodEdgeY, st.z),
@@ -91,7 +104,7 @@ object AventadorSvjBuilder {
                 Vec3(-st.hwHood, st.hoodEdgeY, st.z),
                 Vec3(-st.hwShoulder, st.shoulderY, st.z),
                 Vec3(-st.hwMid, st.midY, st.z),
-                Vec3(-st.hwSill, st.sillY, st.z),
+                Vec3(-st.halfWSillSafe, st.sillY, st.z),
                 Vec3(-st.hwBottom, st.bottomY, st.z)
             )
         }
@@ -104,27 +117,29 @@ object AventadorSvjBuilder {
             capStart = true,
             capEnd = true,
             ringColorFn = { rIdx, segIdx ->
+                val origSpan = rIdx / subDivs
                 when {
                     segIdx == 0 || segIdx == 13 -> darkTrim
                     segIdx == 1 || segIdx == 12 -> matteBlack
                     // Recessed dark V12 engine deck trough
-                    rIdx in 8..12 && segIdx in 6..7 -> matteBlack
+                    origSpan in 8..12 && segIdx in 6..7 -> matteBlack
                     else -> paint
                 }
             },
             ringMaterialFn = { rIdx, segIdx ->
+                val origSpan = rIdx / subDivs
                 when {
                     segIdx == 0 || segIdx == 13 || segIdx == 1 || segIdx == 12 -> VertexMaterial.DARK_PLASTIC
-                    rIdx in 8..12 && segIdx in 6..7 -> VertexMaterial.DARK_PLASTIC
+                    origSpan in 8..12 && segIdx in 6..7 -> VertexMaterial.DARK_PLASTIC
                     else -> paintMat
                 }
             }
         )
 
-        // 2. Smooth 24-segment flared angular wheel arches clamped strictly below shoulder crown
+        // 2. Ultra-smooth 40-segment flush OEM stamped fender lips (just like the real Aventador photo!)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX - 0.01f), rWheel, zFront, rWheel + 0.020f, rWheel + 0.058f, 0.10f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.68f)
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zRear, rWheel + 0.020f, rWheel + 0.068f, 0.12f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.82f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
         }
 
         // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
@@ -215,12 +230,22 @@ object AventadorSvjBuilder {
             addAntennaFin = false
         )
 
-        // Crisp narrow A-pillars & signature BLACK angular C-pillar/rear-quarter intake cowls!
+        // Flush lofted continuous A-pillar -> roof rail & signature BLACK angular C-pillar intake cowls!
         for (sign in listOf(-1f, 1f)) {
-            mb.addStrut(
-                Vec3(sign * 0.78f, 0.70f, 1.00f),
-                Vec3(sign * 0.58f, 1.06f, 0.32f),
-                radius = 0.026f, sides = 5, color = paint, material = paintMat
+            CarDetailAssembly.buildFlushPillar(
+                mb = mb,
+                sideSign = sign,
+                spinePoints = listOf(
+                    Vec3(sign * 0.77f, 0.69f, 1.01f),
+                    Vec3(sign * 0.67f, 0.88f, 0.68f),
+                    Vec3(sign * 0.58f, 1.06f, 0.32f),
+                    Vec3(sign * 0.55f, 1.11f, -0.08f),
+                    Vec3(sign * 0.56f, 1.08f, -0.48f)
+                ),
+                widths = listOf(0.056f, 0.046f, 0.042f, 0.038f, 0.048f),
+                thicknesses = listOf(0.034f, 0.030f, 0.028f, 0.026f, 0.030f),
+                color = paint,
+                material = paintMat
             )
             // Iconic SVJ matte-black angular shoulder cowl bridging C-pillar to rear haunch (seen clearly in photo 2!)
             mb.addExtrudedYZ(
@@ -280,16 +305,16 @@ object AventadorSvjBuilder {
             )
         }
 
-        // 6. Ultra-flush recessed stealth angular headlights hugging the SVJ wedge slope
+        // 6. Ultra-flush recessed stealth angular headlights seated cleanly ON the SVJ nose slope
         for (sign in listOf(-1f, 1f)) {
             CarDetailAssembly.buildSculptedHeadlight(
                 mb = mb,
                 sideSign = sign,
-                center = Vec3(sign * 0.68f, 0.51f, 2.02f),
+                center = Vec3(sign * 0.68f, 0.562f, 2.02f),
                 halfW = 0.165f,
                 halfH = 0.024f,
                 halfD = 0.088f,
-                rotX = 0.30f,
+                rotX = 0.28f,
                 rotY = sign * -0.24f,
                 projectorCount = 2,
                 drlStyle = CarDetailAssembly.HeadlightDrlStyle.SVJ_Y,
@@ -382,16 +407,39 @@ object AventadorSvjBuilder {
             }
             SpoilerStyle.DUCKTAIL -> {
                 mb.addChamferedPrism(
-                    Vec3(0f, 0.76f, -2.26f), 0.74f, 0.042f, 0.11f, 0.018f,
+                    Vec3(0f, 0.745f, -2.26f), 0.74f, 0.056f, 0.115f, 0.018f,
                     paint, paintMat, taperTopX = 0.90f, taperTopZ = 0.70f, rotX = -0.34f
                 )
             }
             SpoilerStyle.CLEAN_LIP -> {
                 mb.addChamferedPrism(
-                    Vec3(0f, 0.74f, -2.26f), 0.72f, 0.016f, 0.055f, 0.008f,
+                    Vec3(0f, 0.728f, -2.26f), 0.72f, 0.024f, 0.060f, 0.008f,
                     carbon, VertexMaterial.CARBON_FIBER, rotX = -0.24f
                 )
             }
         }
     }
+
+    private val Station.halfWSillSafe: Float get() = hwSill
+
+    private fun catmull(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
+        val t2 = t * t
+        val t3 = t2 * t
+        return 0.5f * ((2f * p1) + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
+    }
+
+    private fun interpStation(s0: Station, s1: Station, s2: Station, s3: Station, t: Float) = Station(
+        z = catmull(s0.z, s1.z, s2.z, s3.z, t),
+        bottomY = catmull(s0.bottomY, s1.bottomY, s2.bottomY, s3.bottomY, t),
+        hwBottom = catmull(s0.hwBottom, s1.hwBottom, s2.hwBottom, s3.hwBottom, t),
+        sillY = catmull(s0.sillY, s1.sillY, s2.sillY, s3.sillY, t),
+        hwSill = catmull(s0.hwSill, s1.hwSill, s2.hwSill, s3.hwSill, t),
+        midY = catmull(s0.midY, s1.midY, s2.midY, s3.midY, t),
+        hwMid = catmull(s0.hwMid, s1.hwMid, s2.hwMid, s3.hwMid, t),
+        shoulderY = catmull(s0.shoulderY, s1.shoulderY, s2.shoulderY, s3.shoulderY, t),
+        hwShoulder = catmull(s0.hwShoulder, s1.hwShoulder, s2.hwShoulder, s3.hwShoulder, t),
+        hoodEdgeY = catmull(s0.hoodEdgeY, s1.hoodEdgeY, s2.hoodEdgeY, s3.hoodEdgeY, t),
+        hwHood = catmull(s0.hwHood, s1.hwHood, s2.hwHood, s3.hwHood, t),
+        centerY = catmull(s0.centerY, s1.centerY, s2.centerY, s3.centerY, t)
+    )
 }

@@ -98,33 +98,54 @@ object CarInteriorBuilder {
             addAntennaFin = (car != ShowroomCarId.MONZA_RS)
         )
 
+        // Smooth continuous flush-lofted pillars (A-pillar -> roof arch -> fastback C-pillar)
+        // zero blunt cylinder tips, zero gaps, hugging every curve of the canopy!
         val s0 = canopyStations[0]
+        val s1 = canopyStations[1]
         val s2 = canopyStations[2]
+        val s3 = canopyStations[3]
+        val s4 = canopyStations[4]
         val s5 = canopyStations[5]
         val s6 = canopyStations[6]
+        val s7 = canopyStations[7]
         for (sign in listOf(-1f, 1f)) {
-            mb.addStrut(
-                Vec3(sign * (s0.third + 0.09f), s0.second - 0.01f, s0.first),
-                Vec3(sign * (s2.third + 0.02f), s2.second - 0.02f, s2.first),
-                radius = 0.026f, sides = 6, color = paintColor, material = paintMat
+            val spine = listOf(
+                Vec3(sign * (s0.third + 0.06f), s0.second - 0.01f, s0.first),
+                Vec3(sign * (s1.third + 0.03f), s1.second - 0.025f, s1.first),
+                Vec3(sign * (s2.third + 0.005f), s2.second - 0.018f, s2.first),
+                Vec3(sign * (s3.third + 0.002f), s3.second - 0.015f, s3.first),
+                Vec3(sign * (s4.third + 0.002f), s4.second - 0.015f, s4.first),
+                Vec3(sign * (s5.third + 0.006f), s5.second - 0.018f, s5.first),
+                Vec3(sign * (s6.third + 0.06f), s6.second - 0.04f, s6.first),
+                Vec3(sign * (s7.third + 0.08f), s7.second - 0.02f, s7.first)
             )
-            mb.addStrut(
-                Vec3(sign * (s2.third + 0.02f), s2.second - 0.02f, s2.first),
-                Vec3(sign * (s5.third + 0.02f), s5.second - 0.02f, s5.first),
-                radius = 0.024f, sides = 6, color = paintColor, material = paintMat
-            )
-            mb.addStrut(
-                Vec3(sign * (s5.third + 0.02f), s5.second - 0.03f, s5.first),
-                Vec3(sign * (s6.third + 0.14f), s6.second - 0.05f, s6.first),
-                radius = 0.042f, sides = 6, color = paintColor, material = paintMat
+            val widths = if (car == ShowroomCarId.TITAN_V8) {
+                // Muscular fastback C-pillar widening toward rear haunch (Mustang/Camaro silhouette!)
+                listOf(0.056f, 0.048f, 0.044f, 0.040f, 0.042f, 0.062f, 0.115f, 0.105f)
+            } else {
+                listOf(0.052f, 0.044f, 0.040f, 0.038f, 0.038f, 0.054f, 0.088f, 0.072f)
+            }
+            val thicks = listOf(0.034f, 0.030f, 0.028f, 0.026f, 0.026f, 0.032f, 0.042f, 0.036f)
+            CarDetailAssembly.buildFlushPillar(mb, sign, spine, widths, thicks, paintColor, paintMat)
+
+            // Flush matte-black B-pillar divider separating door glass from rear quarter glass
+            val bMidZ = (s3.first + s4.first) * 0.50f - 0.10f
+            val bBotX = sign * ((s4.third + 0.14f).coerceAtMost(0.82f))
+            val bTopX = sign * (s4.third - 0.008f)
+            CarDetailAssembly.buildFlushPillar(
+                mb, sign,
+                spinePoints = listOf(Vec3(bBotX, 0.74f, bMidZ - 0.03f), Vec3(bTopX, s4.second - 0.015f, bMidZ)),
+                widths = listOf(0.038f, 0.032f),
+                thicknesses = listOf(0.022f, 0.020f),
+                color = darkTrim, material = VertexMaterial.DARK_PLASTIC
             )
         }
 
-        // Single clean windshield wiper blade
+        // Single clean windshield wiper blade tucked along the lower cowl
         mb.addStrut(
-            Vec3(0.06f, s0.second + 0.01f, s0.first - 0.03f),
-            Vec3(-0.16f, (s0.second + s2.second) * 0.50f, (s0.first + s2.first) * 0.50f),
-            radius = 0.010f, sides = 4, color = darkTrim, material = VertexMaterial.DARK_PLASTIC
+            Vec3(0.08f, s0.second + 0.008f, s0.first - 0.02f),
+            Vec3(-0.18f, (s0.second + s1.second) * 0.49f, (s0.first + s1.first) * 0.49f),
+            radius = 0.008f, sides = 4, color = darkTrim, material = VertexMaterial.DARK_PLASTIC
         )
     }
 }

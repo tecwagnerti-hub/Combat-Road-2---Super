@@ -612,6 +612,149 @@ object CarDetailAssembly {
         )
     }
 
+    /**
+     * Builds a smooth, continuous, beveled ribbon-loft pillar (A-pillar, roof rail, C-pillar)
+     * that hugs the curved canopy silhouette seamlessly with ZERO blunt pole tips or loose gaps.
+     */
+    fun buildFlushPillar(
+        mb: MeshBuilder,
+        sideSign: Float,
+        spinePoints: List<Vec3>,
+        widths: List<Float>,
+        thicknesses: List<Float>,
+        color: Color4,
+        material: VertexMaterial
+    ) {
+        if (spinePoints.size < 2 || spinePoints.size != widths.size || spinePoints.size != thicknesses.size) return
+        val rings = ArrayList<List<Vec3>>(spinePoints.size)
+        for (i in spinePoints.indices) {
+            val p = spinePoints[i]
+            val prev = spinePoints[(i - 1).coerceAtLeast(0)]
+            val next = spinePoints[(i + 1).coerceAtMost(spinePoints.lastIndex)]
+            val tangent = (next - prev).normalized()
+            val outDir = Vec3(sideSign * 0.92f, 0.39f, 0f).normalized()
+            val sideAxis = tangent.cross(outDir).normalized().let {
+                if (it.length() < 0.1f) Vec3(0f, 1f, 0f) else it
+            }
+            val normal = sideAxis.cross(tangent).normalized().let {
+                if (it.x * sideSign < 0f) it * -1f else it
+            }
+            val hw = widths[i] * 0.5f
+            val ht = thicknesses[i] * 0.5f
+            // Crisp beveled 6-point aero pillar cross-section
+            val r = listOf(
+                p + sideAxis * -hw + normal * -ht,
+                p + sideAxis * (hw * 0.7f) + normal * -ht,
+                p + sideAxis * hw + normal * (ht * 0.1f),
+                p + sideAxis * (hw * 0.65f) + normal * ht,
+                p + sideAxis * (-hw * 0.65f) + normal * ht,
+                p + sideAxis * -hw + normal * (ht * 0.1f)
+            )
+            rings.add(if (sideSign > 0f) r else r.reversed())
+        }
+        mb.addLoft(rings, color, material, closedRing = true, capStart = true, capEnd = true)
+    }
+
+    /**
+     * Bespoke American muscle-car front fascia inspired by Camaro ZL1 / Mustang GT500:
+     * bold upper recessed grille with twin LED halo / fang lights, aggressive deep lower radiator mouth,
+     * sculpted front splitter with vertical dive endplates, corner brake ducts, and hood extractors.
+     */
+    fun buildTitanMuscleFascia(
+        mb: MeshBuilder,
+        noseZ: Float,
+        splitterY: Float,
+        paint: Color4,
+        paintMat: VertexMaterial
+    ) {
+        // 1. Wide aggressive front carbon chin splitter + upturned corner endplates
+        mb.addChamferedPrism(
+            Vec3(0f, splitterY, noseZ - 0.03f),
+            0.84f, 0.017f, 0.145f, 0.008f,
+            carbon, VertexMaterial.CARBON_FIBER, taperTopX = 0.96f, taperTopZ = 0.90f
+        )
+        mb.addChamferedPrism(
+            Vec3(0f, splitterY + 0.002f, noseZ + 0.106f),
+            0.79f, 0.007f, 0.010f, 0.003f,
+            paint.brighten(1.08f), paintMat
+        )
+        for (sign in listOf(-1f, 1f)) {
+            mb.addExtrudedYZ(
+                polygonYZ = listOf(
+                    (splitterY - 0.01f) to (noseZ + 0.09f),
+                    (splitterY + 0.095f) to (noseZ + 0.01f),
+                    (splitterY + 0.085f) to (noseZ - 0.18f),
+                    (splitterY - 0.01f) to (noseZ - 0.16f)
+                ),
+                x0 = sign * 0.825f, x1 = sign * 0.848f,
+                color = carbon, material = VertexMaterial.CARBON_FIBER, bevelScale = 0.85f
+            )
+            // Stainless splitter support tie-rods
+            mb.addStrut(
+                Vec3(sign * 0.34f, splitterY + 0.014f, noseZ + 0.08f),
+                Vec3(sign * 0.31f, 0.39f, noseZ + 0.01f),
+                radius = 0.006f, sides = 6, color = chrome, material = VertexMaterial.CHROME
+            )
+        }
+
+        // 2. Deep aggressive lower muscle-car radiator mouth (hexagonal honeycomb frame)
+        mb.addChamferedPrism(
+            Vec3(0f, 0.315f, noseZ - 0.015f),
+            0.50f, 0.112f, 0.036f, 0.010f,
+            darkTrim, VertexMaterial.DARK_PLASTIC
+        )
+        // Painted bumper crash bar dividing upper & lower grilles
+        mb.addChamferedPrism(
+            Vec3(0f, 0.455f, noseZ + 0.006f),
+            0.74f, 0.036f, 0.042f, 0.010f,
+            paint, paintMat
+        )
+        // Brushed intercooler core glint + black grille slats inside lower mouth
+        mb.addChamferedPrism(Vec3(0f, 0.315f, noseZ + 0.004f), 0.42f, 0.078f, 0.008f, 0.002f, Color4.fromHex(0x3B4452), VertexMaterial.STEEL_STRUCT)
+        for (row in -2..2) {
+            mb.addChamferedPrism(Vec3(0f, 0.315f + row * 0.036f, noseZ + 0.016f), 0.47f, 0.007f, 0.014f, 0.003f, carbon, VertexMaterial.CARBON_FIBER)
+        }
+        for (vx in listOf(-0.24f, 0f, 0.24f)) {
+            mb.addChamferedPrism(Vec3(vx, 0.315f, noseZ + 0.018f), 0.009f, 0.105f, 0.016f, 0.003f, matteBlack, VertexMaterial.DARK_PLASTIC)
+        }
+
+        // 3. Signature wide slim upper muscle-car grille pocket spanning between the headlights
+        mb.addChamferedPrism(
+            Vec3(0f, 0.548f, noseZ - 0.018f),
+            0.40f, 0.056f, 0.034f, 0.009f,
+            darkTrim, VertexMaterial.DARK_PLASTIC
+        )
+        // Twin Mustang/Camaro angled vertical grille fangs inside upper opening
+        for (sign in listOf(-1f, 1f)) {
+            mb.addChamferedPrism(
+                Vec3(sign * 0.29f, 0.548f, noseZ + 0.012f),
+                0.016f, 0.052f, 0.020f, 0.004f,
+                paint.brighten(1.06f), paintMat, rotZ = sign * 0.28f
+            )
+            // Corner LED daytime fog blades inside flanking vertical brake ducts
+            val sx = sign * 0.67f
+            mb.addChamferedPrism(
+                Vec3(sx, 0.335f, noseZ - 0.055f),
+                0.135f, 0.105f, 0.036f, 0.009f,
+                darkTrim, VertexMaterial.DARK_PLASTIC, rotY = sign * -0.28f
+            )
+            mb.addChamferedPrism(
+                Vec3(sx + sign * 0.015f, 0.335f, noseZ - 0.032f),
+                0.010f, 0.072f, 0.014f, 0.003f,
+                ledWhite, VertexMaterial.EMISSIVE_STRONG, rotY = sign * -0.28f
+            )
+            mb.addChamferedPrism(
+                Vec3(sx - sign * 0.025f, 0.335f, noseZ - 0.032f),
+                0.10f, 0.010f, 0.016f, 0.003f,
+                carbon, VertexMaterial.CARBON_FIBER, rotY = sign * -0.28f
+            )
+        }
+        // Center upper grille crest badge + chrome bowtie/shield bar
+        mb.addChamferedPrism(Vec3(0f, 0.548f, noseZ + 0.014f), 0.38f, 0.007f, 0.012f, 0.002f, carbon, VertexMaterial.CARBON_FIBER)
+        mb.addChamferedPrism(Vec3(0f, 0.550f, noseZ + 0.022f), 0.068f, 0.022f, 0.012f, 0.004f, redAccent, VertexMaterial.CHROME)
+        mb.addChamferedPrism(Vec3(0f, 0.550f, noseZ + 0.028f), 0.046f, 0.012f, 0.008f, 0.002f, chrome, VertexMaterial.CHROME)
+    }
+
     enum class HeadlightDrlStyle {
         SVJ_Y,
         STACKED_BLADE,

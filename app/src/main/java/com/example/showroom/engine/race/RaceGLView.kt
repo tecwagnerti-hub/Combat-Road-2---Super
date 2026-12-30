@@ -46,6 +46,7 @@ class RaceGLView(
     private var hudBrakeHeld = false
     private var autoThrottleEnabled = true
     private var lastTapUpTimeMs = 0L
+    private var lastTapSide = 0
 
     // Keyboard tracking
     private val pressedKeys = HashSet<Int>()
@@ -120,8 +121,9 @@ class RaceGLView(
             MotionEvent.ACTION_DOWN -> {
                 activeSource = ActiveInputSource.TOUCH_AUTO
                 val now = SystemClock.uptimeMillis()
-                if (now - lastTapUpTimeMs in 45..320) {
-                    // Double-tap anywhere triggers NFS-style NITRO!
+                val side = if (event.x < halfWidth) -1 else 1
+                if (side == lastTapSide && now - lastTapUpTimeMs in 45..280) {
+                    // Same-side double-tap triggers NFS-style NITRO without misfiring on left-right steering!
                     raceRenderer.requestNitro()
                 }
                 updateTouchSteering(event, halfWidth)
@@ -137,6 +139,7 @@ class RaceGLView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                lastTapSide = if (event.x < halfWidth) -1 else 1
                 lastTapUpTimeMs = SystemClock.uptimeMillis()
                 touchSteerLeft = false
                 touchSteerRight = false
