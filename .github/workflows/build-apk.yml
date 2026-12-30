@@ -84,10 +84,11 @@ jobs:
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
-          if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then
-            printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$GOOGLE_WEB_CLIENT_ID" > .env
+          CLEAN_ID=$(printf '%s' "$GOOGLE_WEB_CLIENT_ID" | tr -d '\r\n' | xargs)
+          if [ -n "$CLEAN_ID" ]; then
+            printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$CLEAN_ID" > .env
           else
-            cp .env.example .env
+            printf 'GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID\n' > .env
           fi
 
       - name: Grant execute permission to gradlew
