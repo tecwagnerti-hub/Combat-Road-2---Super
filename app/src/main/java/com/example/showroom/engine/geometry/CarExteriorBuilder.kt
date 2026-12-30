@@ -156,10 +156,20 @@ object CarExteriorBuilder {
             mb.addChamferedPrism(Vec3(0f, 0.84f, 1.25f), 0.34f, 0.048f, 0.64f, 0.028f, paintColor, paintMat, taperTopX = 0.72f, taperTopZ = 0.86f, rotX = 0.06f)
         }
 
-        // Smooth 18-segment flared wheel arches + sleek stalked wing mirrors (NO protruding planks or door plaques!)
+        // Smooth 24-segment flared wheel arches strictly clamped beneath fender/hood crown (zero black poke-through!)
+        val frontMaxY = when (car) {
+            ShowroomCarId.VULCAN_GT3 -> 0.72f
+            ShowroomCarId.MONZA_RS -> 0.72f
+            else -> 0.77f
+        }
+        val rearMaxY = when (car) {
+            ShowroomCarId.VULCAN_GT3 -> 0.81f
+            ShowroomCarId.MONZA_RS -> 0.81f
+            else -> 0.84f
+        }
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX - 0.02f), rWheel, zFront, rWheel + 0.022f, rWheel + 0.075f, 0.11f, 18, paintColor.brighten(1.04f), paintMat)
-            mb.addWheelArchFlare(sign * trackX, rWheel, zRear, rWheel + 0.022f, rWheel + 0.082f, 0.13f, 18, paintColor.brighten(1.04f), paintMat)
+            mb.addWheelArchFlare(sign * (trackX - 0.02f), rWheel, zFront, rWheel + 0.020f, rWheel + 0.056f, 0.095f, 24, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
+            mb.addWheelArchFlare(sign * trackX, rWheel, zRear, rWheel + 0.020f, rWheel + 0.064f, 0.11f, 24, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
 
             mb.addStrut(Vec3(sign * 0.88f, 0.71f, 0.56f), Vec3(sign * 1.04f, 0.81f, 0.50f), 0.015f, 5, carbon, VertexMaterial.CARBON_FIBER)
             mb.addChamferedPrism(
@@ -168,6 +178,30 @@ object CarExteriorBuilder {
             )
             mb.addChamferedPrism(Vec3(sign * 1.07f, 0.82f, 0.44f), 0.068f, 0.024f, 0.008f, 0.003f, chrome, VertexMaterial.CHROME)
         }
+
+        // Fine exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
+        CarDetailAssembly.buildPanelLinesAndVents(
+            mb = mb,
+            doorFrontZ = 0.74f,
+            doorRearZ = -0.34f,
+            sillY = 0.27f,
+            midY = 0.44f,
+            beltY = if (car == ShowroomCarId.TITAN_V8) 0.80f else 0.72f,
+            doorHalfW = if (car == ShowroomCarId.TITAN_V8) 0.96f else 0.94f,
+            hoodTipZ = 2.02f,
+            hoodBaseZ = 0.92f,
+            hoodTipY = if (car == ShowroomCarId.TITAN_V8) 0.74f else 0.49f,
+            hoodBaseY = if (car == ShowroomCarId.TITAN_V8) 0.84f else 0.72f,
+            hoodHalfW = if (car == ShowroomCarId.TITAN_V8) 0.62f else 0.56f,
+            fenderGillZ = 0.96f,
+            fenderGillY = 0.56f,
+            fenderGillHalfW = if (car == ShowroomCarId.TITAN_V8) 0.97f else 0.99f,
+            fuelCapZ = -0.92f,
+            fuelCapY = 0.72f,
+            fuelCapHalfW = if (car == ShowroomCarId.TITAN_V8) 0.99f else 1.00f,
+            addSideGills = true,
+            addSideIntakeSlash = (car != ShowroomCarId.TITAN_V8)
+        )
 
         // Finished Front Fascia: sculpted splitter, endplates, framed radiator grille, side brake ducts & canards
         CarDetailAssembly.buildFrontFascia(
@@ -214,8 +248,29 @@ object CarExteriorBuilder {
             badgeColor = chrome
         )
 
-        // Sculpted Multi-Projector Headlights (car-specific DRL signatures!)
-        val hlY = if (car == ShowroomCarId.TITAN_V8) 0.60f else 0.51f
+        // Ultra-flush recessed multi-projector headlights angled precisely along the sloped nose contour
+        val hlY = when (car) {
+            ShowroomCarId.TITAN_V8 -> 0.62f
+            ShowroomCarId.MONZA_RS -> 0.50f
+            else -> 0.54f
+        }
+        val hlZ = when (car) {
+            ShowroomCarId.TITAN_V8 -> 2.13f
+            else -> 1.98f
+        }
+        val hlX = when (car) {
+            ShowroomCarId.MONZA_RS -> 0.64f
+            else -> 0.62f
+        }
+        val hlRotX = when (car) {
+            ShowroomCarId.TITAN_V8 -> 0.10f
+            ShowroomCarId.MONZA_RS -> 0.30f
+            else -> 0.31f
+        }
+        val hlRotY = when (car) {
+            ShowroomCarId.TITAN_V8 -> -0.16f
+            else -> -0.24f
+        }
         val drlStyle = when (car) {
             ShowroomCarId.TITAN_V8 -> CarDetailAssembly.HeadlightDrlStyle.DUAL_HALO
             ShowroomCarId.VULCAN_GT3 -> CarDetailAssembly.HeadlightDrlStyle.BROW_SWEEP
@@ -225,12 +280,12 @@ object CarExteriorBuilder {
             CarDetailAssembly.buildSculptedHeadlight(
                 mb = mb,
                 sideSign = sign,
-                center = Vec3(sign * 0.64f, hlY, 2.01f),
-                halfW = if (car == ShowroomCarId.TITAN_V8) 0.185f else 0.175f,
-                halfH = if (car == ShowroomCarId.TITAN_V8) 0.068f else 0.046f,
-                halfD = 0.14f,
-                rotX = 0.24f,
-                rotY = sign * -0.40f,
+                center = Vec3(sign * hlX, hlY, hlZ),
+                halfW = if (car == ShowroomCarId.TITAN_V8) 0.165f else 0.158f,
+                halfH = if (car == ShowroomCarId.TITAN_V8) 0.032f else 0.024f,
+                halfD = 0.088f,
+                rotX = hlRotX,
+                rotY = sign * hlRotY,
                 projectorCount = if (car == ShowroomCarId.MONZA_RS) 3 else 2,
                 drlStyle = drlStyle,
                 amberAccent = (car != ShowroomCarId.MONZA_RS)

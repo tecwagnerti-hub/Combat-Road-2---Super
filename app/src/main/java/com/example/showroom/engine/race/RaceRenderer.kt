@@ -18,8 +18,22 @@ import com.example.showroom.engine.model.SpoilerStyle
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
+
+private class SparkParticle(
+    var active: Boolean = false,
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var z: Float = 0f,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var vz: Float = 0f,
+    var life: Float = 0f,
+    var maxLife: Float = 0.35f
+)
 
 private class GlCarBundle(meshes: GeneratedCarMeshes) {
     val body = GlMeshBuffer(meshes.body)
@@ -64,8 +78,16 @@ class RaceRenderer(
     private var trackEmissiveBuffer: GlMeshBuffer? = null
     private var skyDomeBuffer: GlMeshBuffer? = null
     private var nitroFlameBuffer: GlMeshBuffer? = null
+    private var sparkShardBuffer: GlMeshBuffer? = null
+    private var scratchDecalBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
+
+    // Zero-allocation spark particle pool & emitter timer
+    private val sparks = Array(56) { SparkParticle() }
+    private var sparkSpawnAccum = 0f
+    private var sparkCursor = 0
+    private var sparkSeed = 1337u
 
     // Camera state
     @Volatile var cameraMode: RaceCameraMode = RaceCameraMode.CHASE_DYNAMIC
@@ -119,6 +141,8 @@ class RaceRenderer(
         trackEmissiveBuffer = GlMeshBuffer(trackMeshes.emissives)
         skyDomeBuffer = GlMeshBuffer(trackMeshes.skyDome)
         nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
+        sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
+        scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
 
         playerCarBundle = GlCarBundle(CarMeshGenerator.generate(playerBuild))
         rivalBundles.clear()
@@ -152,6 +176,8 @@ class RaceRenderer(
             pendingReset = false
             physics.reset()
             hasInitializedCam = false
+            for (s in sparks) s.active = false
+            sparkSpawnAccum = 0f
         }
 
         if (!isPaused) {
@@ -159,6 +185,7 @@ class RaceRenderer(
             val nitroReq = pendingNitroTrigger
             pendingNitroTrigger = false
             physics.step(dt, inputState.copy(nitroRequested = nitroReq || inputState.nitroRequested))
+            updateSparks(dt)
         }
 
         updateCamera(dt)
@@ -229,9 +256,13 @@ class RaceRenderer(
                 rollDeg = physics.renderRollDeg,
                 steerDeg = physics.steerVisualDeg,
                 wheelSpinDeg = physics.wheelSpinDeg,
-                showNitro = physics.nitroActive
+                showNitro = physics.nitroActive,
+                showScratches = true
             )
         }
+
+        // 5. Draw bright 3D scrape spark streaks bursting off the guardrail contact corner
+        drawSparks()
 
         hudTimer += dt
         if (hudTimer >= 0.048f) {
@@ -320,7 +351,8 @@ class RaceRenderer(
         rollDeg: Float,
         steerDeg: Float,
         wheelSpinDeg: Float,
-        showNitro: Boolean
+        showNitro: Boolean,
+        showScratches: Boolean = false
     ) {
         val zFront = carId.wheelBase * 0.5f
         val zRear = -carId.wheelBase * 0.5f
@@ -421,6 +453,11 @@ class RaceRenderer(
             nitroFlameBuffer?.draw(shader)
         }
 
+        // 3b. Bare-metal scraped corner scuffs revealed cleanly after brushing guardrails
+        if (showScratches) {
+            drawCornerScratches(carId)
+        }
+
         // 4. Four wheels + upright brake calipers
         for ((wx, wz, sDeg) in wheelOffsets) {
             val isLeft = wx < 0f
@@ -452,6 +489,170 @@ class RaceRenderer(
             addStrut(Vec3(ox, 0f, 0.04f), Vec3(ox, 0f, -0.78f), radius = 0.042f, sides = 6, color = coreWhite, material = emStrong)
         }
     }.build()
+
+    private fun buildSparkShardMesh() = MeshBuilder().apply {
+        val coreWhite = Color4.fromHex(0xFFFBE0)
+        val midGold = Color4.fromHex(0xFFC12E)
+        val tailOrange = Color4.fromHex(0xFF5A00)
+        val em = VertexMaterial(0f, 0.1f, emissive = 3.2f, clearCoat = 0f)
+        // Tapered glowing streak oriented along +Z (no raw cube!)
+        addLoft(
+            rings = listOf(
+                listOf(Vec3(0f, 0.018f, 0.24f), Vec3(0.018f, 0f, 0.24f), Vec3(0f, -0.018f, 0.24f), Vec3(-0.018f, 0f, 0.24f)),
+                listOf(Vec3(0f, 0.012f, 0.02f), Vec3(0.012f, 0f, 0.02f), Vec3(0f, -0.012f, 0.02f), Vec3(-0.012f, 0f, 0.02f)),
+                listOf(Vec3(0f, 0.004f, -0.26f), Vec3(0.004f, 0f, -0.26f), Vec3(0f, -0.004f, -0.26f), Vec3(-0.004f, 0f, -0.26f))
+            ),
+            color = midGold,
+            material = em,
+            closedRing = true,
+            capStart = true,
+            capEnd = true,
+            ringColorFn = { rIdx, _ ->
+                when (rIdx) {
+                    0 -> coreWhite
+                    1 -> midGold
+                    else -> tailOrange
+                }
+            }
+        )
+    }.build()
+
+    private fun buildScratchDecalMesh() = MeshBuilder().apply {
+        val bareMetal = Color4.fromHex(0xC2C9D2)
+        val deepScuff = Color4.fromHex(0x454B54)
+        val metalMat = VertexMaterial(metallic = 0.85f, roughness = 0.34f, emissive = 0f, clearCoat = 0f)
+        val scuffMat = VertexMaterial(metallic = 0.22f, roughness = 0.82f, emissive = 0f, clearCoat = 0f)
+        // Cluster of 4 sleek horizontal scrape streaks hugging the bumper corner flank
+        for (i in 0..3) {
+            val yOff = -0.048f + i * 0.032f
+            val len = 0.14f + (i % 2) * 0.07f
+            addStrut(
+                Vec3(0f, yOff, -len),
+                Vec3(0f, yOff + (i - 1.5f) * 0.008f, len),
+                radius = if (i % 2 == 0) 0.009f else 0.006f,
+                sides = 4,
+                color = if (i % 2 == 0) bareMetal else deepScuff,
+                material = if (i % 2 == 0) metalMat else scuffMat
+            )
+        }
+    }.build()
+
+    private fun nextRand01(): Float {
+        sparkSeed = sparkSeed * 1664525u + 1013904223u
+        return ((sparkSeed shr 8) and 0xFFFFu).toFloat() / 65535f
+    }
+
+    private fun updateSparks(dt: Float) {
+        val intensity = physics.scrapeIntensity
+        if (intensity > 0.06f) {
+            sparkSpawnAccum += dt * (28f + intensity * 85f)
+            val origin = physics.scrapeWorldPos
+            val nx = physics.scrapeNormalX
+            val nz = physics.scrapeNormalZ
+            val tx = physics.scrapeTangentX
+            val tz = physics.scrapeTangentZ
+            while (sparkSpawnAccum >= 1f) {
+                sparkSpawnAccum -= 1f
+                val s = sparks[sparkCursor]
+                sparkCursor = (sparkCursor + 1) % sparks.size
+                val spreadN = 1.8f + nextRand01() * 5.2f * intensity
+                val spreadT = 7.0f + nextRand01() * 14.0f * intensity
+                val spreadY = 1.6f + nextRand01() * 4.8f * intensity
+                s.active = true
+                s.x = origin.x + (nextRand01() - 0.5f) * 0.16f
+                s.y = origin.y + (nextRand01() - 0.5f) * 0.18f
+                s.z = origin.z + (nextRand01() - 0.5f) * 0.16f
+                s.vx = tx * spreadT + nx * spreadN + (nextRand01() - 0.5f) * 2.2f
+                s.vy = spreadY
+                s.vz = tz * spreadT + nz * spreadN + (nextRand01() - 0.5f) * 2.2f
+                s.maxLife = 0.16f + nextRand01() * 0.24f
+                s.life = s.maxLife
+            }
+        } else {
+            sparkSpawnAccum = 0f
+        }
+
+        val roadBaseY = physics.groundY + 0.06f
+        for (s in sparks) {
+            if (!s.active) continue
+            s.life -= dt
+            if (s.life <= 0f) {
+                s.active = false
+                continue
+            }
+            s.vy -= 14.5f * dt
+            s.x += s.vx * dt
+            s.y += s.vy * dt
+            s.z += s.vz * dt
+            if (s.y < roadBaseY) {
+                s.y = roadBaseY
+                s.vy = kotlin.math.abs(s.vy) * 0.42f
+                s.vx *= 0.80f
+                s.vz *= 0.80f
+            }
+        }
+    }
+
+    private fun drawSparks() {
+        val buf = sparkShardBuffer ?: return
+        var anyActive = false
+        for (s in sparks) {
+            if (s.active) {
+                anyActive = true
+                break
+            }
+        }
+        if (!anyActive) return
+
+        GLES20.glDepthMask(false)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        for (s in sparks) {
+            if (!s.active) continue
+            val speed = sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz).coerceAtLeast(0.1f)
+            val horiz = sqrt(s.vx * s.vx + s.vz * s.vz).coerceAtLeast(0.01f)
+            val yaw = Math.toDegrees(atan2(s.vx.toDouble(), s.vz.toDouble())).toFloat()
+            val pitch = -Math.toDegrees(atan2(s.vy.toDouble(), horiz.toDouble())).toFloat()
+            val lifeFrac = (s.life / s.maxLife).coerceIn(0.1f, 1f)
+            val lenScale = (speed / 12f).coerceIn(0.55f, 2.35f) * (0.4f + 0.6f * lifeFrac)
+
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, s.x, s.y, s.z)
+            Matrix.rotateM(modelMatrix, 0, yaw, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, pitch, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, lifeFrac, lifeFrac, lenScale)
+            uploadMatrices(modelMatrix)
+            buf.draw(shader)
+        }
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(true)
+    }
+
+    private fun drawCornerScratches(carId: ShowroomCarId) {
+        val buf = scratchDecalBuffer ?: return
+        val cw = carId.trackHalfWidth + 0.045f
+        val czF = 1.90f
+        val czR = -1.90f
+        val cy = 0.42f
+
+        // Note: in physics engine +right = (-cos(yaw), sin(yaw)) = mesh -X, so Left = +meshX, Right = -meshX
+        val entries = arrayOf(
+            Triple(cw, czF, physics.scratchFL),   // Front Left
+            Triple(-cw, czF, physics.scratchFR),  // Front Right
+            Triple(cw, czR, physics.scratchRL),   // Rear Left
+            Triple(-cw, czR, physics.scratchRR)   // Rear Right
+        )
+        for ((lx, lz, wear) in entries) {
+            if (wear <= 0.08f) continue
+            val sc = (0.55f + wear * 0.85f).coerceAtMost(1.35f)
+            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, lx, cy, lz)
+            val angleY = if (lz > 0f) (if (lx > 0f) -18f else 18f) else (if (lx > 0f) 16f else -16f)
+            Matrix.rotateM(modelMatrix, 0, angleY, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, 1f, 0.7f + wear * 0.5f, sc)
+            uploadMatrices(modelMatrix)
+            buf.draw(shader)
+        }
+    }
 
     private fun uploadGoldenHourUniforms() {
         val key = Color4.fromHex(0xFFE0B2)

@@ -183,6 +183,28 @@ class RacePhysicsEngine(
         private set
     private var collisionSoundCooldown: Float = 0f
 
+    // Real-time wall-scrape spark emission state & cumulative corner scratch wear (0..1)
+    var scrapeIntensity: Float = 0f
+        private set
+    var scrapeWorldPos: Vec3 = Vec3.ZERO
+        private set
+    var scrapeNormalX: Float = 0f
+        private set
+    var scrapeNormalZ: Float = 0f
+        private set
+    var scrapeTangentX: Float = 0f
+        private set
+    var scrapeTangentZ: Float = 0f
+        private set
+    var scratchFL: Float = 0f
+        private set
+    var scratchFR: Float = 0f
+        private set
+    var scratchRL: Float = 0f
+        private set
+    var scratchRR: Float = 0f
+        private set
+
     private var prevPosition: Vec3 = Vec3.ZERO
     private var prevGroundY: Float = 0f
     private var prevYawDeg: Float = 0f
@@ -208,12 +230,12 @@ class RacePhysicsEngine(
     // Physical vehicle parameters derived from the selected car & spoiler
     private val massKg: Float = playerCarId.weightKg.toFloat()
     private val wheelBase: Float = playerCarId.wheelBase
-    private val lf: Float = wheelBase * 0.48f     // Center of gravity slightly forward of rear
+    private val lf: Float = wheelBase * 0.45f     // Responsive front-biased balance for crisp turn-in
     private val lr: Float = wheelBase - lf
     private val cgHeight: Float = 0.46f
     private val halfBodyW: Float = playerCarId.trackHalfWidth + 0.08f
     private val halfBodyL: Float = 2.26f
-    private val yawInertia: Float = massKg * (4.4f * 4.4f + 2.0f * 2.0f) / 12f
+    private val yawInertia: Float = massKg * (4.4f * 4.4f + 2.0f * 2.0f) / 12f * 0.72f
     private val invMass: Float = 1f / massKg
     private val invInertia: Float = 1f / yawInertia
 
@@ -232,9 +254,9 @@ class RacePhysicsEngine(
     }
     private val peakEngineForceN: Float = playerCarId.horsepower * 11.4f
     private val maxBrakeForceN: Float = massKg * 13.0f
-    private val tireMuAsphalt: Float = 1.48f + playerCarId.gripScore * 0.32f
-    private val tireMuGravel: Float = 0.72f
-    private val maxSteerAngleRad: Float = 0.52f // ~30 degrees real steering lock
+    private val tireMuAsphalt: Float = 1.95f + playerCarId.gripScore * 0.34f
+    private val tireMuGravel: Float = 0.78f
+    private val maxSteerAngleRad: Float = 0.60f // ~34.4 degrees crisp supercar steering lock
     private val gearRatios = floatArrayOf(3.18f, 2.18f, 1.60f, 1.24f, 0.98f, 0.81f)
     private val finalDrive = 3.55f
     private val wheelRadius = playerCarId.wheelRadius
@@ -334,6 +356,11 @@ class RacePhysicsEngine(
         playerTotalProgress = proj.progress
         currentSectorName = proj.sample.sectorName
         collisionSoundCooldown = 0f
+        scrapeIntensity = 0f
+        scratchFL = 0f
+        scratchFR = 0f
+        scratchRL = 0f
+        scratchRR = 0f
 
         prevPosition = position
         prevGroundY = groundY
@@ -411,6 +438,8 @@ class RacePhysicsEngine(
         if (nitroCooldown > 0f) nitroCooldown = (nitroCooldown - dt).coerceAtLeast(0f)
         if (collisionSoundCooldown > 0f) collisionSoundCooldown = (collisionSoundCooldown - dt).coerceAtLeast(0f)
         if (collisionCameraShake > 0f) collisionCameraShake = (collisionCameraShake * exp(-dt * 9.5).toFloat()).coerceAtLeast(0f)
+        // Smooth decay of scrape spark intensity between contact ticks
+        scrapeIntensity = (scrapeIntensity * exp(-dt * 14.0).toFloat()).coerceAtLeast(0f)
 
         // 5-light starting gantry countdown
         if (!isRaceStarted) {
@@ -432,10 +461,10 @@ class RacePhysicsEngine(
         }
         isBraking = effectiveBrake > 0.12f
 
-        // Speed-sensitive steering lock (gives full lock at low speeds & crisp precision at 300 km/h!)
+        // Speed-sensitive steering lock (generous authority across low, mid & high speeds!)
         val speedForLock = sqrt(velX * velX + velZ * velZ)
-        val highSpeedLockScale = (1f / (1f + (speedForLock / 46f) * 0.65f)).coerceIn(0.32f, 1.0f)
-        val steerResponse = if (abs(input.steer) > abs(currentSteerSmooth)) 10.5f else 13.5f
+        val highSpeedLockScale = (1f / (1f + (speedForLock / 72f) * 0.45f)).coerceIn(0.56f, 1.0f)
+        val steerResponse = if (abs(input.steer) > abs(currentSteerSmooth)) 13.0f else 16.0f
         currentSteerSmooth += (input.steer.coerceIn(-1f, 1f) - currentSteerSmooth) * (1f - exp(-dt * steerResponse).toFloat())
         // Positive deltaSteer = turn LEFT (+omega), matching right = -cos(yaw), sin(yaw)
         val deltaSteerRad = -currentSteerSmooth * maxSteerAngleRad * highSpeedLockScale
@@ -562,11 +591,11 @@ class RacePhysicsEngine(
 
         // Braking loosens rear axle slightly for organic handbrake/trail-braking drift initiation!
         val rearGripFactor = if (brakeRatio > 0.15f && abs(currentSteerSmooth) > 0.25f) 0.72f else 1.0f
-        val peakFrontFy = fzFront * muBase * 1.05f
+        val peakFrontFy = fzFront * muBase * 1.18f
         val peakRearFy = fzRear * muBase * rearGripFactor
 
         // Magic Formula curve: F = -Fz * mu * sin(C * atan(B * alpha))
-        val stiffnessB = if (isOffTrack) 5.2f else 8.8f
+        val stiffnessB = if (isOffTrack) 5.8f else 10.5f
         val shapeC = 1.38f
         var fyFrontTire = -peakFrontFy * sin(shapeC * atan(stiffnessB * alphaFront))
         var fyRear = -peakRearFy * sin(shapeC * atan(stiffnessB * alphaRear))
@@ -640,6 +669,8 @@ class RacePhysicsEngine(
 
         var maxPenetration = 0f
         var hitCornerSide = 0f
+        var hitCornerLocalX = 0f
+        var hitCornerLocalZ = 0f
         var hitLeverX = 0f
         var hitLeverZ = 0f
 
@@ -653,6 +684,8 @@ class RacePhysicsEngine(
                 if (pen > maxPenetration) {
                     maxPenetration = pen
                     hitCornerSide = side
+                    hitCornerLocalX = lx
+                    hitCornerLocalZ = lz
                     hitLeverX = rx
                     hitLeverZ = rz
                 }
@@ -663,49 +696,94 @@ class RacePhysicsEngine(
             // Wall normal points INWARD toward track center (-sampleR * hitCornerSide)
             val nx = -sampleR.x * hitCornerSide
             val nz = -sampleR.z * hitCornerSide
+            val tx = -nz
+            val tz = nx
 
             // Push car out along exact wall normal ONLY by the actual corner penetration
             position = Vec3(position.x + nx * (maxPenetration + 0.015f), position.y, position.z + nz * (maxPenetration + 0.015f))
 
+            // World-space contact point on the guardrail for spark emission
+            val contactX = position.x + hitLeverX
+            val contactZ = position.z + hitLeverZ
+            val contactY = proj.groundY + 0.42f
+
             // Velocity at the EXACT impact corner (includes rotational velocity omega x r!)
-            // Remember: positive omega rotates nose toward -right (i.e. 2D cross in (right, fwd) frame)
             val leverRight = hitLeverX * cRightX + hitLeverZ * cRightZ
             val leverFwd = hitLeverX * cFwdX + hitLeverZ * cFwdZ
             val cornerVx = velX + (-yawRateRad * leverFwd * cRightX + yawRateRad * leverRight * cFwdX)
             val cornerVz = velZ + (-yawRateRad * leverFwd * cRightZ + yawRateRad * leverRight * cFwdZ)
 
             val vn = cornerVx * nx + cornerVz * nz // negative = moving INTO the guardrail
+            val vt = cornerVx * tx + cornerVz * tz
+            val tangentialSpeed = abs(vt)
+
+            // Impact angle cosine: < 0.60 = glancing corner scrape, >= 0.60 = steep head-on crash
+            val cosImpact = abs(cFwdX * nx + cFwdZ * nz)
+            val isGlancingScrape = cosImpact < 0.60f
+
+            // Record continuous spark contact & accumulate bare-metal scratch wear on the struck corner
+            if (tangentialSpeed > 2.2f || -vn > 1.2f) {
+                val scrapeStrength = ((tangentialSpeed / 28f) + (-vn.coerceAtMost(0f) / 14f)).coerceIn(0.22f, 1.0f)
+                scrapeIntensity = maxOf(scrapeIntensity, scrapeStrength)
+                scrapeWorldPos = Vec3(contactX, contactY, contactZ)
+                scrapeNormalX = nx
+                scrapeNormalZ = nz
+                // Spray sparks opposite to corner travel direction along the rail
+                val moveDir = if (vt >= 0f) -1f else 1f
+                scrapeTangentX = tx * moveDir
+                scrapeTangentZ = tz * moveDir
+
+                val wearAdd = dt * (0.45f + scrapeStrength * 1.4f)
+                when {
+                    hitCornerLocalZ > 0f && hitCornerLocalX < 0f -> scratchFL = (scratchFL + wearAdd).coerceAtMost(1f)
+                    hitCornerLocalZ > 0f && hitCornerLocalX > 0f -> scratchFR = (scratchFR + wearAdd).coerceAtMost(1f)
+                    hitCornerLocalZ < 0f && hitCornerLocalX < 0f -> scratchRL = (scratchRL + wearAdd).coerceAtMost(1f)
+                    else -> scratchRR = (scratchRR + wearAdd).coerceAtMost(1f)
+                }
+            }
+
             if (vn < 0f) {
-                val rCrossN = hitLeverZ * nx - hitLeverX * nz // 2D torque arm perpendicular to normal
-                val restitution = if (-vn > 5f) 0.24f else 0.08f
+                val rCrossN = hitLeverZ * nx - hitLeverX * nz
+                val restitution = if (isGlancingScrape) 0.04f else if (-vn > 5f) 0.20f else 0.08f
                 val denomImpulse = invMass + (rCrossN * rCrossN) * invInertia
                 val jNormal = -(1f + restitution) * vn / denomImpulse
 
-                // Apply REAL rigid-body linear & angular impulse! (NO fake track-flow auto-rotation!)
+                // Push velocity off the barrier wall
                 velX += jNormal * nx * invMass
                 velZ += jNormal * nz * invMass
-                // Sign matches our yaw convention (+omega turns nose toward -right)
+
                 val torqueSign = if (hitCornerSide > 0f) 1f else -1f
-                val crossTorque = -(leverRight * (nx * cFwdX + nz * cFwdZ) - leverFwd * (nx * cRightX + nz * cRightZ))
-                yawRateRad += (crossTorque * jNormal * invInertia * 0.85f).coerceIn(-4.2f, 4.2f)
+                if (isGlancingScrape) {
+                    // Glancing corner scrape: smoothly damp spin & gently slide along barrier (NO violent spin-out!)
+                    yawRateRad *= exp(-dt * 12.0).toFloat()
+                    // Subtle aligning scrape drag along the rail
+                    val scrapeDrag = 0.09f
+                    val jFriction = (-vt / denomImpulse).coerceIn(-jNormal * scrapeDrag, jNormal * scrapeDrag)
+                    velX += jFriction * tx * invMass
+                    velZ += jFriction * tz * invMass
+                } else {
+                    // Steep head-on impact: realistic weight jolt & capped rotational rebound
+                    val crossTorque = -(leverRight * (nx * cFwdX + nz * cFwdZ) - leverFwd * (nx * cRightX + nz * cRightZ))
+                    yawRateRad += (crossTorque * jNormal * invInertia * 0.42f).coerceIn(-1.25f, 1.25f)
 
-                // Coulomb metal-on-paint rail friction along tangent
-                val tx = -nz
-                val tz = nx
-                val vt = cornerVx * tx + cornerVz * tz
-                val muWall = 0.28f
-                val jFriction = (-vt / denomImpulse).coerceIn(-jNormal * muWall, jNormal * muWall)
-                velX += jFriction * tx * invMass
-                velZ += jFriction * tz * invMass
+                    val muWall = 0.24f
+                    val jFriction = (-vt / denomImpulse).coerceIn(-jNormal * muWall, jNormal * muWall)
+                    velX += jFriction * tx * invMass
+                    velZ += jFriction * tz * invMass
+                }
 
-                // Physical weight jolt: suspension heave + impact pitch/roll + camera shake + audio!
+                // Physical weight jolt: suspension heave + impact pitch/roll + camera shake + audio
                 val impactSpeed = -vn
-                if (impactSpeed > 1.8f) {
-                    val intensity = (impactSpeed / 18f).coerceIn(0.18f, 1.0f)
+                if (impactSpeed > 1.8f || (isGlancingScrape && tangentialSpeed > 6f)) {
+                    val intensity = if (isGlancingScrape) {
+                        ((impactSpeed / 22f) + (tangentialSpeed / 55f)).coerceIn(0.14f, 0.55f)
+                    } else {
+                        (impactSpeed / 18f).coerceIn(0.20f, 1.0f)
+                    }
                     collisionCameraShake = maxOf(collisionCameraShake, intensity)
-                    suspVelY += intensity * 0.65f
-                    suspPitchVel += (if (leverFwd > 0f) 1f else -1f) * intensity * 24f
-                    suspRollVel += torqueSign * intensity * 22f
+                    suspVelY += intensity * 0.50f
+                    suspPitchVel += (if (leverFwd > 0f) 1f else -1f) * intensity * (if (isGlancingScrape) 10f else 22f)
+                    suspRollVel += torqueSign * intensity * (if (isGlancingScrape) 12f else 20f)
                     if (impactSpeed > 2.6f && collisionSoundCooldown <= 0f) {
                         collisionEventSeq++
                         lastCollisionIntensity = intensity

@@ -242,19 +242,19 @@ class ShaderProgram {
 
                     if (rad > 0.25 && rad < 0.42) {
                         if (abs(ln.x) < 0.58) {
-                            // Tread surface: circumferential rain channels + angled chevron sport sipes
+                            // Sleek semi-slick racing tire tread: subtle shallow rain channels (no aggressive pickup lugs!)
                             float xNorm = vLocalPos.x / 0.165;
-                            float groove = smoothstep(0.055, 0.015, abs(abs(xNorm) - 0.36))
-                                         + smoothstep(0.045, 0.012, abs(xNorm));
-                            float chevPhase = fract((ang * 4.5 - abs(xNorm) * 0.85) * 3.183098);
-                            float sipe = smoothstep(0.11, 0.02, abs(chevPhase - 0.5)) * smoothstep(0.10, 0.28, abs(xNorm));
-                            float treadCut = clamp(groove + sipe * 0.72, 0.0, 1.0);
-                            rubberCol = mix(baseColor * 1.18 + vec3(micro), baseColor * 0.36, treadCut);
+                            float groove = smoothstep(0.036, 0.010, abs(abs(xNorm) - 0.36))
+                                         + smoothstep(0.030, 0.008, abs(xNorm));
+                            float chevPhase = fract((ang * 3.0 - abs(xNorm) * 0.65) * 3.183098);
+                            float sipe = smoothstep(0.07, 0.015, abs(chevPhase - 0.5)) * smoothstep(0.14, 0.30, abs(xNorm));
+                            float treadCut = clamp(groove * 0.85 + sipe * 0.32, 0.0, 1.0);
+                            rubberCol = mix(baseColor * 1.12 + vec3(micro), baseColor * 0.58, treadCut);
                         } else {
-                            // Sidewall: concentric molded ribbing + radial shoulder serrations
-                            float ring = sin(rad * 195.0) * 0.5 + 0.5;
-                            float radialTick = smoothstep(0.65, 0.95, sin(ang * 48.0)) * smoothstep(0.28, 0.33, rad);
-                            rubberCol = baseColor * (0.94 + ring * 0.09 + radialTick * 0.07) + vec3(micro * 0.85);
+                            // Sidewall: subtle concentric molded satin ribs
+                            float ring = sin(rad * 185.0) * 0.5 + 0.5;
+                            float radialTick = smoothstep(0.75, 0.96, sin(ang * 40.0)) * smoothstep(0.28, 0.33, rad);
+                            rubberCol = baseColor * (0.95 + ring * 0.06 + radialTick * 0.04) + vec3(micro * 0.65);
                         }
                     } else {
                         // Other pure matte rubber trims (exhaust interiors, seals, underbody)

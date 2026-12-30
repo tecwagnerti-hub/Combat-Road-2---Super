@@ -83,29 +83,29 @@ object CarDetailAssembly {
             }
         )
 
-        // Crisp front windshield header seal & rear glass header seal
+        // Slimmer, flush front windshield header seal & rear glass header seal (no floating thick black bar!)
         val front = stations.first()
         val rear = stations.last()
         mb.addChamferedPrism(
-            Vec3(0f, front.second + 0.012f, front.first + 0.008f),
-            front.third * 0.96f, 0.016f, 0.026f, 0.006f,
+            Vec3(0f, front.second + 0.004f, front.first - 0.006f),
+            front.third * 0.90f, 0.008f, 0.014f, 0.003f,
             darkTrim, VertexMaterial.DARK_PLASTIC
         )
         mb.addChamferedPrism(
-            Vec3(0f, rear.second + 0.012f, rear.first - 0.008f),
-            rear.third * 0.96f, 0.016f, 0.026f, 0.006f,
+            Vec3(0f, rear.second + 0.004f, rear.first + 0.006f),
+            rear.third * 0.90f, 0.008f, 0.014f, 0.003f,
             darkTrim, VertexMaterial.DARK_PLASTIC
         )
 
-        // Subtle sculpted side roof drip channels / weatherstrip moldings
+        // Subtle recessed side roof drip channels tucked snugly into the roof shoulder
         for (sign in listOf(-1f, 1f)) {
             for (i in 0 until stations.size - 1) {
                 val (z0, y0, hw0) = stations[i]
                 val (z1, y1, hw1) = stations[i + 1]
                 mb.addStrut(
-                    Vec3(sign * (hw0 * 0.94f), y0 + 0.026f, z0),
-                    Vec3(sign * (hw1 * 0.94f), y1 + 0.026f, z1),
-                    radius = 0.011f, sides = 5,
+                    Vec3(sign * (hw0 * 0.91f), y0 + 0.012f, z0),
+                    Vec3(sign * (hw1 * 0.91f), y1 + 0.012f, z1),
+                    radius = 0.0055f, sides = 5,
                     color = matteBlack, material = VertexMaterial.DARK_PLASTIC
                 )
             }
@@ -123,10 +123,8 @@ object CarDetailAssembly {
     }
 
     /**
-     * Builds a sculpted, recessed multi-element headlight pod with:
-     *  - dark recessed housing bucket + chrome perimeter trim bezel
-     *  - circular chrome projector barrels with bi-LED optical lenses
-     *  - crisp angular LED DRL light signature
+     * Builds a sleek, ultra-flush, low-profile recessed multi-element headlight pod
+     * that hugs the sloped hood/fender surface with zero floating flaps or protruding struts.
      */
     fun buildSculptedHeadlight(
         mb: MeshBuilder,
@@ -144,87 +142,83 @@ object CarDetailAssembly {
         fun xform(local: Vec3): Vec3 =
             local.rotateX(rotX).rotateY(rotY) + center
 
-        // 1. Dark recessed optical housing bucket (sunk deep into nose contour to prevent gaps!)
+        val slimH = halfH.coerceAtMost(0.032f)
+        val slimD = halfD.coerceAtMost(0.105f)
+
+        // 1. Low-profile smoked recessed optical housing nestled flush into the nose
         mb.addChamferedPrism(
-            center = center + Vec3(0f, -0.008f, -0.026f),
-            halfX = halfW, halfY = halfH, halfZ = halfD,
-            bevel = (halfH * 0.35f).coerceAtLeast(0.008f),
+            center = center + Vec3(0f, -0.012f, -0.014f),
+            halfX = halfW, halfY = slimH * 0.92f, halfZ = slimD,
+            bevel = (slimH * 0.36f).coerceAtLeast(0.006f),
             color = lensSmoked, material = VertexMaterial.DARK_PLASTIC,
+            taperTopX = 0.94f, taperTopZ = 0.90f,
             rotX = rotX, rotY = rotY
         )
 
-        // 2. Sculpted outer metallic trim rim framing the headlight aperture
-        val rimThick = 0.010f
-        val rCorners = listOf(
-            xform(Vec3(-halfW, -halfH, halfD * 0.85f)),
-            xform(Vec3(halfW, -halfH, halfD * 0.85f)),
-            xform(Vec3(halfW, halfH, halfD * 0.85f)),
-            xform(Vec3(-halfW, halfH, halfD * 0.85f))
+        // 2. Thin top chrome brow bezel hugging the upper aperture edge (no clunky boxy frame!)
+        mb.addStrut(
+            xform(Vec3(-halfW * 0.92f, slimH * 0.72f, slimD * 0.72f)),
+            xform(Vec3(halfW * 0.92f, slimH * 0.72f, slimD * 0.72f)),
+            radius = 0.005f, sides = 5, color = brushedAlu, material = VertexMaterial.STEEL_STRUCT
         )
-        for (i in 0 until 4) {
-            mb.addStrut(rCorners[i], rCorners[(i + 1) % 4], rimThick, 5, matteBlack, VertexMaterial.CARBON_FIBER)
-        }
 
-        // 3. Multi-element projector barrels + glowing bi-LED optical lenses
-        val spacing = if (projectorCount > 1) (halfW * 1.16f) / (projectorCount - 1) else 0f
+        // 3. Multi-element projector barrels + crisp bi-LED optical lenses tucked cleanly inside
+        val spacing = if (projectorCount > 1) (halfW * 1.12f) / (projectorCount - 1) else 0f
         for (p in 0 until projectorCount) {
-            val ox = if (projectorCount == 1) 0f else (-halfW * 0.58f + p * spacing)
-            val lensR = (halfH * 0.56f).coerceIn(0.018f, 0.036f)
-            val pCenter = xform(Vec3(ox, 0.002f, halfD * 0.62f))
-            val pFront = xform(Vec3(ox, 0.002f, halfD * 0.96f))
+            val ox = if (projectorCount == 1) 0f else (-halfW * 0.56f + p * spacing)
+            val lensR = (slimH * 0.54f).coerceIn(0.013f, 0.024f)
+            val pBack = xform(Vec3(ox, 0.002f, slimD * 0.25f))
+            val pFront = xform(Vec3(ox, 0.002f, slimD * 0.88f))
 
-            // Chrome projector shroud barrel
-            mb.addStrut(pCenter, pFront, radius = lensR * 1.24f, sides = 10, color = chrome, material = VertexMaterial.CHROME)
-            // Inner dark optical ring
+            mb.addStrut(pBack, pFront, radius = lensR * 1.22f, sides = 10, color = chrome, material = VertexMaterial.CHROME)
             mb.addStrut(
-                xform(Vec3(ox, 0.002f, halfD * 0.88f)),
-                xform(Vec3(ox, 0.002f, halfD * 1.02f)),
-                radius = lensR * 0.96f, sides = 10, color = darkTrim, material = VertexMaterial.DARK_PLASTIC
+                xform(Vec3(ox, 0.002f, slimD * 0.76f)),
+                xform(Vec3(ox, 0.002f, slimD * 0.96f)),
+                radius = lensR * 0.94f, sides = 10, color = darkTrim, material = VertexMaterial.DARK_PLASTIC
             )
-            // Crisp bright bi-LED projector lens core
             mb.addStrut(
-                xform(Vec3(ox, 0.002f, halfD * 0.94f)),
-                xform(Vec3(ox, 0.002f, halfD * 1.06f)),
-                radius = lensR * 0.72f, sides = 10, color = ledWhite, material = VertexMaterial.EMISSIVE_STRONG
+                xform(Vec3(ox, 0.002f, slimD * 0.84f)),
+                xform(Vec3(ox, 0.002f, slimD * 1.00f)),
+                radius = lensR * 0.70f, sides = 10, color = ledWhite, material = VertexMaterial.EMISSIVE_STRONG
             )
         }
 
-        // 4. Car-specific sharp LED DRL light guide signature
+        // 4. Car-specific sharp flush LED DRL light guide signature
         when (drlStyle) {
             HeadlightDrlStyle.SVJ_Y -> {
-                val pIn = xform(Vec3(-sideSign * halfW * 0.78f, -halfH * 0.42f, halfD * 1.05f))
-                val pMid = xform(Vec3(sideSign * halfW * 0.14f, -halfH * 0.10f, halfD * 1.06f))
-                val pUp = xform(Vec3(sideSign * halfW * 0.84f, halfH * 0.52f, halfD * 1.00f))
-                val pLow = xform(Vec3(sideSign * halfW * 0.86f, -halfH * 0.60f, halfD * 0.98f))
-                mb.addStrut(pIn, pMid, 0.011f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
-                mb.addStrut(pMid, pUp, 0.009f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
-                mb.addStrut(pMid, pLow, 0.009f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                val pIn = xform(Vec3(-sideSign * halfW * 0.80f, -slimH * 0.34f, slimD * 0.96f))
+                val pMid = xform(Vec3(sideSign * halfW * 0.14f, -slimH * 0.08f, slimD * 0.98f))
+                val pUp = xform(Vec3(sideSign * halfW * 0.82f, slimH * 0.44f, slimD * 0.90f))
+                val pLow = xform(Vec3(sideSign * halfW * 0.84f, -slimH * 0.46f, slimD * 0.90f))
+                mb.addStrut(pIn, pMid, 0.008f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                mb.addStrut(pMid, pUp, 0.007f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                mb.addStrut(pMid, pLow, 0.007f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
             }
             HeadlightDrlStyle.STACKED_BLADE -> {
-                val pBot = xform(Vec3(-sideSign * halfW * 0.65f, -halfH * 0.68f, halfD * 1.02f))
-                val pCor = xform(Vec3(sideSign * halfW * 0.72f, -halfH * 0.58f, halfD * 1.00f))
-                val pTop = xform(Vec3(sideSign * halfW * 0.76f, halfH * 0.68f, halfD * 0.95f))
-                mb.addStrut(pBot, pCor, 0.010f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
-                mb.addStrut(pCor, pTop, 0.010f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                val pBot = xform(Vec3(-sideSign * halfW * 0.68f, -slimH * 0.56f, slimD * 0.94f))
+                val pCor = xform(Vec3(sideSign * halfW * 0.74f, -slimH * 0.46f, slimD * 0.92f))
+                val pTop = xform(Vec3(sideSign * halfW * 0.76f, slimH * 0.52f, slimD * 0.86f))
+                mb.addStrut(pBot, pCor, 0.0075f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                mb.addStrut(pCor, pTop, 0.0075f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
             }
             HeadlightDrlStyle.BROW_SWEEP -> {
-                val p0 = xform(Vec3(-sideSign * halfW * 0.86f, halfH * 0.56f, halfD * 1.02f))
-                val p1 = xform(Vec3(sideSign * halfW * 0.10f, halfH * 0.64f, halfD * 1.05f))
-                val p2 = xform(Vec3(sideSign * halfW * 0.88f, halfH * 0.42f, halfD * 0.98f))
-                mb.addStrut(p0, p1, 0.011f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
-                mb.addStrut(p1, p2, 0.010f, 5, if (amberAccent) ledAmber else ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                val p0 = xform(Vec3(-sideSign * halfW * 0.84f, slimH * 0.46f, slimD * 0.94f))
+                val p1 = xform(Vec3(sideSign * halfW * 0.12f, slimH * 0.52f, slimD * 0.96f))
+                val p2 = xform(Vec3(sideSign * halfW * 0.86f, slimH * 0.34f, slimD * 0.90f))
+                mb.addStrut(p0, p1, 0.008f, 5, ledWhite, VertexMaterial.EMISSIVE_STRONG)
+                mb.addStrut(p1, p2, 0.007f, 5, if (amberAccent) ledAmber else ledWhite, VertexMaterial.EMISSIVE_STRONG)
             }
             HeadlightDrlStyle.DUAL_HALO -> {
                 for (ox in listOf(-halfW * 0.45f, halfW * 0.45f)) {
-                    val hr = halfH * 0.68f
+                    val hr = slimH * 0.64f
                     val segs = 10
                     for (i in 0 until segs) {
                         val a0 = (i.toFloat() / segs) * (PI * 2.0).toFloat()
                         val a1 = ((i + 1).toFloat() / segs) * (PI * 2.0).toFloat()
                         mb.addStrut(
-                            xform(Vec3(ox + cos(a0) * hr, sin(a0) * hr, halfD * 1.04f)),
-                            xform(Vec3(ox + cos(a1) * hr, sin(a1) * hr, halfD * 1.04f)),
-                            radius = 0.007f, sides = 4,
+                            xform(Vec3(ox + cos(a0) * hr, sin(a0) * hr, slimD * 0.96f)),
+                            xform(Vec3(ox + cos(a1) * hr, sin(a1) * hr, slimD * 0.96f)),
+                            radius = 0.0055f, sides = 4,
                             color = ledAmber, material = VertexMaterial.EMISSIVE_STRONG
                         )
                     }
@@ -232,14 +226,154 @@ object CarDetailAssembly {
             }
         }
 
-        // 5. Outer amber side marker strip
+        // 5. Slim amber corner marker flush with housing edge
         if (amberAccent) {
             mb.addStrut(
-                xform(Vec3(sideSign * halfW * 0.92f, -halfH * 0.55f, halfD * 0.72f)),
-                xform(Vec3(sideSign * halfW * 0.92f, halfH * 0.35f, halfD * 0.52f)),
-                radius = 0.008f, sides = 4, color = ledAmber, material = VertexMaterial.EMISSIVE_STRONG
+                xform(Vec3(sideSign * halfW * 0.90f, -slimH * 0.38f, slimD * 0.68f)),
+                xform(Vec3(sideSign * halfW * 0.90f, slimH * 0.34f, slimD * 0.52f)),
+                radius = 0.0055f, sides = 4, color = ledAmber, material = VertexMaterial.EMISSIVE_STRONG
             )
         }
+    }
+
+    /**
+     * Crisp narrow exterior body panel shut-lines, flush door handles, hood seams,
+     * cowl vent slats, front-fender side air-extractor gills, and circular fuel cap ring.
+     */
+    fun buildPanelLinesAndVents(
+        mb: MeshBuilder,
+        doorFrontZ: Float,
+        doorRearZ: Float,
+        sillY: Float,
+        midY: Float,
+        beltY: Float,
+        doorHalfW: Float,
+        hoodTipZ: Float,
+        hoodBaseZ: Float,
+        hoodTipY: Float,
+        hoodBaseY: Float,
+        hoodHalfW: Float,
+        fenderGillZ: Float,
+        fenderGillY: Float,
+        fenderGillHalfW: Float,
+        fuelCapZ: Float,
+        fuelCapY: Float,
+        fuelCapHalfW: Float,
+        addSideGills: Boolean = true,
+        addSideIntakeSlash: Boolean = true
+    ) {
+        val seamCol = Color4.fromHex(0x090C11)
+        val seamMat = VertexMaterial.DARK_PLASTIC
+
+        for (sign in listOf(-1f, 1f)) {
+            val sx = sign * (doorHalfW + 0.008f)
+            // 1. Crisp vertical front & rear door opening shut-lines + lower sill door seam
+            mb.addStrut(Vec3(sx, sillY, doorFrontZ), Vec3(sx - sign * 0.015f, midY, doorFrontZ - 0.02f), 0.0048f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(sx - sign * 0.015f, midY, doorFrontZ - 0.02f), Vec3(sx - sign * 0.032f, beltY, doorFrontZ - 0.08f), 0.0048f, 4, seamCol, seamMat)
+
+            mb.addStrut(Vec3(sx, sillY, doorRearZ), Vec3(sx - sign * 0.012f, midY, doorRearZ - 0.05f), 0.0048f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(sx - sign * 0.012f, midY, doorRearZ - 0.05f), Vec3(sx - sign * 0.028f, beltY, doorRearZ - 0.02f), 0.0048f, 4, seamCol, seamMat)
+
+            // Bottom door seam & rocker crease line
+            mb.addStrut(Vec3(sx, sillY + 0.018f, doorFrontZ), Vec3(sx, sillY + 0.018f, doorRearZ), 0.0045f, 4, seamCol, seamMat)
+
+            // 2. Sculpted flush aero door handle tucked neatly along the upper door beltline
+            val hz = doorRearZ + 0.18f
+            val hy = beltY - 0.095f
+            val hx = sx - sign * 0.010f
+            mb.addChamferedPrism(
+                Vec3(hx, hy, hz), 0.008f, 0.014f, 0.068f, 0.004f,
+                seamCol, seamMat
+            )
+            mb.addChamferedPrism(
+                Vec3(hx + sign * 0.006f, hy + 0.002f, hz), 0.006f, 0.009f, 0.054f, 0.003f,
+                carbon, VertexMaterial.CARBON_FIBER
+            )
+
+            // 3. Narrow side beltline air-intake slash / side blade groove
+            if (addSideIntakeSlash) {
+                val sz0 = doorRearZ + 0.02f
+                val sz1 = doorRearZ - 0.24f
+                mb.addStrut(
+                    Vec3(sx + sign * 0.006f, midY + 0.05f, sz0),
+                    Vec3(sx + sign * 0.032f, midY + 0.16f, sz1),
+                    radius = 0.007f, sides = 4, color = seamCol, material = seamMat
+                )
+                mb.addStrut(
+                    Vec3(sx + sign * 0.004f, midY - 0.04f, sz0 + 0.03f),
+                    Vec3(sx + sign * 0.028f, midY + 0.06f, sz1 + 0.02f),
+                    radius = 0.006f, sides = 4, color = seamCol, material = seamMat
+                )
+            }
+
+            // 4. Front fender side air-extractor gills (3 angled narrow louver vents behind front wheel!)
+            if (addSideGills) {
+                val gx = sign * (fenderGillHalfW + 0.010f)
+                for (g in 0..2) {
+                    val gz = fenderGillZ - g * 0.056f
+                    mb.addStrut(
+                        Vec3(gx, fenderGillY + 0.055f, gz - 0.024f),
+                        Vec3(gx + sign * 0.006f, fenderGillY - 0.065f, gz + 0.022f),
+                        radius = 0.0065f, sides = 4, color = seamCol, material = seamMat
+                    )
+                    // Fine metallic louver edge highlight
+                    mb.addStrut(
+                        Vec3(gx + sign * 0.006f, fenderGillY + 0.048f, gz - 0.020f),
+                        Vec3(gx + sign * 0.011f, fenderGillY - 0.058f, gz + 0.026f),
+                        radius = 0.0028f, sides = 4, color = brushedAlu, material = VertexMaterial.STEEL_STRUCT
+                    )
+                }
+            }
+
+            // 5. Hood / frunk longitudinal shut-line seam
+            mb.addStrut(
+                Vec3(sign * (hoodHalfW * 0.78f), hoodTipY + 0.008f, hoodTipZ),
+                Vec3(sign * hoodHalfW, hoodBaseY + 0.008f, hoodBaseZ),
+                radius = 0.0045f, sides = 4, color = seamCol, material = seamMat
+            )
+        }
+
+        // Front hood nose leading-edge shut-line & recessed windshield-base cowl intake strip
+        mb.addStrut(
+            Vec3(-hoodHalfW * 0.78f, hoodTipY + 0.008f, hoodTipZ),
+            Vec3(hoodHalfW * 0.78f, hoodTipY + 0.008f, hoodTipZ),
+            radius = 0.0045f, sides = 4, color = seamCol, material = seamMat
+        )
+        mb.addChamferedPrism(
+            Vec3(0f, hoodBaseY + 0.005f, hoodBaseZ + 0.02f),
+            hoodHalfW * 0.74f, 0.006f, 0.032f, 0.002f,
+            matteBlack, VertexMaterial.DARK_PLASTIC
+        )
+        // Subtle twin hood heat-extractor seam slots
+        val slotZ = (hoodTipZ + hoodBaseZ) * 0.50f
+        val slotY = (hoodTipY + hoodBaseY) * 0.50f + 0.010f
+        val slotSlope = kotlin.math.atan2((hoodBaseY - hoodTipY).toDouble(), (hoodTipZ - hoodBaseZ).toDouble()).toFloat()
+        for (sign in listOf(-1f, 1f)) {
+            mb.addChamferedPrism(
+                Vec3(sign * (hoodHalfW * 0.42f), slotY, slotZ),
+                0.085f, 0.006f, 0.048f, 0.002f,
+                seamCol, seamMat, rotX = slotSlope.coerceIn(0.05f, 0.35f)
+            )
+            mb.addChamferedPrism(
+                Vec3(sign * (hoodHalfW * 0.42f), slotY + 0.005f, slotZ),
+                0.075f, 0.004f, 0.009f, 0.001f,
+                brushedAlu, VertexMaterial.STEEL_STRUCT, rotX = slotSlope.coerceIn(0.05f, 0.35f)
+            )
+        }
+
+        // 6. Circular brushed-metal / dark-ring fuel filler cap on driver's rear quarter panel
+        val capC = Vec3(fuelCapHalfW + 0.008f, fuelCapY, fuelCapZ)
+        val capR = 0.044f
+        for (i in 0 until 10) {
+            val a0 = (i.toFloat() / 10f) * (PI * 2.0).toFloat()
+            val a1 = ((i + 1).toFloat() / 10f) * (PI * 2.0).toFloat()
+            mb.addStrut(
+                capC + Vec3(0f, sin(a0) * capR, cos(a0) * capR),
+                capC + Vec3(0f, sin(a1) * capR, cos(a1) * capR),
+                radius = 0.0042f, sides = 4, color = seamCol, material = seamMat
+            )
+        }
+        mb.addStrut(capC - Vec3(0.004f, 0f, 0f), capC + Vec3(0.004f, 0f, 0f), capR * 0.80f, 10, brushedAlu, VertexMaterial.STEEL_STRUCT)
     }
 
     /**

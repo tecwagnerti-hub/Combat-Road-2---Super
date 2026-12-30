@@ -177,11 +177,35 @@ object FordGt2017Builder {
             )
         }
 
-        // 3. Smooth 18-segment flared wheel arches hugging tires cleanly
+        // 3. Smooth 24-segment flared wheel arches clamped safely beneath fender crown
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX - 0.01f), rWheel, zFront, rWheel + 0.022f, rWheel + 0.072f, 0.11f, 18, paint.brighten(1.04f), paintMat)
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zRear, rWheel + 0.022f, rWheel + 0.078f, 0.13f, 18, paint.brighten(1.04f), paintMat)
+            mb.addWheelArchFlare(sign * (trackX - 0.01f), rWheel, zFront, rWheel + 0.020f, rWheel + 0.056f, 0.095f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.69f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zRear, rWheel + 0.020f, rWheel + 0.062f, 0.11f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
         }
+
+        // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
+        CarDetailAssembly.buildPanelLinesAndVents(
+            mb = mb,
+            doorFrontZ = 0.68f,
+            doorRearZ = -0.32f,
+            sillY = 0.26f,
+            midY = 0.42f,
+            beltY = 0.68f,
+            doorHalfW = 0.88f,
+            hoodTipZ = 2.08f,
+            hoodBaseZ = 0.96f,
+            hoodTipY = 0.46f,
+            hoodBaseY = 0.69f,
+            hoodHalfW = 0.56f,
+            fenderGillZ = 0.92f,
+            fenderGillY = 0.54f,
+            fenderGillHalfW = 0.95f,
+            fuelCapZ = -0.96f,
+            fuelCapY = 0.68f,
+            fuelCapHalfW = 0.96f,
+            addSideGills = true,
+            addSideIntakeSlash = false
+        )
 
         // 4. Twin Glossy Black Racing Stripes (continuous nose → hood → roof → rear deck!)
         val stripeOffsetInner = 0.032f
@@ -382,17 +406,17 @@ object FordGt2017Builder {
             )
         }
 
-        // 9. Sculpted Recessed Multi-Projector Teardrop Headlights
+        // 9. Ultra-flush recessed multi-projector teardrop headlights aligned to Ford GT nose slope
         for (sign in listOf(-1f, 1f)) {
             CarDetailAssembly.buildSculptedHeadlight(
                 mb = mb,
                 sideSign = sign,
-                center = Vec3(sign * 0.69f, 0.54f, 1.94f),
-                halfW = 0.145f,
-                halfH = 0.046f,
-                halfD = 0.16f,
-                rotX = 0.32f,
-                rotY = sign * -0.22f,
+                center = Vec3(sign * 0.68f, 0.54f, 1.92f),
+                halfW = 0.135f,
+                halfH = 0.024f,
+                halfD = 0.095f,
+                rotX = 0.36f,
+                rotY = sign * -0.18f,
                 projectorCount = 3,
                 drlStyle = CarDetailAssembly.HeadlightDrlStyle.STACKED_BLADE,
                 amberAccent = true

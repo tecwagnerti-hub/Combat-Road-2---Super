@@ -91,22 +91,6 @@ object CarWheelBuilder {
             }
         }
 
-        // Physical sculpted shoulder tread lugs around both outer edges (real low-poly relief!)
-        val blockCount = 24
-        for (i in 0 until blockCount) {
-            val a = (i.toFloat() / blockCount) * (PI * 2.0).toFloat()
-            val by = sin(a) * (r - 0.006f)
-            val bz = cos(a) * (r - 0.006f)
-            for (side in listOf(-1f, 1f)) {
-                mb.addChamferedPrism(
-                    center = Vec3(side * halfWidth * 0.66f, by, bz),
-                    halfX = 0.032f, halfY = 0.007f, halfZ = 0.018f,
-                    bevel = 0.002f, color = tireColor, material = VertexMaterial.MATTE_RUBBER,
-                    rotX = -a
-                )
-            }
-        }
-
         // 2. Stepped deep-dish alloy rim barrel with chamfered flange
         val barrelProfile = listOf(
             (rimOuterR + 0.008f) to halfWidth * 0.92f,

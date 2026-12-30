@@ -401,8 +401,9 @@ class MeshBuilder {
     }
 
     /**
-     * Builds a THICK, SOLID, closed-manifold flared fender arch deeply anchored into the car body
-     * with a sealed dark wheel-well inner liner and backplate — zero paper-thin edges or gaps!
+     * Builds a smooth, solid, closed-manifold painted fender flare seamlessly blended
+     * into the body flank. Uses strict [maxTopY] clamping so the inner wheel-well liner
+     * can NEVER poke through the top of the hood or fender sheetmetal!
      */
     fun addWheelArchFlare(
         centerX: Float,
@@ -413,50 +414,62 @@ class MeshBuilder {
         width: Float,
         segments: Int,
         color: Color4,
-        material: VertexMaterial
+        material: VertexMaterial,
+        maxTopY: Float = centerY + outerRadius + 0.01f
     ) {
         val sign = if (centerX >= 0f) 1f else -1f
-        val wellColor = Color4.fromHex(0x0B0D11)
+        val smoothSegs = segments.coerceAtLeast(24)
+        // Subtle dark charcoal painted/molded arch liner (never harsh pitch-black void!)
+        val wellColor = Color4.fromHex(0x16191F)
         val wellMat = VertexMaterial.DARK_PLASTIC
 
-        // Sweep cleanly from lower rear-quarter to lower front-bumper corner
-        val anchorRings = ArrayList<List<Vec3>>(segments + 1)
-        for (i in 0..segments) {
-            val t = i.toFloat() / segments
-            val angle = (-0.14f + t * 1.28f) * PI.toFloat()
+        val anchorRings = ArrayList<List<Vec3>>(smoothSegs + 1)
+        for (i in 0..smoothSegs) {
+            val t = i.toFloat() / smoothSegs
+            // Sweep cleanly from lower rear-quarter to lower front-bumper corner
+            val angle = (-0.12f + t * 1.24f) * PI.toFloat()
             val cz = cos(angle)
             val sy = sin(angle)
 
-            // Taper the flare thickness smoothly down at bottom front/rear ends so it merges flush into sill & bumper
+            // Smooth cosine taper at both lower ends so flare melts flush into rocker sill & bumper
             val endBlend = sin(t * PI.toFloat()).coerceIn(0f, 1f)
-            val flareOut = width * (0.55f + 0.50f * endBlend)
-            val rBodyBlend = outerRadius + 0.048f * (0.45f + 0.55f * endBlend)
-            val rBrow = outerRadius + 0.014f * endBlend
-            val rLip = innerRadius + 0.012f
-            val rInner = innerRadius - 0.008f
+            val flareOut = width * (0.48f + 0.54f * endBlend)
+            val rBodyBlend = outerRadius + 0.024f * endBlend
+            val rBrow = outerRadius + 0.006f * endBlend
+            val rLip = innerRadius + 0.010f
+            val rInner = innerRadius - 0.004f
 
-            // Anchor deep inside chassis flank so there is NEVER a floating gap at any viewing angle
-            val xDeepBody = centerX - sign * 0.24f
-            val xOuterShoulder = centerX + sign * (flareOut * 0.62f)
-            val xOuterLip = centerX + sign * (flareOut + 0.016f)
+            // Anchor cleanly inside the outer fender flank (never crossing into the inboard hood slope!)
+            val xDeepBody = centerX - sign * 0.13f
+            val xMidShoulder = centerX + sign * (flareOut * 0.36f)
+            val xOuterShoulder = centerX + sign * (flareOut * 0.78f)
+            val xOuterLip = centerX + sign * (flareOut + 0.012f)
             val xReturnLip = centerX + sign * (flareOut - 0.018f)
-            val xWellBack = centerX - sign * 0.30f
+            val xWellBack = centerX - sign * 0.16f
 
-            val pAnchor = Vec3(xDeepBody, (centerY + sy * rBodyBlend).coerceAtLeast(0.14f), centerZ + cz * rBodyBlend)
-            val pShoulder = Vec3(xOuterShoulder, (centerY + sy * rBrow).coerceAtLeast(0.14f), centerZ + cz * rBrow)
-            val pLip = Vec3(xOuterLip, (centerY + sy * rLip).coerceAtLeast(0.14f), centerZ + cz * rLip)
-            val pReturn = Vec3(xReturnLip, (centerY + sy * rInner).coerceAtLeast(0.14f), centerZ + cz * rInner)
-            val pWell = Vec3(xWellBack, (centerY + sy * (rInner - 0.01f)).coerceAtLeast(0.14f), centerZ + cz * (rInner - 0.01f))
-            val pBackTop = Vec3(xDeepBody, (centerY + sy * rBodyBlend).coerceAtLeast(0.14f), centerZ + cz * (rBodyBlend - 0.015f))
+            val archTopClear = centerY + innerRadius + 0.008f
+            val safeCapY = maxOf(maxTopY, archTopClear)
+            val yBlend = (centerY + sy * rBodyBlend).coerceIn(0.14f, safeCapY + 0.016f)
+            val yBrow = (centerY + sy * rBrow).coerceIn(0.14f, safeCapY + 0.008f)
+            val yLip = (centerY + sy * rLip).coerceIn(0.14f, safeCapY)
+            // Keep inner liner strictly BELOW the painted outer brow so it never breaches the hood
+            val yInner = (centerY + sy * rInner).coerceIn(0.14f, (yLip - 0.008f).coerceAtLeast(0.14f))
+
+            val pAnchor = Vec3(xDeepBody, yBlend, centerZ + cz * rBodyBlend)
+            val pMid = Vec3(xMidShoulder, (yBlend * 0.55f + yBrow * 0.45f).coerceAtMost(safeCapY + 0.012f), centerZ + cz * (rBrow + 0.006f))
+            val pShoulder = Vec3(xOuterShoulder, yBrow, centerZ + cz * rBrow)
+            val pLip = Vec3(xOuterLip, yLip, centerZ + cz * rLip)
+            val pReturn = Vec3(xReturnLip, yInner, centerZ + cz * rInner)
+            val pWell = Vec3(xWellBack, (yInner - 0.010f).coerceAtLeast(0.14f), centerZ + cz * (rInner - 0.006f))
 
             if (sign > 0f) {
-                anchorRings.add(listOf(pAnchor, pShoulder, pLip, pReturn, pWell, pBackTop))
+                anchorRings.add(listOf(pAnchor, pMid, pShoulder, pLip, pReturn, pWell))
             } else {
-                anchorRings.add(listOf(pAnchor, pBackTop, pWell, pReturn, pLip, pShoulder))
+                anchorRings.add(listOf(pAnchor, pWell, pReturn, pLip, pShoulder, pMid))
             }
         }
 
-        // Solid closed 6-vertex cross-section loft with capped front/rear ends
+        // Solid closed 6-vertex manifold loft; painted ALL the way over the outer brow & return edge!
         addLoft(
             rings = anchorRings,
             color = color,
@@ -466,30 +479,30 @@ class MeshBuilder {
             capEnd = true,
             ringColorFn = { _, segIdx ->
                 if (sign > 0f) {
-                    if (segIdx in 3..5) wellColor else color
+                    if (segIdx == 4) wellColor else color
                 } else {
-                    if (segIdx in 0..2) wellColor else color
+                    if (segIdx == 1) wellColor else color
                 }
             },
             ringMaterialFn = { _, segIdx ->
                 if (sign > 0f) {
-                    if (segIdx in 3..5) wellMat else material
+                    if (segIdx == 4) wellMat else material
                 } else {
-                    if (segIdx in 0..2) wellMat else material
+                    if (segIdx == 1) wellMat else material
                 }
             }
         )
 
-        // Solid dark inner wheel-well bulkhead backplate (seals off the void behind the wheel completely!)
-        val xWall = centerX - sign * 0.28f
+        // Subtle recessed inner wheel-well backplate cleanly tucked behind the tire
+        val xWall = centerX - sign * 0.22f
         val wellCenter = Vec3(xWall, centerY, centerZ)
-        for (i in 0 until segments) {
-            val t0 = i.toFloat() / segments
-            val t1 = (i + 1).toFloat() / segments
-            val a0 = (-0.14f + t0 * 1.28f) * PI.toFloat()
-            val a1 = (-0.14f + t1 * 1.28f) * PI.toFloat()
-            val p0 = Vec3(xWall, (centerY + sin(a0) * innerRadius).coerceAtLeast(0.14f), centerZ + cos(a0) * innerRadius)
-            val p1 = Vec3(xWall, (centerY + sin(a1) * innerRadius).coerceAtLeast(0.14f), centerZ + cos(a1) * innerRadius)
+        for (i in 0 until smoothSegs) {
+            val t0 = i.toFloat() / smoothSegs
+            val t1 = (i + 1).toFloat() / smoothSegs
+            val a0 = (-0.12f + t0 * 1.24f) * PI.toFloat()
+            val a1 = (-0.12f + t1 * 1.24f) * PI.toFloat()
+            val p0 = Vec3(xWall, (centerY + sin(a0) * (innerRadius - 0.01f)).coerceIn(0.14f, maxTopY - 0.032f), centerZ + cos(a0) * (innerRadius - 0.01f))
+            val p1 = Vec3(xWall, (centerY + sin(a1) * (innerRadius - 0.01f)).coerceIn(0.14f, maxTopY - 0.032f), centerZ + cos(a1) * (innerRadius - 0.01f))
             if (sign > 0f) {
                 addTri(wellCenter, p1, p0, wellColor, wellMat)
             } else {

@@ -121,11 +121,35 @@ object AventadorSvjBuilder {
             }
         )
 
-        // 2. Smooth 18-segment flared angular wheel arches
+        // 2. Smooth 24-segment flared angular wheel arches clamped strictly below shoulder crown
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX - 0.01f), rWheel, zFront, rWheel + 0.022f, rWheel + 0.078f, 0.12f, 18, paint.brighten(1.04f), paintMat)
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zRear, rWheel + 0.022f, rWheel + 0.088f, 0.14f, 18, paint.brighten(1.04f), paintMat)
+            mb.addWheelArchFlare(sign * (trackX - 0.01f), rWheel, zFront, rWheel + 0.020f, rWheel + 0.058f, 0.10f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.68f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zRear, rWheel + 0.020f, rWheel + 0.068f, 0.12f, 24, paint.brighten(1.03f), paintMat, maxTopY = 0.82f)
         }
+
+        // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
+        CarDetailAssembly.buildPanelLinesAndVents(
+            mb = mb,
+            doorFrontZ = 0.68f,
+            doorRearZ = -0.38f,
+            sillY = 0.27f,
+            midY = 0.44f,
+            beltY = 0.71f,
+            doorHalfW = 0.94f,
+            hoodTipZ = 2.08f,
+            hoodBaseZ = 0.98f,
+            hoodTipY = 0.47f,
+            hoodBaseY = 0.72f,
+            hoodHalfW = 0.62f,
+            fenderGillZ = 0.94f,
+            fenderGillY = 0.54f,
+            fenderGillHalfW = 0.99f,
+            fuelCapZ = -0.96f,
+            fuelCapY = 0.74f,
+            fuelCapHalfW = 1.07f,
+            addSideGills = true,
+            addSideIntakeSlash = true
+        )
 
         // 3. Finished Angular Aventador SVJ Front Fascia (splitter, endplates, framed radiator grille, side intakes & canards!)
         CarDetailAssembly.buildFrontFascia(
@@ -256,17 +280,17 @@ object AventadorSvjBuilder {
             )
         }
 
-        // 6. Sculpted Recessed Stealth Angular Headlights with Sharp Y-DRLs & Dual Projectors
+        // 6. Ultra-flush recessed stealth angular headlights hugging the SVJ wedge slope
         for (sign in listOf(-1f, 1f)) {
             CarDetailAssembly.buildSculptedHeadlight(
                 mb = mb,
                 sideSign = sign,
-                center = Vec3(sign * 0.68f, 0.535f, 1.98f),
-                halfW = 0.185f,
-                halfH = 0.044f,
-                halfD = 0.135f,
-                rotX = 0.28f,
-                rotY = sign * -0.34f,
+                center = Vec3(sign * 0.68f, 0.51f, 2.02f),
+                halfW = 0.165f,
+                halfH = 0.024f,
+                halfD = 0.088f,
+                rotX = 0.30f,
+                rotY = sign * -0.24f,
                 projectorCount = 2,
                 drlStyle = CarDetailAssembly.HeadlightDrlStyle.SVJ_Y,
                 amberAccent = false
