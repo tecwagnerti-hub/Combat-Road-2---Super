@@ -32,6 +32,7 @@ class CombatEffects3D(playerPaintHex: Long) {
     private var pickupRingBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupPodBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupBeaconBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupGlowBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var mineBodyBuffer: GlMeshBuffer? = null
     private var mineBeaconBuffer: GlMeshBuffer? = null
     private var oilSlickBuffer: GlMeshBuffer? = null
@@ -57,15 +58,18 @@ class CombatEffects3D(playerPaintHex: Long) {
         val rings = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
         val pods = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
         val beacons = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+        val glows = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
         for (type in PowerUpType.entries) {
             val col = Color4.fromHex(type.colorHex)
             rings[type] = GlMeshBuffer(buildHaloRingMesh(radius = 1.72f, tube = 0.13f, segments = 22, color = col.withAlpha(0.88f), emissive = 2.3f))
             pods[type] = GlMeshBuffer(buildOctaDiamondMesh(radius = 0.72f, height = 1.12f, color = col.withAlpha(0.98f), emissive = 2.6f))
             beacons[type] = GlMeshBuffer(buildBeaconColumnMesh(radius = 0.62f, height = 4.6f, color = col))
+            glows[type] = GlMeshBuffer(buildRoadGlowDiscMesh(radius = 2.5f, color = col))
         }
         pickupRingBuffers = rings
         pickupPodBuffers = pods
         pickupBeaconBuffers = beacons
+        pickupGlowBuffers = glows
 
         mineBodyBuffer = GlMeshBuffer(buildMineBodyMesh())
         mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.16f, latSteps = 6, lonSteps = 10, color = Color4.fromHex(0xFF2200, 0.96f), emissive = 2.8f))
@@ -110,6 +114,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         pickupRingBuffers = emptyMap()
         pickupPodBuffers = emptyMap()
         pickupBeaconBuffers = emptyMap()
+        pickupGlowBuffers = emptyMap()
         mineBodyBuffer = null
         mineBeaconBuffer = null
         oilSlickBuffer = null
@@ -197,9 +202,18 @@ class CombatEffects3D(playerPaintHex: Long) {
                 val ringBuf = pickupRingBuffers[p.type] ?: continue
                 val podBuf = pickupPodBuffers[p.type] ?: continue
                 val beaconBuf = pickupBeaconBuffers[p.type]
+                val glowBuf = pickupGlowBuffers[p.type]
                 val bob = sin(elapsedTime * 3.8f + p.id * 1.1f) * 0.20f
                 val spin = (elapsedTime * 110f + p.id * 37f) % 360f
                 val ringScale = 0.90f + 0.14f * sin(elapsedTime * 5.2f + p.id)
+
+                // Soft colored light reflection pool on asphalt beneath orb (Blur vibe!)
+                if (glowBuf != null) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.98f, p.position.z)
+                    upload(shader, vpMatrix)
+                    glowBuf.draw(shader)
+                }
 
                 // Halo on road plane
                 Matrix.setIdentityM(modelMatrix, 0)
@@ -431,6 +445,22 @@ class CombatEffects3D(playerPaintHex: Long) {
             addTri(p0, p2, p3, topCol, mat)
             addTri(p0, p2, p1, botCol, mat)
             addTri(p0, p3, p2, topCol, mat)
+        }
+    }.build()
+
+    private fun buildRoadGlowDiscMesh(radius: Float, color: Color4) = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0.2f, emissive = 2.0f, clearCoat = 0f)
+        val n = 16
+        val center = Vec3(0f, 0.02f, 0f)
+        val innerCol = color.withAlpha(0.32f)
+        val outerCol = color.withAlpha(0.0f)
+        for (i in 0 until n) {
+            val a0 = i * (PI.toFloat() * 2f / n)
+            val a1 = (i + 1) * (PI.toFloat() * 2f / n)
+            val p0 = Vec3(cos(a0) * radius, 0.01f, sin(a0) * radius)
+            val p1 = Vec3(cos(a1) * radius, 0.01f, sin(a1) * radius)
+            addTri(center, p1, p0, innerCol, mat)
+            addTri(center, p0, p1, outerCol, mat)
         }
     }.build()
 

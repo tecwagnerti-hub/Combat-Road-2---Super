@@ -115,8 +115,11 @@ class RaceRenderer(
     private val suspCarMatrix = FloatArray(16)
     private val bagWorldAnchor = FloatArray(4)
     private val bagClipPos = FloatArray(4)
+    private val mirrorProjMatrix = FloatArray(16)
+    private val mirrorViewMatrix = FloatArray(16)
+    private val mirrorVpMatrix = FloatArray(16)
     private var bagScreenX = 0.5f
-    private var bagScreenY = 0.58f
+    private var bagScreenY = 0.72f
     private var bagScreenVisible = true
 
     // Scene GPU buffers (chunk-streamed around player!)
@@ -255,6 +258,8 @@ class RaceRenderer(
     private var elapsedTime = 0f
     private var hudTimer = 0f
     private var aspectRatio = 1.77f
+    private var surfaceWidth = 1280
+    private var surfaceHeight = 720
 
     fun updateInput(input: RaceInput) {
         inputState = input
@@ -320,9 +325,12 @@ class RaceRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        val safeW = if (width <= 0) 1 else width
         val safeH = if (height <= 0) 1 else height
-        aspectRatio = width.toFloat() / safeH.toFloat()
-        GLES20.glViewport(0, 0, width, safeH)
+        surfaceWidth = safeW
+        surfaceHeight = safeH
+        aspectRatio = safeW.toFloat() / safeH.toFloat()
+        GLES20.glViewport(0, 0, safeW, safeH)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -518,34 +526,39 @@ class RaceRenderer(
         // 6. Draw bright 3D scrape spark streaks bursting off the guardrail / roof impact
         drawSparks()
 
-        // 6b. Project live 3D floating Blur power-up bag anchor right above/behind the player's car tail!
+        // 6b. Project live 3D floating Blur power-up bag anchor right onto the lower rear bumper!
         if (physics.isCombatMode) {
             if (cameraMode == RaceCameraMode.HOOD) {
                 bagScreenX += (0.50f - bagScreenX) * 0.25f
-                bagScreenY += (0.76f - bagScreenY) * 0.25f
+                bagScreenY += (0.80f - bagScreenY) * 0.25f
                 bagScreenVisible = true
             } else {
                 val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
                 val carFwdX = sin(yawRad)
                 val carFwdZ = cos(yawRad)
-                // Hover cleanly behind & just above the car's rear spoiler in world space
-                bagWorldAnchor[0] = pPos.x - carFwdX * 1.95f
-                bagWorldAnchor[1] = pPos.y + (if (cameraMode == RaceCameraMode.HELI) 2.25f else 1.56f)
-                bagWorldAnchor[2] = pPos.z - carFwdZ * 1.95f
+                // Hug directly behind the lower rear bumper right under the taillights (Blur style!)
+                bagWorldAnchor[0] = pPos.x - carFwdX * 2.24f
+                bagWorldAnchor[1] = pPos.y + (if (cameraMode == RaceCameraMode.HELI) 0.95f else 0.48f)
+                bagWorldAnchor[2] = pPos.z - carFwdZ * 2.24f
                 bagWorldAnchor[3] = 1.0f
                 Matrix.multiplyMV(bagClipPos, 0, vpMatrix, 0, bagWorldAnchor, 0)
                 if (bagClipPos[3] > 0.08f) {
                     val ndcX = bagClipPos[0] / bagClipPos[3]
                     val ndcY = bagClipPos[1] / bagClipPos[3]
-                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.24f, 0.76f)
-                    val targetY = ((1f - ndcY) * 0.5f).coerceIn(0.24f, 0.78f)
-                    bagScreenX += (targetX - bagScreenX) * 0.30f
-                    bagScreenY += (targetY - bagScreenY) * 0.30f
+                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.28f, 0.72f)
+                    val targetY = ((1f - ndcY) * 0.5f).coerceIn(0.45f, 0.86f)
+                    bagScreenX += (targetX - bagScreenX) * 0.36f
+                    bagScreenY += (targetY - bagScreenY) * 0.36f
                     bagScreenVisible = true
                 } else {
                     bagScreenVisible = false
                 }
             }
+        }
+
+        // 6c. Real-time scissored 3D Rear-View Mirror pass (zero FBOs, zero extra memory, pixel-synced with Compose bezel!)
+        if (!physics.isCrashing && !physics.isFinished && surfaceWidth > 100 && surfaceHeight > 100) {
+            drawRearViewMirror(pPos)
         }
 
         onCombatEvents(physics.combat.events, physics.scrapeIntensity)
@@ -561,6 +574,130 @@ class RaceRenderer(
             )
             onHudSnapshot(snap)
             onAudioTick(snap, physics.shiftEventSeq, physics.collisionEventSeq, physics.lastCollisionIntensity)
+        }
+    }
+
+    private fun drawRearViewMirror(pPos: Vec3) {
+        val mW = (surfaceWidth * MIRROR_WIDTH_FRAC).toInt().coerceAtLeast(32)
+        val mH = (surfaceHeight * MIRROR_HEIGHT_FRAC).toInt().coerceAtLeast(16)
+        val mX = (surfaceWidth * MIRROR_LEFT_FRAC).toInt()
+        // OpenGL viewport/scissor uses bottom-left origin!
+        val mY = (surfaceHeight - (surfaceHeight * (MIRROR_TOP_FRAC + MIRROR_HEIGHT_FRAC)).toInt()).coerceAtLeast(0)
+        val mAspect = mW.toFloat() / mH.toFloat()
+
+        val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
+        val fwdX = sin(yawRad)
+        val fwdZ = cos(yawRad)
+
+        val eyeX = pPos.x - fwdX * 0.45f
+        val eyeY = pPos.y + 1.56f
+        val eyeZ = pPos.z - fwdZ * 0.45f
+        val lookX = eyeX - fwdX * 42f
+        val lookY = eyeY - 0.16f
+        val lookZ = eyeZ - fwdZ * 42f
+
+        Matrix.perspectiveM(mirrorProjMatrix, 0, 44f, mAspect, 0.5f, 1500f)
+        // Mirror horizontally so left/right match a real car interior rear-view mirror!
+        mirrorProjMatrix[0] = -mirrorProjMatrix[0]
+        Matrix.setLookAtM(mirrorViewMatrix, 0, eyeX, eyeY, eyeZ, lookX, lookY, lookZ, 0f, 1f, 0f)
+        Matrix.multiplyMM(mirrorVpMatrix, 0, mirrorProjMatrix, 0, mirrorViewMatrix, 0)
+
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glScissor(mX, mY, mW, mH)
+        GLES20.glViewport(mX, mY, mW, mH)
+        GLES20.glClearColor(0.08f, 0.12f, 0.20f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+        // Upload mirrored VP for sky dome
+        GLES20.glDepthMask(false)
+        GLES20.glUniform1f(shader.uFogDensity, 0f)
+        GLES20.glUniform1f(shader.uRoadPass, 0f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, eyeX, eyeY - 26f, eyeZ)
+        uploadMirrorMatrices(modelMatrix)
+        skyDomeBuffer?.draw(shader)
+        GLES20.glDepthMask(true)
+
+        // Draw horizon & chunks behind the car
+        GLES20.glUniform1f(shader.uFogDensity, 0.00125f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        uploadMirrorMatrices(modelMatrix)
+        horizonBuffer?.draw(shader)
+
+        val rearFwdX = -fwdX
+        val rearFwdZ = -fwdZ
+        GLES20.glUniform1f(shader.uRoadPass, 1f)
+        for (i in activeChunkSlots.indices) {
+            val chunk = activeChunkSlots[i] ?: continue
+            val b = chunkBounds[i]
+            val dot = (b.centerX - eyeX) * rearFwdX + (b.centerZ - eyeZ) * rearFwdZ
+            if (dot >= -(b.radius + 25f)) {
+                chunk.asphalt.draw(shader)
+            }
+        }
+        GLES20.glUniform1f(shader.uRoadPass, 0f)
+        for (i in activeChunkSlots.indices) {
+            val chunk = activeChunkSlots[i] ?: continue
+            val b = chunkBounds[i]
+            val dot = (b.centerX - eyeX) * rearFwdX + (b.centerZ - eyeZ) * rearFwdZ
+            if (dot >= -(b.radius + 25f)) {
+                chunk.roadDetails.draw(shader)
+                chunk.props.draw(shader)
+                chunk.emissives.draw(shader)
+            }
+        }
+
+        // Draw rivals visible behind the car (no stencil shadow inside mirror for peak FPS)
+        for (idx in physics.rivals.indices) {
+            val rival = physics.rivals[idx]
+            val bundle = rivalBundles.getOrNull(idx) ?: continue
+            val dx = rival.position.x - eyeX
+            val dz = rival.position.z - eyeZ
+            val distSq = dx * dx + dz * dz
+            if (distSq > 260f * 260f) continue
+            if (dx * rearFwdX + dz * rearFwdZ < -8f) continue
+            drawMirrorCar(bundle, rival)
+        }
+
+        // Render live Combat Road hazards & incoming Energy Bolts right inside the mirror!
+        combatEffects.draw(shader, mirrorVpMatrix, physics, Vec3(eyeX, eyeY, eyeZ), elapsedTime)
+
+        // Restore full-screen viewport cleanly
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
+    }
+
+    private fun uploadMirrorMatrices(model: FloatArray) {
+        Matrix.multiplyMM(mvpMatrix, 0, mirrorVpMatrix, 0, model, 0)
+        GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, model, 0)
+        normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
+        normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
+        normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
+        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+    }
+
+    private fun drawMirrorCar(bundle: GlCarBundle, rival: AiRivalState) {
+        val carId = rival.carId
+        Matrix.setIdentityM(baseCarMatrix, 0)
+        Matrix.translateM(baseCarMatrix, 0, rival.position.x, rival.position.y, rival.position.z)
+        Matrix.rotateM(baseCarMatrix, 0, rival.yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(baseCarMatrix, 0, rival.pitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(baseCarMatrix, 0, rival.rollDeg, 0f, 0f, 1f)
+        uploadMirrorMatrices(baseCarMatrix)
+        bundle.body.draw(shader)
+        val zFront = carId.wheelBase * 0.5f
+        val zRear = -carId.wheelBase * 0.5f
+        val trackX = carId.trackHalfWidth
+        val wheelY = carId.wheelRadius
+        for (wIdx in 0 until 4) {
+            val isLeft = wIdx == 1 || wIdx == 3
+            val isFront = wIdx < 2
+            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, if (isLeft) -trackX else trackX, wheelY, if (isFront) zFront else zRear)
+            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+            uploadMirrorMatrices(modelMatrix)
+            bundle.wheel.draw(shader)
         }
     }
 
@@ -656,18 +793,18 @@ class RaceRenderer(
         val targetSlope = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
         val (targetDist, targetHeight, targetLookDist, targetLookY, desiredFov) = when (cameraMode) {
             RaceCameraMode.CHASE_DYNAMIC -> floatArrayOf(
-                6.45f + speedWarp * 0.36f + nitroSurge * 0.62f,
-                2.32f - speedWarp * 0.30f,
-                13.5f,
+                6.35f + speedWarp * 0.52f + nitroSurge * 0.85f,
+                2.28f - speedWarp * 0.34f,
+                14.5f,
                 0.96f,
-                55f + speedWarp * 22.0f + nitroSurge * 9.0f
+                56f + speedWarp * 25.0f + nitroSurge * 10.0f
             )
             RaceCameraMode.CHASE_CLOSE -> floatArrayOf(
-                4.95f + speedWarp * 0.25f + nitroSurge * 0.40f,
-                1.88f - speedWarp * 0.20f,
-                14.0f,
+                4.85f + speedWarp * 0.42f + nitroSurge * 0.70f,
+                1.84f - speedWarp * 0.24f,
+                15.0f,
                 0.90f,
-                59f + speedWarp * 20.0f + nitroSurge * 9.0f
+                60f + speedWarp * 24.0f + nitroSurge * 10.0f
             )
             RaceCameraMode.HOOD -> floatArrayOf(
                 -0.62f,
@@ -1106,8 +1243,12 @@ class RaceRenderer(
         return a
     }
 
-    private companion object {
-        const val CHUNK_LOAD_RADIUS_SQ = 460f * 460f
-        const val CHUNK_UNLOAD_RADIUS_SQ = 650f * 650f
+    companion object {
+        private const val CHUNK_LOAD_RADIUS_SQ = 460f * 460f
+        private const val CHUNK_UNLOAD_RADIUS_SQ = 650f * 650f
+        const val MIRROR_LEFT_FRAC = 0.285f
+        const val MIRROR_WIDTH_FRAC = 0.430f
+        const val MIRROR_TOP_FRAC = 0.026f
+        const val MIRROR_HEIGHT_FRAC = 0.118f
     }
 }
