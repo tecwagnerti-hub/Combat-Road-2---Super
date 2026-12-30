@@ -23,8 +23,12 @@ android {
     applicationId = "com.aistudio.apexgarage.kvwzxp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "1.5"
+    val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+    val ciVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+    versionCode = ciVersionCode ?: 7
+    versionName = ciVersionName ?: "1.6.0"
+
+    buildConfigField("String", "APP_DISPLAY_NAME", "\"Apex Garage\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -155,18 +159,16 @@ dependencies {
   // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
+  implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
-  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-  // Sign-In via Credential Manager:
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  // Modern Google Sign-In via Android Credential Manager + Google Identity Services:
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

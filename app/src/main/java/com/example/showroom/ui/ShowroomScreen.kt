@@ -38,6 +38,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
 import com.example.R
+import com.example.showroom.auth.GoogleAuthManager
+import com.example.showroom.auth.GoogleAuthState
+import com.example.showroom.auth.findHostActivity
 import com.example.showroom.engine.race.RaceGLView
 import com.example.ui.theme.AsphaltObsidian
 import com.example.ui.theme.CarbonPanelGlass
@@ -74,6 +79,17 @@ fun ShowroomScreen(
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val hostActivity = remember(context) { context.findHostActivity() }
+    val googleAuthManager = remember(context) { GoogleAuthManager(context) }
+    val authState by googleAuthManager.authState.collectAsStateWithLifecycle()
+
+    // Login silencioso não-bloqueante ao abrir o jogo
+    LaunchedEffect(hostActivity) {
+        hostActivity?.let { activity ->
+            googleAuthManager.trySilentSignIn(activity)
+        }
+    }
 
     // Switch cleanly to full-screen Interlagos racing circuit (single active GL context!)
     if (uiState.mode == ShowroomScreenMode.RACING) {
@@ -147,7 +163,39 @@ fun ShowroomScreen(
             ) {
                 BrandHeaderBadge(carClass = uiState.carBuild.carId.carClass)
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (uiState.mode == ShowroomScreenMode.HOME) {
+                        GoogleAccountButton(
+                            authState = authState,
+                            onSignInClick = {
+                                val activity = hostActivity ?: return@GoogleAccountButton
+                                scope.launch {
+                                    val result = googleAuthManager.signIn(activity)
+                                    result.onSuccess { profile ->
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.auth_signed_in_message, profile.displayName)
+                                        )
+                                    }.onFailure { err ->
+                                        val msg = err.message
+                                            ?: context.getString(R.string.auth_error_message)
+                                        snackbarHostState.showSnackbar(msg)
+                                        googleAuthManager.clearErrorToSignedOut()
+                                    }
+                                }
+                            },
+                            onSignOutClick = {
+                                scope.launch {
+                                    googleAuthManager.signOut()
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(R.string.auth_signed_out_message)
+                                    )
+                                }
+                            }
+                        )
+                    }
                     TopActionIconButton(
                         icon = Icons.Filled.Speed,
                         contentDescription = stringResource(R.string.cd_rev_engine),
@@ -450,6 +498,7 @@ private fun LandscapeHomeDock(
                 Text(
                     text = stringResource(
                         R.string.footer_version,
+                        BuildConfig.APP_DISPLAY_NAME,
                         BuildConfig.VERSION_NAME,
                         BuildConfig.VERSION_CODE
                     ),
