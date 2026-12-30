@@ -52,6 +52,7 @@ data class AiRivalState(
     var yawDeg: Float = 0f,
     var pitchDeg: Float = 0f,
     var rollDeg: Float = 0f,
+    var steerVisualDeg: Float = 0f,
     var wheelSpinDeg: Float = 0f,
     var speedMs: Float = 0f
 )
@@ -185,6 +186,8 @@ class RacePhysicsEngine(
         private set
     var renderRoadBankDeg: Float = 0f
         private set
+    var renderSteerVisualDeg: Float = 0f
+        private set
 
     // Audio event triggers
     var shiftEventSeq: Int = 0
@@ -225,6 +228,7 @@ class RacePhysicsEngine(
     private var prevRollDeg: Float = 0f
     private var prevRoadPitchDeg: Float = 0f
     private var prevRoadBankDeg: Float = 0f
+    private var prevSteerVisualDeg: Float = 0f
 
     // Dynamic chassis state (all signed so +steer = +omega = RIGHT)
     private var steerSmoothed: Float = 0f       // -1 (left) .. +1 (right)
@@ -378,6 +382,7 @@ class RacePhysicsEngine(
         prevRollDeg = rollDeg
         prevRoadPitchDeg = roadPitchDeg
         prevRoadBankDeg = roadBankDeg
+        prevSteerVisualDeg = steerVisualDeg
         syncRenderPose(1f)
 
         rivals.forEachIndexed { idx, rival ->
@@ -395,6 +400,7 @@ class RacePhysicsEngine(
             rival.roadBankDeg = -rProj.sample.bankingRad * RAD_TO_DEG
             rival.pitchDeg = rival.roadPitchDeg
             rival.rollDeg = rival.roadBankDeg
+            rival.steerVisualDeg = 0f
         }
     }
 
@@ -431,6 +437,7 @@ class RacePhysicsEngine(
         prevRollDeg = rollDeg
         prevRoadPitchDeg = roadPitchDeg
         prevRoadBankDeg = roadBankDeg
+        prevSteerVisualDeg = steerVisualDeg
     }
 
     private fun syncRenderPose(alpha: Float) {
@@ -441,6 +448,7 @@ class RacePhysicsEngine(
         renderRollDeg = prevRollDeg + (rollDeg - prevRollDeg) * alpha
         renderRoadPitchDeg = prevRoadPitchDeg + (roadPitchDeg - prevRoadPitchDeg) * alpha
         renderRoadBankDeg = prevRoadBankDeg + (roadBankDeg - prevRoadBankDeg) * alpha
+        renderSteerVisualDeg = prevSteerVisualDeg + (steerVisualDeg - prevSteerVisualDeg) * alpha
     }
 
     private fun stepFixed(dt: Float, input: RaceInput) {
@@ -482,10 +490,8 @@ class RacePhysicsEngine(
         }
         steerSmoothed += (shapedSteer - steerSmoothed) * (1f - exp(-dt * steerRate).toFloat())
 
-        // Visual front wheel lock (negative = turns RIGHT on screen, verified against OpenGL Matrix.rotateM!)
-        val speedNormForWheel = (speedMs / 85f).coerceIn(0f, 1f)
-        val maxWheelVisDeg = 32f - speedNormForWheel * 11f
-        steerVisualDeg = -steerSmoothed * maxWheelVisDeg
+        // Visual front-wheel angle is computed after angular velocity & slip angle update
+        // so the front tires always match the exact path the car is curving/traveling.
 
         // Nitro consumption & passive high-speed recharge
         if (nitroActive) {
@@ -856,36 +862,44 @@ class RacePhysicsEngine(
             }
         }
 
-        // --- 8. GROUND ELEVATION & SPRING-DAMPER SUSPENSION FEEL ---
+        // --- 8. GROUND ELEVATION & STIFF LOW-SUPERCAR SPRING-DAMPER SUSPENSION ---
         groundY = proj.groundY
         val fwdRoadAlign = nFwdX * proj.sample.forward.x + nFwdZ * proj.sample.forward.z
-        roadPitchDeg = -asin(proj.sample.forward.y.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG * fwdRoadAlign
-        roadBankDeg = -proj.sample.bankingRad * RAD_TO_DEG
+        val rightRoadAlign = nRightX * proj.sample.forward.x + nRightZ * proj.sample.forward.z
+        val fwdBankAlignRoad = nFwdX * proj.sample.right.x + nFwdZ * proj.sample.right.z
+        val rightBankAlignRoad = nRightX * proj.sample.right.x + nRightZ * proj.sample.right.z
+        val baseSlopeDeg = -asin(proj.sample.forward.y.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
+        val baseBankDeg = -proj.sample.bankingRad * RAD_TO_DEG
+        roadPitchDeg = baseSlopeDeg * fwdRoadAlign + baseBankDeg * fwdBankAlignRoad
+        roadBankDeg = baseBankDeg * rightBankAlignRoad + baseSlopeDeg * rightRoadAlign
 
         val kerbTargetY = if (onKerb && speedAbs > 8f) {
             kerbPhase += dt * speedAbs * 2.2f
-            sin(kerbPhase) * 0.022f
+            sin(kerbPhase) * 0.015f
         } else if (isOffTrack && speedAbs > 6f) {
             kerbPhase += dt * speedAbs * 1.5f
-            sin(kerbPhase) * 0.018f + cos(kerbPhase * 2.4f) * 0.009f
+            sin(kerbPhase) * 0.014f + cos(kerbPhase * 2.4f) * 0.007f
         } else {
             0f
         }
 
-        val heaveK = 145f
-        val heaveC = 18f
+        val heaveK = 210f
+        val heaveC = 24f
         suspVelY += (-heaveK * (suspY - kerbTargetY) - heaveC * suspVelY) * dt
-        suspY = (suspY + suspVelY * dt).coerceIn(-0.08f, 0.08f)
+        suspY = (suspY + suspVelY * dt).coerceIn(-0.06f, 0.06f)
 
+        // Low, stiff supercar anti-roll bars & dampers (tight ~1.3° corner roll, zero SUV lean/overshoot!)
         // Verified signs: accelerating (+aFwd) -> negative pitch (nose UP!); turning RIGHT (+aLat) -> negative roll (roof leans LEFT!)
-        val targetPitchOffset = (-lastFwdAccel * 0.22f).coerceIn(-3.2f, 3.4f)
-        val targetRollOffset = (-lastLatAccel * 0.24f).coerceIn(-4.2f, 4.2f)
-        val prK = 105f
-        val prC = 14.0f
-        suspPitchVel += (-prK * (suspPitchDeg - targetPitchOffset) - prC * suspPitchVel) * dt
-        suspPitchDeg = (suspPitchDeg + suspPitchVel * dt).coerceIn(-5.5f, 5.5f)
-        suspRollVel += (-prK * (suspRollDeg - targetRollOffset) - prC * suspRollVel) * dt
-        suspRollDeg = (suspRollDeg + suspRollVel * dt).coerceIn(-6.2f, 6.2f)
+        val targetPitchOffset = (-lastFwdAccel * 0.085f).coerceIn(-1.25f, 1.40f)
+        val targetRollOffset = (-lastLatAccel * 0.072f).coerceIn(-1.35f, 1.35f)
+        val pitchK = 220f
+        val pitchC = 28.0f
+        val rollK = 260f
+        val rollC = 30.5f
+        suspPitchVel += (-pitchK * (suspPitchDeg - targetPitchOffset) - pitchC * suspPitchVel) * dt
+        suspPitchDeg = (suspPitchDeg + suspPitchVel * dt).coerceIn(-1.90f, 1.90f)
+        suspRollVel += (-rollK * (suspRollDeg - targetRollOffset) - rollC * suspRollVel) * dt
+        suspRollDeg = (suspRollDeg + suspRollVel * dt).coerceIn(-1.85f, 1.85f)
 
         position = Vec3(position.x, groundY + 0.03f + suspY, position.z)
         pitchDeg = roadPitchDeg + suspPitchDeg
@@ -900,6 +914,26 @@ class RacePhysicsEngine(
         } else {
             0f
         }
+
+        // True direction-matched front wheel steering angle (negative = turns RIGHT on screen!)
+        // - Low speed / reverse: matches direct steering wheel lock
+        // - Grip cornering: tracks actual Ackermann turn curvature + subtle readable slip lead
+        // - Drift: counter-steers toward the real velocity vector so tires match travel direction
+        val directWheelDeg = -steerSmoothed * 26f
+        val targetSteerVisualDeg = when {
+            speedMs < 5.0f || forwardSpeedMs < -0.5f -> directWheelDeg
+            else -> {
+                val speedBlend = ((speedMs - 5.0f) / 14.0f).coerceIn(0f, 1f)
+                val kinematicTurnDeg = atan2(omegaRad * wheelBase, abs(forwardSpeedMs).coerceAtLeast(4.5f)) * RAD_TO_DEG
+                // Subtle slip lead keeps fast curves readable while staying faithful to the real curve radius
+                val gripWheelDeg = -(kinematicTurnDeg * 1.45f + steerSmoothed * 2.4f).coerceIn(-24f, 24f)
+                val lowBlendGrip = directWheelDeg * (1f - speedBlend) + gripWheelDeg * speedBlend
+                // Align wheels toward actual velocity direction during drift (real-world counter-steer look)
+                val driftTrackDeg = (-slipAngleDeg * 0.88f).coerceIn(-28f, 28f)
+                lowBlendGrip * (1f - driftFactor) + driftTrackDeg * driftFactor
+            }
+        }
+        steerVisualDeg += (targetSteerVisualDeg - steerVisualDeg) * (1f - exp(-dt * 22.0).toFloat())
 
         // Drift score & nitro recharge
         isDrifting = abs(slipAngleDeg) > 7.5f && speedMs > 14f && !isOffTrack
@@ -939,6 +973,7 @@ class RacePhysicsEngine(
     private fun updateRivals(dt: Float) {
         val avgSpeed = 62f
         val suspDamp = (1f - exp(-dt * 10.0)).toFloat()
+        val avgSampleDist = (track.totalLength / track.samples.size.coerceAtLeast(1)).coerceAtLeast(1f)
         for (rival in rivals) {
             val s = track.sampleAtProgress(rival.progress)
             val cornerSlowdown = (1f - abs(s.curvature) * 2.2f).coerceIn(0.50f, 1.0f)
@@ -968,6 +1003,10 @@ class RacePhysicsEngine(
             rival.roadBankDeg = -ns.bankingRad * RAD_TO_DEG
             rival.pitchDeg += (rival.roadPitchDeg - rival.pitchDeg) * suspDamp
             rival.rollDeg += (rival.roadBankDeg - rival.rollDeg) * suspDamp
+            // Match rival front wheel angle to real track curvature (negative curvature = right turn = negative OpenGL steer angle)
+            val curvaturePerMeter = ns.curvature / avgSampleDist
+            val targetRivalSteer = (kotlin.math.atan(curvaturePerMeter * rival.carId.wheelBase * 2.2f) * RAD_TO_DEG).coerceIn(-20f, 20f)
+            rival.steerVisualDeg += (targetRivalSteer - rival.steerVisualDeg) * suspDamp
             val circ = (2.0 * PI * rival.carId.wheelRadius).toFloat()
             rival.wheelSpinDeg = (rival.wheelSpinDeg + (rival.speedMs / circ) * 360f * dt) % 360f
         }

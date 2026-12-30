@@ -40,8 +40,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +72,7 @@ import com.example.ui.theme.RaceOrange
 import com.example.ui.theme.SteelBorder
 import com.example.ui.theme.TelemetrySubtle
 import com.example.ui.theme.TelemetryWhite
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -84,9 +88,18 @@ fun ShowroomScreen(
     val googleAuthManager = remember(context) { GoogleAuthManager(context) }
     val authState by googleAuthManager.authState.collectAsStateWithLifecycle()
 
-    // Login silencioso não-bloqueante ao abrir o jogo
+    var viewportReady by remember { mutableStateOf(false) }
+
+    // Wait one rendered Compose frame before starting GLThread & mesh warmup so VRI finishes SurfaceSyncGroup fast
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        viewportReady = true
+    }
+
+    // Login silencioso não-bloqueante após o primeiro frame estabilizar
     LaunchedEffect(hostActivity) {
         hostActivity?.let { activity ->
+            delay(1200L)
             googleAuthManager.trySilentSignIn(activity)
         }
     }
@@ -114,15 +127,17 @@ fun ShowroomScreen(
             .fillMaxSize()
             .background(AsphaltObsidian)
     ) {
-        // 1. Full-bleed real-time 3D OpenGL ES Garage Showroom
-        Showroom3DViewport(
-            carBuild = uiState.carBuild,
-            cameraPreset = uiState.cameraPreset,
-            autoOrbit = uiState.autoOrbit,
-            turntableSpin = uiState.turntableSpin,
-            revTriggerCount = uiState.revTriggerCount,
-            modifier = Modifier.fillMaxSize()
-        )
+        // 1. Full-bleed real-time 3D OpenGL ES Garage Showroom (mounted right after frame 1)
+        if (viewportReady) {
+            Showroom3DViewport(
+                carBuild = uiState.carBuild,
+                cameraPreset = uiState.cameraPreset,
+                autoOrbit = uiState.autoOrbit,
+                turntableSpin = uiState.turntableSpin,
+                revTriggerCount = uiState.revTriggerCount,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // 2. Subtle top & bottom vignettes tailored for widescreen landscape
         Box(

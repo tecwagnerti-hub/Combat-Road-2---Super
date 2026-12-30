@@ -15,6 +15,7 @@ import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.PI
@@ -34,6 +35,12 @@ private class SparkParticle(
     var vz: Float = 0f,
     var life: Float = 0f,
     var maxLife: Float = 0.35f
+)
+
+private data class RacePrebuiltAssets(
+    val trackMeshes: GeneratedTrackMeshes,
+    val playerMeshes: GeneratedCarMeshes,
+    val rivalMeshes: List<GeneratedCarMeshes>
 )
 
 private class GlCarBundle(meshes: GeneratedCarMeshes) {
@@ -70,6 +77,7 @@ class RaceRenderer(
     private val mvpMatrix = FloatArray(16)
     private val normalMatrix = FloatArray(9)
     private val baseCarMatrix = FloatArray(16)
+    private val roadCarMatrix = FloatArray(16)
     private val suspCarMatrix = FloatArray(16)
 
     // Scene GPU buffers
@@ -83,6 +91,45 @@ class RaceRenderer(
     private var scratchDecalBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
+
+    @Volatile private var prebuiltAssets: RacePrebuiltAssets? = null
+    @Volatile private var initStage: Int = 0 // 0=fast clear frame, 1=compile shader, 2=ready
+    private val warmupRunning = AtomicBoolean(false)
+    private val rivalBuilds: List<CarBuildConfig> = physics.rivals.map { rival ->
+        val paint = SHOWROOM_PAINTS.firstOrNull { it.hex == rival.paintHex } ?: SHOWROOM_PAINTS[1]
+        CarBuildConfig(
+            carId = rival.carId,
+            paint = paint,
+            rimStyle = rival.carId.defaultRim,
+            spoilerStyle = SpoilerStyle.GT_WING
+        )
+    }
+
+    init {
+        startWarmupIfNeeded()
+    }
+
+    private fun startWarmupIfNeeded() {
+        if (prebuiltAssets != null) return
+        if (!warmupRunning.compareAndSet(false, true)) return
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                if (prebuiltAssets == null) {
+                    val trackMeshes = TrackMeshGenerator.generate(track)
+                    val playerMeshes = CarMeshGenerator.generate(playerBuild)
+                    val rMeshes = rivalBuilds.map { CarMeshGenerator.generate(it) }
+                    prebuiltAssets = RacePrebuiltAssets(trackMeshes, playerMeshes, rMeshes)
+                }
+            } finally {
+                warmupRunning.set(false)
+            }
+        }.apply {
+            name = "RaceMeshWarmup"
+            isDaemon = true
+            start()
+        }
+    }
 
     // Zero-allocation spark particle pool & emitter timer
     private val sparks = Array(56) { SparkParticle() }
@@ -132,38 +179,26 @@ class RaceRenderer(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        shader.compile()
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-        val trackMeshes = TrackMeshGenerator.generate(track)
-        asphaltBuffer = GlMeshBuffer(trackMeshes.asphalt)
-        roadDetailsBuffer = GlMeshBuffer(trackMeshes.roadDetails)
-        envBuffer = GlMeshBuffer(trackMeshes.environment)
-        trackEmissiveBuffer = GlMeshBuffer(trackMeshes.emissives)
-        skyDomeBuffer = GlMeshBuffer(trackMeshes.skyDome)
-        nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
-        sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
-        scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
-
-        playerCarBundle = GlCarBundle(CarMeshGenerator.generate(playerBuild))
+        asphaltBuffer = null
+        roadDetailsBuffer = null
+        envBuffer = null
+        trackEmissiveBuffer = null
+        skyDomeBuffer = null
+        nitroFlameBuffer = null
+        sparkShardBuffer = null
+        scratchDecalBuffer = null
+        playerCarBundle = null
         rivalBundles.clear()
-        for (rival in physics.rivals) {
-            val paint = SHOWROOM_PAINTS.firstOrNull { it.hex == rival.paintHex } ?: SHOWROOM_PAINTS[1]
-            val rBuild = CarBuildConfig(
-                carId = rival.carId,
-                paint = paint,
-                rimStyle = rival.carId.defaultRim,
-                spoilerStyle = SpoilerStyle.GT_WING
-            )
-            rivalBundles.add(GlCarBundle(CarMeshGenerator.generate(rBuild)))
-        }
-
+        initStage = 0
         lastFrameNanos = System.nanoTime()
         hasInitializedCam = false
+        startWarmupIfNeeded()
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -173,6 +208,43 @@ class RaceRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        GLES20.glClearColor(0.11f, 0.13f, 0.20f, 1f)
+        if (initStage == 0) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            initStage = 1
+            lastFrameNanos = System.nanoTime()
+            return
+        }
+        if (initStage == 1) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            shader.compile()
+            initStage = 2
+            lastFrameNanos = System.nanoTime()
+            return
+        }
+        if (asphaltBuffer == null) {
+            val ready = prebuiltAssets
+            if (ready == null) {
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+                return
+            }
+            prebuiltAssets = null
+            asphaltBuffer = GlMeshBuffer(ready.trackMeshes.asphalt)
+            roadDetailsBuffer = GlMeshBuffer(ready.trackMeshes.roadDetails)
+            envBuffer = GlMeshBuffer(ready.trackMeshes.environment)
+            trackEmissiveBuffer = GlMeshBuffer(ready.trackMeshes.emissives)
+            skyDomeBuffer = GlMeshBuffer(ready.trackMeshes.skyDome)
+            nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
+            sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
+            scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
+            playerCarBundle = GlCarBundle(ready.playerMeshes)
+            rivalBundles.clear()
+            for (rMesh in ready.rivalMeshes) {
+                rivalBundles.add(GlCarBundle(rMesh))
+            }
+            lastFrameNanos = System.nanoTime()
+        }
+
         val now = System.nanoTime()
         val rawDt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.002f, 0.045f)
         lastFrameNanos = now
@@ -202,7 +274,6 @@ class RaceRenderer(
         Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, camLook.x, camLook.y, camLook.z, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        GLES20.glClearColor(0.11f, 0.13f, 0.20f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
 
         GLES20.glUseProgram(shader.programId)
@@ -244,7 +315,7 @@ class RaceRenderer(
                 yawDeg = rival.yawDeg,
                 pitchDeg = rival.pitchDeg,
                 rollDeg = rival.rollDeg,
-                steerDeg = 0f,
+                steerDeg = rival.steerVisualDeg,
                 wheelSpinDeg = rival.wheelSpinDeg,
                 showNitro = false
             )
@@ -262,7 +333,7 @@ class RaceRenderer(
                 yawDeg = physics.renderYawDeg,
                 pitchDeg = physics.renderPitchDeg,
                 rollDeg = physics.renderRollDeg,
-                steerDeg = physics.steerVisualDeg,
+                steerDeg = physics.renderSteerVisualDeg,
                 wheelSpinDeg = physics.wheelSpinDeg,
                 showNitro = physics.nitroActive,
                 showScratches = true
@@ -463,7 +534,14 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glDepthMask(true)
 
-        // 2. Car chassis matrix (includes real dynamic suspension bounce, squat & cornering roll!)
+        // 2. Grounded road-plane matrix for the 4 wheels + calipers (tires stay planted flat on asphalt!)
+        Matrix.setIdentityM(roadCarMatrix, 0)
+        Matrix.translateM(roadCarMatrix, 0, pos.x, groundY + 0.03f, pos.z)
+        Matrix.rotateM(roadCarMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(roadCarMatrix, 0, roadPitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(roadCarMatrix, 0, roadBankDeg, 0f, 0f, 1f)
+
+        // 2b. Sprung chassis matrix (subtle supercar squat, dive & roll above the grounded tires!)
         Matrix.setIdentityM(baseCarMatrix, 0)
         Matrix.translateM(baseCarMatrix, 0, pos.x, pos.y, pos.z)
         Matrix.rotateM(baseCarMatrix, 0, yawDeg, 0f, 1f, 0f)
@@ -488,10 +566,10 @@ class RaceRenderer(
             drawCornerScratches(carId)
         }
 
-        // 4. Four wheels + upright brake calipers
+        // 4. Four grounded wheels + upright brake calipers
         for ((wx, wz, sDeg) in wheelOffsets) {
             val isLeft = wx < 0f
-            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            System.arraycopy(roadCarMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
             if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
             if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
@@ -500,7 +578,7 @@ class RaceRenderer(
             uploadMatrices(modelMatrix)
             bundle.wheel.draw(shader)
 
-            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            System.arraycopy(roadCarMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
             if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
             if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)

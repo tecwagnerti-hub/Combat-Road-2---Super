@@ -6,9 +6,12 @@ import android.opengl.Matrix
 import com.example.showroom.engine.geometry.CarMeshGenerator
 import com.example.showroom.engine.geometry.GarageMeshGenerator
 import com.example.showroom.engine.math.Color4
+import com.example.showroom.engine.geometry.GeneratedCarMeshes
+import com.example.showroom.engine.geometry.GeneratedGarageMeshes
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.GarageLightingPreset
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
@@ -45,8 +48,12 @@ class ShowroomRenderer(
     private val shadowRootMatrix = FloatArray(16)
 
     // Current scene state (updated safely from UI thread via volatile/pending flags)
-    @Volatile private var pendingCarConfig: CarBuildConfig? = initialConfig
-    @Volatile private var pendingLighting: GarageLightingPreset? = initialConfig.lighting
+    @Volatile private var pendingCarConfig: CarBuildConfig? = null
+    @Volatile private var pendingLighting: GarageLightingPreset? = null
+    @Volatile private var prebuiltCarMeshes: GeneratedCarMeshes? = null
+    @Volatile private var prebuiltGarageMeshes: GeneratedGarageMeshes? = null
+    @Volatile private var initStage: Int = 0 // 0=fast clear frame, 1=compile shader, 2=ready
+    private val warmupRunning = AtomicBoolean(false)
     private var activeConfig: CarBuildConfig = initialConfig
     private var activeLighting: GarageLightingPreset = initialConfig.lighting
 
@@ -58,6 +65,32 @@ class ShowroomRenderer(
     private var garageFloorBuffer: GlMeshBuffer? = null
     private var garageStructureBuffer: GlMeshBuffer? = null
     private var garageEmissiveBuffer: GlMeshBuffer? = null
+
+    init {
+        startWarmupIfNeeded(initialConfig, initialConfig.lighting)
+    }
+
+    private fun startWarmupIfNeeded(carCfg: CarBuildConfig, lightingCfg: GarageLightingPreset) {
+        if (prebuiltCarMeshes != null && prebuiltGarageMeshes != null) return
+        if (!warmupRunning.compareAndSet(false, true)) return
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                if (prebuiltCarMeshes == null) {
+                    prebuiltCarMeshes = CarMeshGenerator.generate(carCfg)
+                }
+                if (prebuiltGarageMeshes == null) {
+                    prebuiltGarageMeshes = GarageMeshGenerator.generate(lightingCfg)
+                }
+            } finally {
+                warmupRunning.set(false)
+            }
+        }.apply {
+            name = "ShowroomMeshWarmup"
+            isDaemon = true
+            start()
+        }
+    }
 
     // Camera state (smoothly damped toward target!)
     private var currentYaw = CameraPreset.HERO_THREE_QUARTER.yawDeg
@@ -129,16 +162,23 @@ class ShowroomRenderer(
     // --- GLSurfaceView.Renderer lifecycle ---
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        shader.compile()
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         GLES20.glDisable(GLES20.GL_CULL_FACE) // Ensures watertight low-poly interior vents & arches
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-        rebuildCarMeshes(activeConfig)
-        rebuildGarageMeshes(activeLighting)
+        // Reset references cleanly (old GL context resources are discarded automatically)
+        carBodyBuffer = null
+        carWheelBuffer = null
+        carCaliperBuffer = null
+        carShadowBuffer = null
+        garageFloorBuffer = null
+        garageStructureBuffer = null
+        garageEmissiveBuffer = null
+        initStage = 0
         lastFrameNanos = System.nanoTime()
+        startWarmupIfNeeded(activeConfig, activeLighting)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -148,10 +188,52 @@ class ShowroomRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        val bg = Color4.fromHex(activeLighting.skyHex)
+        GLES20.glClearColor(bg.r, bg.g, bg.b, 1f)
+
+        // Stage 0: post an immediate cleared frame so SurfaceSyncGroup marks the surface ready well under 1000ms
+        if (initStage == 0) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            initStage = 1
+            lastFrameNanos = System.nanoTime()
+            return
+        }
+
+        // Stage 1: compile shader on the GL thread after initial window sync has completed
+        if (initStage == 1) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            shader.compile()
+            initStage = 2
+            lastFrameNanos = System.nanoTime()
+            return
+        }
+
         val now = System.nanoTime()
         val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastFrameNanos = now
         elapsedTime += dt
+
+        // Upload pre-built initial meshes when ready (or generate synchronously as fallback)
+        if (carBodyBuffer == null) {
+            val readyCar = prebuiltCarMeshes
+            if (readyCar != null) {
+                prebuiltCarMeshes = null
+                uploadCarMeshes(readyCar)
+            } else {
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+                return
+            }
+        }
+        if (garageFloorBuffer == null) {
+            val readyGarage = prebuiltGarageMeshes
+            if (readyGarage != null) {
+                prebuiltGarageMeshes = null
+                uploadGarageMeshes(readyGarage)
+            } else {
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+                return
+            }
+        }
 
         // Hot-swap meshes on the GL thread when user changes car/paint/rims/spoiler/lighting
         pendingCarConfig?.let {
@@ -209,8 +291,6 @@ class ShowroomRenderer(
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         // Clear color, depth, stencil
-        val bg = Color4.fromHex(activeLighting.skyHex)
-        GLES20.glClearColor(bg.r, bg.g, bg.b, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
 
         GLES20.glUseProgram(shader.programId)
@@ -406,18 +486,31 @@ class ShowroomRenderer(
         GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
     }
 
-    private fun rebuildCarMeshes(config: CarBuildConfig) {
-        val meshes = CarMeshGenerator.generate(config)
+    private fun uploadCarMeshes(meshes: GeneratedCarMeshes) {
+        carBodyBuffer?.release()
+        carWheelBuffer?.release()
+        carCaliperBuffer?.release()
+        carShadowBuffer?.release()
         carBodyBuffer = GlMeshBuffer(meshes.body)
         carWheelBuffer = GlMeshBuffer(meshes.wheelSpin)
         carCaliperBuffer = GlMeshBuffer(meshes.caliper)
         carShadowBuffer = GlMeshBuffer(meshes.contactShadow)
     }
 
-    private fun rebuildGarageMeshes(lighting: GarageLightingPreset) {
-        val meshes = GarageMeshGenerator.generate(lighting)
+    private fun uploadGarageMeshes(meshes: GeneratedGarageMeshes) {
+        garageFloorBuffer?.release()
+        garageStructureBuffer?.release()
+        garageEmissiveBuffer?.release()
         garageFloorBuffer = GlMeshBuffer(meshes.floor)
         garageStructureBuffer = GlMeshBuffer(meshes.structure)
         garageEmissiveBuffer = GlMeshBuffer(meshes.emissives)
+    }
+
+    private fun rebuildCarMeshes(config: CarBuildConfig) {
+        uploadCarMeshes(CarMeshGenerator.generate(config))
+    }
+
+    private fun rebuildGarageMeshes(lighting: GarageLightingPreset) {
+        uploadGarageMeshes(GarageMeshGenerator.generate(lighting))
     }
 }

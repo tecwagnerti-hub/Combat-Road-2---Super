@@ -21,14 +21,28 @@ class MeshData(val vertices: FloatArray, val vertexCount: Int) {
  * intentionally avoiding raw single 8-vertex cubes across the entire scene.
  */
 class MeshBuilder {
-    private val data = ArrayList<Float>(16384)
+    private var data = FloatArray(16384)
+    private var size = 0
     private var vertexCount = 0
 
+    private fun ensureCapacity(extra: Int) {
+        val needed = size + extra
+        if (needed > data.size) {
+            var newCap = data.size * 2
+            while (newCap < needed) newCap *= 2
+            data = data.copyOf(newCap)
+        }
+    }
+
     fun addVertex(p: Vec3, n: Vec3, c: Color4, m: VertexMaterial) {
-        data.add(p.x); data.add(p.y); data.add(p.z)
-        data.add(n.x); data.add(n.y); data.add(n.z)
-        data.add(c.r); data.add(c.g); data.add(c.b); data.add(c.a)
-        data.add(m.metallic); data.add(m.roughness); data.add(m.emissive); data.add(m.clearCoat)
+        ensureCapacity(MeshData.FLOATS_PER_VERTEX)
+        val arr = data
+        var i = size
+        arr[i++] = p.x; arr[i++] = p.y; arr[i++] = p.z
+        arr[i++] = n.x; arr[i++] = n.y; arr[i++] = n.z
+        arr[i++] = c.r; arr[i++] = c.g; arr[i++] = c.b; arr[i++] = c.a
+        arr[i++] = m.metallic; arr[i++] = m.roughness; arr[i++] = m.emissive; arr[i++] = m.clearCoat
+        size = i
         vertexCount++
     }
 
@@ -515,5 +529,5 @@ class MeshBuilder {
         }
     }
 
-    fun build(): MeshData = MeshData(data.toFloatArray(), vertexCount)
+    fun build(): MeshData = MeshData(data.copyOf(size), vertexCount)
 }
