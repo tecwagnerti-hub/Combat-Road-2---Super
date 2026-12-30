@@ -566,6 +566,7 @@ class ShowroomRenderer(
         GLES20.glUniform1f(shader.uReflectionPass, 0f)
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
+        if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 0f)
         GLES20.glUniform1f(shader.uTime, elapsedTime)
         GLES20.glUniform1f(shader.uRevIntensity, revIntensity)
     }

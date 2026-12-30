@@ -9,6 +9,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -136,6 +141,7 @@ fun RaceHudOverlay(
     onSelectBagSlot: (Int) -> Unit = {},
     onCycleBagSlot: (Int) -> Unit = {},
     onFirePowerUp: (Boolean) -> Unit = {},
+    onNitroHeldChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val animNitro by animateFloatAsState(
@@ -639,6 +645,7 @@ fun RaceHudOverlay(
             nitroActive = hud.nitroActive,
             nitroReady = nitroReady,
             onClick = onNitroTap,
+            onHeldChanged = onNitroHeldChanged,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = 14.dp)
@@ -1267,6 +1274,7 @@ private fun CircularNitroButton(
     nitroActive: Boolean,
     nitroReady: Boolean,
     onClick: () -> Unit,
+    onHeldChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val clamped = nitroNormalized.coerceIn(0f, 1f)
@@ -1279,11 +1287,27 @@ private fun CircularNitroButton(
         animationSpec = spring(stiffness = 280f, dampingRatio = 0.80f),
         label = "nitro_btn_glow"
     )
+    val latestOnHeld = rememberUpdatedState(onHeldChanged)
+    val gestureMod = if (onHeldChanged != null) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                latestOnHeld.value?.invoke(true)
+                try {
+                    waitForUpOrCancellation()
+                } finally {
+                    latestOnHeld.value?.invoke(false)
+                }
+            }
+        }
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Box(
         modifier = modifier
             .size(82.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .then(gestureMod)
             .semantics { contentDescription = "Nitro" },
         contentAlignment = Alignment.Center
     ) {

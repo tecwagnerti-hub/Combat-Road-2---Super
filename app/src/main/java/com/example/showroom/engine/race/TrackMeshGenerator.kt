@@ -40,10 +40,10 @@ object TrackMeshGenerator {
 
     const val NUM_CHUNKS = 20
 
-    private const val VALLEY_Y = -10.0f
+    private const val VALLEY_Y = -2.0f
     private const val FLOODLIGHT_STEP = 26
     private const val FLOODLIGHT_OFFSET = 10.6f
-    private const val TREE_STEP = 14
+    private const val TREE_STEP = 12
     private const val BOLLARD_STEP = 8
 
     fun computeChunkBounds(
@@ -114,6 +114,10 @@ object TrackMeshGenerator {
         val grassNear = Color4.fromHex(0x2A4728)
         val grassAlt = Color4.fromHex(0x223A21)
         val grassDeep = Color4.fromHex(0x1A2F1C)
+        val cliffRock = Color4.fromHex(0x3D434B)
+        val cliffWarm = Color4.fromHex(0x4E4742)
+        val ridgeGreen = Color4.fromHex(0x243E25)
+        val ridgeHigh = Color4.fromHex(0x2E3B32)
         val gravel = Color4.fromHex(0x6D6659)
         val barrierTop = Color4.fromHex(0xBAC5D4)
         val barrierDark = Color4.fromHex(0x525D6D)
@@ -247,8 +251,7 @@ object TrackMeshGenerator {
 
             // Runoff gravel / grass shoulder aprons
             val apronW = 6.2f
-            val skirtW = 32.0f
-            val yApron = Vec3(0f, -0.04f, 0f)
+            val yApron = Vec3(0f, -0.02f, 0f)
             val shoulderCol = if (s0.kerbLeft || s0.kerbRight) gravel else if ((i / 4) % 2 == 0) grassNear else grassAlt
 
             val apL0 = s0.position - r0 * (hw0 + apronW) + yApron
@@ -259,15 +262,55 @@ object TrackMeshGenerator {
             mbDetails.addQuad(apL0, apL1, p1LL + yApron, p0LL + yApron, shoulderCol, grassMat)
             mbDetails.addQuad(p0RR + yApron, p1RR + yApron, apR1, apR0, shoulderCol, grassMat)
 
-            // Solid terrain embankment skirt dropping cleanly to VALLEY_Y
-            val baseColSkirt = if ((i / 3) % 2 == 0) grassAlt else grassDeep
-            val skL0 = Vec3(s0.position.x - r0.x * (hw0 + skirtW), VALLEY_Y, s0.position.z - r0.z * (hw0 + skirtW))
-            val skL1 = Vec3(s1.position.x - r1.x * (hw1 + skirtW), VALLEY_Y, s1.position.z - r1.z * (hw1 + skirtW))
-            val skR0 = Vec3(s0.position.x + r0.x * (hw0 + skirtW), VALLEY_Y, s0.position.z + r0.z * (hw0 + skirtW))
-            val skR1 = Vec3(s1.position.x + r1.x * (hw1 + skirtW), VALLEY_Y, s1.position.z + r1.z * (hw1 + skirtW))
+            // Raised canyon hillsides & rocky embankments flanking BOTH sides of the track!
+            // Keeps the circuit nestled at or BELOW surrounding terrain (only rare brief openings rise above it),
+            // hiding distant curves/straights naturally behind mountains & foliage while avoiding hairpin clipping.
+            val iNext = (i + 1) % n
+            val isPitStraight = s0.sectorName == "RETA DOS BOXES" || s0.sectorName == "LARGADA / CHEGADA"
+            val isPitStraight1 = s1.sectorName == "RETA DOS BOXES" || s1.sectorName == "LARGADA / CHEGADA"
 
-            mbDetails.addQuad(skL0, skL1, apL1, apL0, baseColSkirt, grassMat)
-            mbDetails.addQuad(apR0, apR1, skR1, skR0, baseColSkirt, grassMat)
+            val midDist = 17.5f
+            val crestDist = 42.0f
+            val outerDist = 92.0f
+
+            val leftMidH0 = computeBankHeight(track, s0, -1f, midDist, isPitStraight, 0.45f)
+            val leftMidH1 = computeBankHeight(track, s1, -1f, midDist, isPitStraight1, 0.45f)
+            val leftCrestH0 = computeBankHeight(track, s0, -1f, crestDist, isPitStraight, 1.0f)
+            val leftCrestH1 = computeBankHeight(track, s1, -1f, crestDist, isPitStraight1, 1.0f)
+
+            val rightMidH0 = computeBankHeight(track, s0, 1f, midDist, isPitStraight, 0.45f)
+            val rightMidH1 = computeBankHeight(track, s1, 1f, midDist, isPitStraight1, 0.45f)
+            val rightCrestH0 = computeBankHeight(track, s0, 1f, crestDist, isPitStraight, 1.0f)
+            val rightCrestH1 = computeBankHeight(track, s1, 1f, crestDist, isPitStraight1, 1.0f)
+
+            val lMid0 = Vec3(s0.position.x - r0.x * (hw0 + midDist), leftMidH0, s0.position.z - r0.z * (hw0 + midDist))
+            val lMid1 = Vec3(s1.position.x - r1.x * (hw1 + midDist), leftMidH1, s1.position.z - r1.z * (hw1 + midDist))
+            val lCrest0 = Vec3(s0.position.x - r0.x * (hw0 + crestDist), leftCrestH0, s0.position.z - r0.z * (hw0 + crestDist))
+            val lCrest1 = Vec3(s1.position.x - r1.x * (hw1 + crestDist), leftCrestH1, s1.position.z - r1.z * (hw1 + crestDist))
+            val lOut0 = Vec3(s0.position.x - r0.x * (hw0 + outerDist), minOf(leftCrestH0 - 4f, VALLEY_Y), s0.position.z - r0.z * (hw0 + outerDist))
+            val lOut1 = Vec3(s1.position.x - r1.x * (hw1 + outerDist), minOf(leftCrestH1 - 4f, VALLEY_Y), s1.position.z - r1.z * (hw1 + outerDist))
+
+            val rMid0 = Vec3(s0.position.x + r0.x * (hw0 + midDist), rightMidH0, s0.position.z + r0.z * (hw0 + midDist))
+            val rMid1 = Vec3(s1.position.x + r1.x * (hw1 + midDist), rightMidH1, s1.position.z + r1.z * (hw1 + midDist))
+            val rCrest0 = Vec3(s0.position.x + r0.x * (hw0 + crestDist), rightCrestH0, s0.position.z + r0.z * (hw0 + crestDist))
+            val rCrest1 = Vec3(s1.position.x + r1.x * (hw1 + crestDist), rightCrestH1, s1.position.z + r1.z * (hw1 + crestDist))
+            val rOut0 = Vec3(s0.position.x + r0.x * (hw0 + outerDist), minOf(rightCrestH0 - 4f, VALLEY_Y), s0.position.z + r0.z * (hw0 + outerDist))
+            val rOut1 = Vec3(s1.position.x + r1.x * (hw1 + outerDist), minOf(rightCrestH1 - 4f, VALLEY_Y), s1.position.z + r1.z * (hw1 + outerDist))
+
+            val steepRockL = (leftMidH0 - s0.position.y) > 4.5f
+            val steepRockR = (rightMidH0 - s0.position.y) > 4.5f
+            val bankColL = if (steepRockL) (if ((i / 3) % 2 == 0) cliffRock else cliffWarm) else (if ((i / 3) % 2 == 0) grassAlt else grassDeep)
+            val bankColR = if (steepRockR) (if ((i / 3) % 2 == 0) cliffWarm else cliffRock) else (if ((i / 3) % 2 == 0) grassAlt else grassDeep)
+            val crestColL = if ((i / 4) % 2 == 0) ridgeGreen else ridgeHigh
+            val crestColR = if ((iNext / 4) % 2 == 0) ridgeGreen else grassDeep
+
+            mbDetails.addQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
+            mbDetails.addQuad(lCrest0, lCrest1, lMid1, lMid0, crestColL, grassMat)
+            mbDetails.addQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
+
+            mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
+            mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestColR, grassMat)
+            mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
 
             // Sculpted Armco metallic guardrails along outer runoff edges (at hw + 5.0m, matching physics!)
             val railDist0 = hw0 + 5.0f
@@ -314,13 +357,18 @@ object TrackMeshGenerator {
                 mbEmissives.addChamferedPrism(lampCenter, 1.75f, 0.44f, 0.50f, 0.06f, glowCyan, VertexMaterial.EMISSIVE_STRONG)
             }
 
-            // Closer trackside trees framing peripheral vision for intense speed sensation
+            // Trees perched naturally along the raised canyon slopes (frames turns & blocks distant road!)
             if (i % TREE_STEP == 0 && s0.sectorName != "RETA DOS BOXES" && s0.sectorName != "LARGADA / CHEGADA") {
                 val side = if ((i / TREE_STEP) % 2 == 0) 1f else -1f
-                val dist = hw0 + 12.8f + ((i * 7) % 8)
-                val treePos = s0.position + r0 * (side * dist) + Vec3(0f, -1.2f, 0f)
-                if (isClearOfTrack(track, treePos, 9.5f)) {
-                    buildLowPolyTree(mbProps, treePos, scale = 0.85f + ((i % 4) * 0.20f))
+                val dist = 12.2f + ((i * 7) % 10)
+                val treeBaseY = computeBankHeight(track, s0, side, dist, false, (dist - 6.2f) / 35.8f) - 0.8f
+                val treePos = Vec3(
+                    s0.position.x + r0.x * (side * (hw0 + dist)),
+                    maxOf(treeBaseY, s0.position.y - 0.8f),
+                    s0.position.z + r0.z * (side * (hw0 + dist))
+                )
+                if (isClearOfTrack(track, treePos, 9.0f)) {
+                    buildLowPolyTree(mbProps, treePos, scale = 0.95f + ((i % 4) * 0.25f))
                 }
             }
         }
@@ -399,6 +447,63 @@ object TrackMeshGenerator {
             props = mbProps.build(),
             emissives = mbEmissives.build()
         )
+    }
+
+    /**
+     * Computes sculpted canyon/ridge terrain elevation beside the track so the road sits nested
+     * inside/below surrounding hills (~85% of the lap), with rare brief open overlooks.
+     * Strictly clamps elevation near any other hairpin so terrain NEVER pokes onto asphalt!
+     */
+    private fun computeBankHeight(
+        track: InterlagosTrack,
+        s: TrackSample,
+        side: Float,
+        offsetFromEdge: Float,
+        isPitStraight: Boolean,
+        slopeFrac: Float
+    ): Float {
+        val d = s.distance
+        val vx = s.position.x + s.right.x * (side * (s.halfWidth + offsetFromEdge))
+        val vz = s.position.z + s.right.z * (side * (s.halfWidth + offsetFromEdge))
+
+        // Keep pit/grandstand straight clean and slightly level/bermed behind structures
+        val baseNoise = if (isPitStraight) {
+            if (offsetFromEdge < 28f) -0.4f else 6.0f + 5.0f * sin(d * 0.011f + side)
+        } else {
+            // Smooth multi-octave hill profile; only rare troughs dip slightly below road height
+            val wave1 = sin(d * 0.0046f + side * 1.4f)
+            val wave2 = cos(d * 0.0115f - side * 0.9f)
+            val wave3 = sin(d * 0.023f + side * 2.2f)
+            val rawRidge = 14.0f + wave1 * 14.0f + wave2 * 8.5f + wave3 * 3.5f
+            // Rare scenic overlooks where road peeks slightly above surrounding meadow (~12% of track)
+            if (wave1 < -0.78f && wave2 < -0.1f) {
+                -2.2f + (wave2 + 1f) * 1.4f
+            } else {
+                rawRidge.coerceIn(3.5f, 38.0f)
+            }
+        }
+
+        var targetY = s.position.y + baseNoise * slopeFrac
+
+        // Guarantee NO terrain vertex ever clips above or onto any neighboring hairpin/loop segment!
+        val samples = track.samples
+        val n = samples.size
+        val ownIdx = s.index
+        for (k in 0 until n step 5) {
+            val idxDiff = kotlin.math.abs(k - ownIdx).let { minOf(it, n - it) }
+            if (idxDiff < 18) continue
+            val other = samples[k]
+            val dx = vx - other.position.x
+            val dz = vz - other.position.z
+            val edgeDist = sqrt(dx * dx + dz * dz) - other.halfWidth
+            if (edgeDist < 22f) {
+                val clearance = ((edgeDist - 7.5f) / 14.5f).coerceIn(0f, 1f)
+                val safeMax = other.position.y - 0.6f + clearance * 34f
+                if (targetY > safeMax) targetY = safeMax
+            }
+        }
+
+        return targetY
     }
 
     private fun isClearOfTrack(track: InterlagosTrack, pos: Vec3, minClearanceFromEdge: Float): Boolean {
@@ -486,6 +591,46 @@ object TrackMeshGenerator {
                 material = VertexMaterial(metallic = 0.20f, roughness = 0.22f, emissive = 0f, clearCoat = 0.7f),
                 capTop = true
             )
+        }
+
+        // Infield occluding mountain peaks nestled strictly in safe voids between circuit loops
+        // so looking across hairpins sees tall green/rock peaks instead of distant loaded track!
+        val peakMat = VertexMaterial(0f, 0.94f, 0f, 0f)
+        val gridCols = 9
+        val spanX = (track.maxX - track.minX) * 0.92f
+        val spanZ = (track.maxZ - track.minZ) * 0.92f
+        var pSeed = 0
+        for (gx in 0 until gridCols) {
+            for (gz in 0 until gridCols) {
+                pSeed++
+                val px = track.centerX - spanX * 0.5f + (gx + 0.5f) * (spanX / gridCols)
+                val pz = track.centerZ - spanZ * 0.5f + (gz + 0.5f) * (spanZ / gridCols)
+                var minClear = Float.POSITIVE_INFINITY
+                for (sIdx in samples.indices step 6) {
+                    val s = samples[sIdx]
+                    val dx = px - s.position.x
+                    val dz = pz - s.position.z
+                    val d = sqrt(dx * dx + dz * dz) - s.halfWidth
+                    if (d < minClear) minClear = d
+                }
+                if (minClear > 72f) {
+                    val rad = (minClear - 16f).coerceIn(52f, 175f)
+                    val h = (44f + (pSeed % 4) * 24f + rad * 0.28f).coerceAtMost(148f)
+                    val col = when (pSeed % 3) {
+                        0 -> Color4.fromHex(0x1E3426)
+                        1 -> Color4.fromHex(0x283630)
+                        else -> Color4.fromHex(0x3B4148)
+                    }
+                    mb.addLatheY(
+                        center = Vec3(px, VALLEY_Y - 1f, pz),
+                        profileRZ = listOf(rad to 0f, rad * 0.68f to h * 0.52f, rad * 0.24f to h * 0.92f, 0.2f to h),
+                        segments = 7,
+                        color = col,
+                        material = peakMat,
+                        capTop = true
+                    )
+                }
+            }
         }
 
         return mb.build()

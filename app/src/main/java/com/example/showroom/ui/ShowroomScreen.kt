@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ShowroomScreen(
     onActiveGameViewChanged: (GameHostGLView?) -> Unit = {},
+    onMenuKeyHandlerChanged: ((android.view.KeyEvent) -> Boolean) -> Unit = {},
     vm: ShowroomViewModel = viewModel()
 ) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -129,6 +130,47 @@ fun ShowroomScreen(
         onDispose {
             onActiveGameViewChanged(null)
             gameHostView.releaseHost()
+        }
+    }
+
+    // Joystick Start / A (confirm) / B (back) in non-racing Showroom menus
+    DisposableEffect(uiState.mode, isTransitionLoading) {
+        onMenuKeyHandlerChanged { event ->
+            if (isRacing || isTransitionLoading || event.action != android.view.KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
+                false
+            } else {
+                when (event.keyCode) {
+                    android.view.KeyEvent.KEYCODE_BUTTON_START -> {
+                        vm.startRaceLaunchPreview()
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+                        when (uiState.mode) {
+                            ShowroomScreenMode.HOME -> {
+                                vm.setMode(ShowroomScreenMode.RACE_MENU)
+                                true
+                            }
+                            ShowroomScreenMode.RACE_MENU -> {
+                                vm.startRaceLaunchPreview()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    android.view.KeyEvent.KEYCODE_BUTTON_B -> {
+                        if (uiState.mode != ShowroomScreenMode.HOME) {
+                            vm.navigateBackToHome()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+        }
+        onDispose {
+            onMenuKeyHandlerChanged { false }
         }
     }
 
@@ -186,6 +228,22 @@ fun ShowroomScreen(
                 },
                 onReady = {
                     isTransitionLoading = false
+                },
+                onConfirm = {
+                    if (isRacePaused) {
+                        isRacePaused = false
+                        gameHostView.setPaused(false)
+                    } else if (raceHudSnapshot.isFinished) {
+                        isRacePaused = false
+                        isRestartTransition = true
+                        gameHostView.restartRace()
+                    }
+                },
+                onBack = {
+                    if (isRacePaused || raceHudSnapshot.isFinished) {
+                        isRacePaused = false
+                        vm.navigateBackToHome()
+                    }
                 }
             )
         } else {
@@ -326,7 +384,10 @@ fun ShowroomScreen(
                 },
                 onSelectBagSlot = { idx -> gameHostView.selectPowerUpSlot(idx) },
                 onCycleBagSlot = { delta -> gameHostView.cyclePowerUpSlot(delta) },
-                onFirePowerUp = { forward -> gameHostView.firePowerUp(forward) }
+                onFirePowerUp = { forward ->
+                    gameHostView.firePowerUp(isForward = forward, explicitBack = !forward)
+                },
+                onNitroHeldChanged = { held -> gameHostView.setHudNitroHeld(held) }
             )
         }
 

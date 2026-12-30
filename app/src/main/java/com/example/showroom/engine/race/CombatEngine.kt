@@ -38,6 +38,9 @@ class CombatEngine(
     private var randSeed = 0x51A9F321u
     private val tempSample = MutableTrackSample()
     private val tempSample2 = MutableTrackSample()
+    private val hazardProj = MutableTrackProjection()
+    private val boltProj = MutableTrackProjection()
+    private var manualLockedRivalIndex = -2
     private var explosionCursor = 0
     private var debrisCursor = 0
     private var smokeCursor = 0
@@ -129,6 +132,7 @@ class CombatEngine(
         events.incomingBoltWarning = false
         events.lockedRivalIndex = -2
         events.lockedRivalDist = 0f
+        manualLockedRivalIndex = -2
 
         for (i in rivalCombatCooldown.indices) {
             rivalCombatCooldown[i] = 7f + i * 3.5f
@@ -144,6 +148,45 @@ class CombatEngine(
     fun cycleSlot(delta: Int) {
         val n = bagSlots.size
         selectedSlotIndex = ((selectedSlotIndex + delta) % n + n) % n
+    }
+
+    fun discardSelectedSlot(): Boolean {
+        if (bagSlots[selectedSlotIndex] == null) {
+            autoSelectNextOccupied()
+            if (bagSlots[selectedSlotIndex] == null) return false
+        }
+        bagSlots[selectedSlotIndex] = null
+        autoSelectNextOccupied()
+        showToast("DESCARTADO", 0.9f)
+        return true
+    }
+
+    fun cycleLockedTarget(playerPos: Vec3, fwdX: Float, fwdZ: Float, rivals: List<AiRivalState>): Int {
+        if (rivals.isEmpty()) {
+            manualLockedRivalIndex = -2
+            return -2
+        }
+        val candidates = ArrayList<Int>(rivals.size)
+        for (i in rivals.indices) {
+            val r = rivals[i]
+            if (r.respawnTimer > 0f) continue
+            val dx = r.position.x - playerPos.x
+            val dz = r.position.z - playerPos.z
+            val dist = sqrt(dx * dx + dz * dz)
+            if (dist <= 165f && (dx * fwdX + dz * fwdZ) / dist.coerceAtLeast(0.1f) > 0.10f) {
+                candidates.add(i)
+            }
+        }
+        if (candidates.isEmpty()) {
+            manualLockedRivalIndex = -2
+            showToast("SEM ALVO À FRENTE", 0.85f)
+            return -2
+        }
+        val curPos = candidates.indexOf(manualLockedRivalIndex)
+        val next = candidates[(curPos + 1) % candidates.size]
+        manualLockedRivalIndex = next
+        showToast("ALVO: ${rivals[next].name}", 0.95f)
+        return next
     }
 
     fun showToast(msg: String, duration: Float = 1.6f) {
@@ -183,7 +226,9 @@ class CombatEngine(
         playerRank: Int,
         rivals: List<AiRivalState>,
         onRepairPlayer: () -> Unit,
-        onRecoilShake: (Float) -> Unit
+        onRecoilShake: (Float) -> Unit,
+        explicitBack: Boolean = false,
+        launcherSpeedMs: Float = 0f
     ): Boolean {
         val slot = bagSlots[selectedSlotIndex] ?: run {
             // Auto-jump to another occupied slot if current one is empty
@@ -253,22 +298,29 @@ class CombatEngine(
                 return true
             }
             PowerUpType.ENERGY_BOLT -> {
-                val targetRival = if (isForward) {
-                    findNextAheadRankRival(playerProgress, playerRank, rivals)
+                val shootForward = !explicitBack
+                val targetRival = if (shootForward) {
+                    if (manualLockedRivalIndex in rivals.indices && rivals[manualLockedRivalIndex].respawnTimer <= 0f) {
+                        manualLockedRivalIndex
+                    } else {
+                        findNextAheadRankRival(playerProgress, playerRank, rivals)
+                    }
                 } else {
                     -2
                 }
                 spawnEnergyBolt(
                     ownerIndex = -1,
-                    homing = isForward,
+                    homing = shootForward,
                     targetIndex = targetRival,
                     originPos = playerPos,
+                    originGroundY = playerGroundY,
                     originProgress = playerProgress,
                     originLat = playerLateralOffset,
                     fwdX = fwdX,
-                    fwdZ = fwdZ
+                    fwdZ = fwdZ,
+                    launcherSpeedMs = launcherSpeedMs
                 )
-                showToast(if (isForward) "DESCARGA!" else "DESCARGA TRÁS", 1.25f)
+                showToast(if (shootForward) "DESCARGA!" else "DESCARGA TRÁS", 1.25f)
                 onRecoilShake(0.32f)
                 events.explosionSeq++
                 events.explosionIntensity = 0.45f
@@ -277,14 +329,23 @@ class CombatEngine(
                 return true
             }
             PowerUpType.MACHINE_GUN -> {
-                val lockedIdx = if (isForward) findClosestRivalWithin(playerPos, fwdX, fwdZ, rivals, 100f).first else -2
+                val shootForward = !explicitBack
+                val lockedIdx = if (shootForward) {
+                    if (events.lockedRivalIndex in rivals.indices) {
+                        events.lockedRivalIndex
+                    } else {
+                        findClosestRivalWithin(playerPos, fwdX, fwdZ, rivals, 120f).first
+                    }
+                } else {
+                    -2
+                }
                 spawnMachineGunShot(
                     ownerIndex = -1,
                     targetIndex = lockedIdx,
                     originPos = playerPos,
                     fwdX = fwdX,
                     fwdZ = fwdZ,
-                    dirSign = if (isForward) 1f else -1f
+                    dirSign = if (shootForward) 1f else -1f
                 )
                 events.gunshotSeq++
                 onRecoilShake(0.20f)
@@ -378,7 +439,7 @@ class CombatEngine(
                 originPos.z - fwdZ * 3.2f
             )
         }
-        val shotSpeed = 82f // Fast straight projectile shot over 50m (~0.61s)
+        val shotSpeed = 104f // Fast straight projectile shot over 150m (~1.44s)
         val maxLife = if (kind == HazardKind.OIL_SLICK) 16.0f else 32.0f
         hazards.add(
             ActiveHazard(
@@ -393,7 +454,7 @@ class CombatEngine(
                 lobDuration = 0f,
                 isForwardShot = shootForward,
                 travelDist = 0f,
-                maxTravelDist = 50f,
+                maxTravelDist = 150f,
                 velX = if (shootForward) fwdX * shotSpeed else 0f,
                 velZ = if (shootForward) fwdZ * shotSpeed else 0f,
                 armTimer = if (shootForward) 0f else 0.30f,
@@ -408,17 +469,26 @@ class CombatEngine(
         homing: Boolean,
         targetIndex: Int,
         originPos: Vec3,
+        originGroundY: Float,
         originProgress: Float,
         originLat: Float,
         fwdX: Float,
-        fwdZ: Float
+        fwdZ: Float,
+        launcherSpeedMs: Float = 0f
     ) {
         val dirSign = if (homing) 1f else -1f
-        val speed = if (homing) 132f else 98f
+        // User spec: Energy Bolt leaves at launcherSpeed + 100 km/h (+27.78 m/s) and ramps gradually to 560 km/h (155.56 m/s)
+        val maxBoltMs = 560f / 3.6f
+        val startSpeed = if (homing) {
+            (launcherSpeedMs.coerceAtLeast(0f) + 100f / 3.6f).coerceIn(100f / 3.6f, maxBoltMs)
+        } else {
+            (launcherSpeedMs.coerceAtLeast(0f) * 0.65f + 100f / 3.6f).coerceIn(68f, maxBoltMs)
+        }
+        val accelMs2 = if (homing) 32f else 22f
         val startPos = Vec3(
-            originPos.x + fwdX * dirSign * 3.2f,
-            originPos.y + 0.90f,
-            originPos.z + fwdZ * dirSign * 3.2f
+            originPos.x + fwdX * dirSign * 4.4f,
+            maxOf(originPos.y, originGroundY) + 1.25f,
+            originPos.z + fwdZ * dirSign * 4.4f
         )
         projectiles.add(
             ActiveProjectile(
@@ -428,13 +498,16 @@ class CombatEngine(
                 homing = homing,
                 targetIndex = targetIndex,
                 position = startPos,
-                velX = fwdX * dirSign * speed,
+                velX = fwdX * dirSign * startSpeed,
                 velY = 0f,
-                velZ = fwdZ * dirSign * speed,
+                velZ = fwdZ * dirSign * startSpeed,
                 progress = originProgress,
                 lateralOffset = originLat,
-                speedMs = speed,
-                lifeTimer = if (homing) 10.0f else 3.2f
+                speedMs = startSpeed,
+                maxSpeedMs = maxBoltMs,
+                accelMs2 = accelMs2,
+                ageSec = 0f,
+                lifeTimer = if (homing) 11.0f else 3.8f
             )
         )
     }
@@ -588,10 +661,24 @@ class CombatEngine(
         val fwdX = sin(yawRad)
         val fwdZ = cos(yawRad)
 
-        // Live target lock indicator for Machine Gun (100m ahead)
-        val (lIdx, lDist) = findClosestRivalWithin(playerPos, fwdX, fwdZ, rivals, 100f)
-        events.lockedRivalIndex = lIdx
-        events.lockedRivalDist = lDist
+        // Live target lock indicator (respects R1 manual selection when still valid & in range)
+        if (manualLockedRivalIndex in rivals.indices) {
+            val mr = rivals[manualLockedRivalIndex]
+            val dx = mr.position.x - playerPos.x
+            val dz = mr.position.z - playerPos.z
+            val d = sqrt(dx * dx + dz * dz)
+            if (mr.respawnTimer > 0f || d > 175f || (dx * fwdX + dz * fwdZ) / d.coerceAtLeast(0.1f) < -0.1f) {
+                manualLockedRivalIndex = -2
+            } else {
+                events.lockedRivalIndex = manualLockedRivalIndex
+                events.lockedRivalDist = d
+            }
+        }
+        if (manualLockedRivalIndex !in rivals.indices) {
+            val (lIdx, lDist) = findClosestRivalWithin(playerPos, fwdX, fwdZ, rivals, 120f)
+            events.lockedRivalIndex = lIdx
+            events.lockedRivalDist = lDist
+        }
 
         // 1. Track pickup collection & respawn
         for (p in pickups) {
@@ -627,18 +714,28 @@ class CombatEngine(
                 continue
             }
             if (h.kind == HazardKind.MINE && h.isForwardShot) {
-                // Straight-shot forward mine travels up to 50m like a projectile, staying flush to road contour
+                // Straight-shot forward mine travels up to 150m like a projectile, staying inside rails & flush to road contour
                 val stepX = h.velX * dt
                 val stepZ = h.velZ * dt
-                val nextX = h.position.x + stepX
-                val nextZ = h.position.z + stepZ
-                val proj = track.project(Vec3(nextX, h.groundY, nextZ))
+                var nextX = h.position.x + stepX
+                var nextZ = h.position.z + stepZ
+                track.projectInto(nextX, nextZ, -1, hazardProj)
+                val maxLat = hazardProj.sample.halfWidth + 3.4f
+                if (abs(hazardProj.lateralOffset) > maxLat) {
+                    // Ricochet softly off the guardrail/embankment so the shot never vanishes into a hill!
+                    val clampedLat = if (hazardProj.lateralOffset > 0f) maxLat else -maxLat
+                    nextX = hazardProj.sample.posX + hazardProj.sample.rightX * clampedLat
+                    nextZ = hazardProj.sample.posZ + hazardProj.sample.rightZ * clampedLat
+                    val spd = sqrt(h.velX * h.velX + h.velZ * h.velZ).coerceAtLeast(1f)
+                    h.velX = hazardProj.sample.fwdX * spd
+                    h.velZ = hazardProj.sample.fwdZ * spd
+                }
                 h.travelDist += sqrt(stepX * stepX + stepZ * stepZ)
-                h.groundY = proj.groundY
-                val hoverY = if (h.travelDist < h.maxTravelDist) 0.62f else 0.42f
-                h.position = Vec3(nextX, proj.groundY + hoverY, nextZ)
+                h.groundY = hazardProj.groundY
+                val hoverY = if (h.travelDist < h.maxTravelDist) 0.72f else 0.48f
+                h.position = Vec3(nextX, hazardProj.groundY + hoverY, nextZ)
                 if (h.travelDist >= h.maxTravelDist) {
-                    // No target hit within 50m: land & arm on the asphalt!
+                    // No target hit within 150m: land & arm on the asphalt!
                     h.isForwardShot = false
                     h.velX = 0f
                     h.velZ = 0f
@@ -744,12 +841,22 @@ class CombatEngine(
                 continue
             }
             pr.lifeTimer -= dt
+            pr.ageSec += dt
             if (pr.lifeTimer <= 0f) {
                 if (pr.kind == ProjectileKind.ENERGY_BOLT) {
                     spawnExplosion(ExplosionKind.CYAN_ENERGY, pr.position, 3.0f, 0.35f)
                 }
                 pIter.remove()
                 continue
+            }
+
+            // Smooth acceleration up to 560 km/h (155.56 m/s) for Energy Bolts
+            if (pr.kind == ProjectileKind.ENERGY_BOLT && pr.speedMs < pr.maxSpeedMs) {
+                val oldSpd = pr.speedMs.coerceAtLeast(1f)
+                pr.speedMs = (pr.speedMs + pr.accelMs2 * dt).coerceAtMost(pr.maxSpeedMs)
+                val ratio = pr.speedMs / oldSpd
+                pr.velX *= ratio
+                pr.velZ *= ratio
             }
 
             if (pr.kind == ProjectileKind.ENERGY_BOLT && pr.homing) {
@@ -782,17 +889,21 @@ class CombatEngine(
                         val inv = 1f / distT.coerceAtLeast(0.01f)
                         pr.velX = dxT * inv * pr.speedMs
                         pr.velZ = dzT * inv * pr.speedMs
+                        val nextX = pr.position.x + pr.velX * dt
+                        val nextZ = pr.position.z + pr.velZ * dt
+                        track.projectInto(nextX, nextZ, -1, boltProj)
+                        val desiredY = maxOf(tPos.y + 1.15f, boltProj.groundY + 1.10f)
                         pr.position = Vec3(
-                            pr.position.x + pr.velX * dt,
-                            pr.position.y + ((tPos.y + 0.85f) - pr.position.y) * (dt * 8f).coerceAtMost(1f),
-                            pr.position.z + pr.velZ * dt
+                            nextX,
+                            pr.position.y + (desiredY - pr.position.y) * (dt * 10f).coerceAtMost(1f),
+                            nextZ
                         )
                     } else {
                         pr.lateralOffset += (tLat - pr.lateralOffset) * (dt * 2.5f).coerceAtMost(1f)
                         val gy = tempSample2.posY + pr.lateralOffset * sin(tempSample2.bankingRad)
                         pr.position = Vec3(
                             tempSample2.posX + tempSample2.rightX * pr.lateralOffset,
-                            gy + 0.95f,
+                            gy + 1.25f,
                             tempSample2.posZ + tempSample2.rightZ * pr.lateralOffset
                         )
                         pr.velX = tempSample2.fwdX * pr.speedMs
@@ -802,7 +913,7 @@ class CombatEngine(
                     val gy = tempSample2.posY + pr.lateralOffset * sin(tempSample2.bankingRad)
                     pr.position = Vec3(
                         tempSample2.posX + tempSample2.rightX * pr.lateralOffset,
-                        gy + 0.95f,
+                        gy + 1.25f,
                         tempSample2.posZ + tempSample2.rightZ * pr.lateralOffset
                     )
                 }
@@ -822,11 +933,14 @@ class CombatEngine(
                 )
             } else {
                 // Straight unguided shot (rear bolts, out-of-range gunshots, rear shots)
-                pr.position = Vec3(
-                    pr.position.x + pr.velX * dt,
-                    pr.position.y + pr.velY * dt,
-                    pr.position.z + pr.velZ * dt
-                )
+                val nextX = pr.position.x + pr.velX * dt
+                val nextZ = pr.position.z + pr.velZ * dt
+                var nextY = pr.position.y + pr.velY * dt
+                if (pr.kind == ProjectileKind.ENERGY_BOLT) {
+                    track.projectInto(nextX, nextZ, -1, boltProj)
+                    nextY = maxOf(nextY, boltProj.groundY + 1.15f)
+                }
+                pr.position = Vec3(nextX, nextY, nextZ)
             }
 
             // Bolt can collide with & detonate armed Mines on the track!
@@ -1004,7 +1118,7 @@ class CombatEngine(
                 }
                 dotToPlayer > 0.35f && dist < 95f && roll < 0.45f -> {
                     // Rival launches a homing Energy Bolt toward the player!
-                    spawnEnergyBolt(i, true, -1, r.position, r.progress, r.lateralOffset, fwdX, fwdZ)
+                    spawnEnergyBolt(i, true, -1, r.position, r.groundY, r.progress, r.lateralOffset, fwdX, fwdZ, r.speedMs)
                 }
                 else -> Unit
             }

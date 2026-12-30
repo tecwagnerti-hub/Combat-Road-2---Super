@@ -47,6 +47,19 @@ class ShaderProgram {
     var uRevIntensity = -1
     var uCarBodyPass = -1
     var uBrakeIntensity = -1
+    var uBrakePos0 = -1
+    var uBrakePos1 = -1
+    var uBrakePos2 = -1
+    var uBrakePos3 = -1
+    var uBrakeFwd0 = -1
+    var uBrakeFwd1 = -1
+    var uBrakeFwd2 = -1
+    var uBrakeFwd3 = -1
+    var uNitroActive = -1
+    var uVfxMode = -1
+    var uVfxParams = -1
+    var uVfxColor = -1
+    var uVfxColor2 = -1
 
     fun compile() {
         val glVersion = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
@@ -109,6 +122,19 @@ class ShaderProgram {
         uRevIntensity = GLES20.glGetUniformLocation(program, "uRevIntensity")
         uCarBodyPass = GLES20.glGetUniformLocation(program, "uCarBodyPass")
         uBrakeIntensity = GLES20.glGetUniformLocation(program, "uBrakeIntensity")
+        uBrakePos0 = GLES20.glGetUniformLocation(program, "uBrakePos0")
+        uBrakePos1 = GLES20.glGetUniformLocation(program, "uBrakePos1")
+        uBrakePos2 = GLES20.glGetUniformLocation(program, "uBrakePos2")
+        uBrakePos3 = GLES20.glGetUniformLocation(program, "uBrakePos3")
+        uBrakeFwd0 = GLES20.glGetUniformLocation(program, "uBrakeFwd0")
+        uBrakeFwd1 = GLES20.glGetUniformLocation(program, "uBrakeFwd1")
+        uBrakeFwd2 = GLES20.glGetUniformLocation(program, "uBrakeFwd2")
+        uBrakeFwd3 = GLES20.glGetUniformLocation(program, "uBrakeFwd3")
+        uNitroActive = GLES20.glGetUniformLocation(program, "uNitroActive")
+        uVfxMode = GLES20.glGetUniformLocation(program, "uVfxMode")
+        uVfxParams = GLES20.glGetUniformLocation(program, "uVfxParams")
+        uVfxColor = GLES20.glGetUniformLocation(program, "uVfxColor")
+        uVfxColor2 = GLES20.glGetUniformLocation(program, "uVfxColor2")
     }
 
     fun release() {
@@ -207,6 +233,19 @@ class ShaderProgram {
             uniform float uRevIntensity;
             uniform float uCarBodyPass;    // 1.0 when rendering car chassis body mesh
             uniform float uBrakeIntensity; // 1.0 when car is actively braking
+            uniform vec4 uBrakePos0;       // xyz=worldPos, w=brake light intensity (0..1)
+            uniform vec4 uBrakePos1;
+            uniform vec4 uBrakePos2;
+            uniform vec4 uBrakePos3;
+            uniform vec2 uBrakeFwd0;       // normalized XZ forward vector
+            uniform vec2 uBrakeFwd1;
+            uniform vec2 uBrakeFwd2;
+            uniform vec2 uBrakeFwd3;
+            uniform float uNitroActive;    // 1.0 when player Nitro is active
+            uniform float uVfxMode;        // 0=scene, 1..10=procedural volumetric VFX pass
+            uniform vec4 uVfxParams;       // x=age01, y=seed, z=intensity, w=extra
+            uniform vec4 uVfxColor;        // primary RGB + alpha
+            uniform vec4 uVfxColor2;       // secondary RGB + alpha
 
             in vec3 vLocalPos;
             in vec3 vLocalNormal;
@@ -358,12 +397,326 @@ class ShaderProgram {
                 return sky;
             }
 
+            // --- Physical twin-taillight illumination projected directly onto real bumpy asphalt ---
+            vec3 evalBrakeSpillForCar(
+                vec3 fragPos,
+                vec3 N,
+                vec3 V,
+                float roadRough,
+                vec4 carData,
+                vec2 carFwd
+            ) {
+                float strength = carData.w;
+                if (strength <= 0.01) return vec3(0.0);
+                float dy = abs(fragPos.y - carData.y);
+                if (dy > 3.2) return vec3(0.0);
+                vec2 rel = fragPos.xz - carData.xz;
+                float alongRear = -dot(rel, carFwd);
+                if (alongRear < 0.8 || alongRear > 10.5) return vec3(0.0);
+                vec2 right = vec2(-carFwd.y, carFwd.x);
+                float lat = dot(rel, right);
+                if (abs(lat) > 4.8) return vec3(0.0);
+
+                // Twin taillight world origins positioned cleanly behind the rear fascia
+                vec3 carBase = carData.xyz;
+                vec2 lampPosXZ_L = carBase.xz - carFwd * 2.15 - right * 0.62;
+                vec2 lampPosXZ_R = carBase.xz - carFwd * 2.15 + right * 0.62;
+                vec3 pL = vec3(lampPosXZ_L.x, carBase.y + 0.68, lampPosXZ_L.y);
+                vec3 pR = vec3(lampPosXZ_R.x, carBase.y + 0.68, lampPosXZ_R.y);
+
+                vec3 vL = pL - fragPos;
+                vec3 vR = pR - fragPos;
+                float dL2 = dot(vL, vL) + 0.42;
+                float dR2 = dot(vR, vR) + 0.42;
+                vec3 lDirL = normalize(vL);
+                vec3 lDirR = normalize(vR);
+
+                float rearCone = smoothstep(0.6, 2.0, alongRear) * (1.0 - smoothstep(4.2, 10.5, alongRear));
+                float attL = (1.0 / dL2) * rearCone;
+                float attR = (1.0 / dR2) * rearCone;
+                float ndlL = max(dot(N, lDirL), 0.0);
+                float ndlR = max(dot(N, lDirR), 0.0);
+
+                vec3 hL = normalize(lDirL + V);
+                vec3 hR = normalize(lDirR + V);
+                float shininess = mix(42.0, 12.0, roadRough);
+                float specL = pow(max(dot(N, hL), 0.0001), shininess) * (1.0 - roadRough * 0.68);
+                float specR = pow(max(dot(N, hR), 0.0001), shininess) * (1.0 - roadRough * 0.68);
+
+                vec3 ruby = vec3(1.0, 0.06, 0.08);
+                vec3 hotCoral = vec3(1.0, 0.24, 0.14);
+                float diffSum = attL * ndlL + attR * ndlR;
+                float specSum = attL * specL + attR * specR;
+                return (ruby * diffSum * 1.15 + hotCoral * specSum * 2.05) * strength;
+            }
+
+            // --- Procedural FBM & SDF helpers for AAA volumetric Blur VFX ---
+            float fbm3(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+                for (int i = 0; i < 3; i++) {
+                    v += a * valueNoise2D(p);
+                    p = rot * p * 2.07 + vec2(17.1, 31.7);
+                    a *= 0.5;
+                }
+                return v;
+            }
+
+            float sdRoundedBox(vec2 p, vec2 b, float r) {
+                vec2 q = abs(p) - b + vec2(r);
+                return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+            }
+
+            vec4 evalVolumetricVfx(vec2 uv) {
+                float mode = uVfxMode;
+                float age = clamp(uVfxParams.x, 0.0, 1.0);
+                float seed = uVfxParams.y;
+                float intensity = uVfxParams.z;
+                float extra = uVfxParams.w;
+                float r = length(uv);
+                float ang = atan(uv.y, uv.x + 0.00001);
+
+                // Mode 1: Volumetric Drift Tire Smoke / Crash Smoke Puff
+                if (mode < 1.5) {
+                    if (r >= 1.0) discard;
+                    float spin = seed * 6.2831 + age * 1.45 * (mod(seed * 7.0, 2.0) > 1.0 ? 1.0 : -1.0);
+                    float cs = cos(spin);
+                    float sn = sin(spin);
+                    vec2 ruv = vec2(uv.x * cs - uv.y * sn, uv.x * sn + uv.y * cs);
+                    float n = fbm3(ruv * 2.45 + vec2(seed * 9.3, -age * 1.6));
+                    float radial = max(1.0 - r * r, 0.0);
+                    float edge = radial * radial * smoothstep(0.98, 0.30, r + (n - 0.5) * 0.42);
+                    float density = clamp(edge * (0.62 + n * 0.68), 0.0, 1.0);
+                    // Sunlit golden-hour rim at top-right, cooler underside shadow
+                    float light = clamp(0.45 + uv.y * 0.38 + uv.x * 0.22 + (n - 0.5) * 0.42, 0.0, 1.0);
+                    vec3 col = mix(uVfxColor2.rgb, uVfxColor.rgb, light);
+                    float a = density * uVfxColor.a * intensity;
+                    if (a < 0.006) discard;
+                    return vec4(col, a);
+                }
+
+                // Mode 2: Blur Solar Mine (matches image_d3678894.png: dark smoky core + blazing turbulent orange-white ring + flares)
+                if (mode < 2.5) {
+                    if (r >= 1.0) discard;
+                    float t = uTime * 3.8 + seed * 11.0;
+                    float turb1 = fbm3(vec2(cos(ang) * 2.2 + t * 0.35, sin(ang) * 2.2 - t * 0.42));
+                    float turb2 = fbm3(uv * 4.5 + vec2(-t * 0.65, t * 0.48));
+                    float ringCenter = 0.40 + (turb1 - 0.5) * 0.09 + sin(t * 2.8) * 0.02;
+                    float ringDist = abs(r - ringCenter);
+                    float plasmaRing = exp(-(ringDist * ringDist) * 140.0);
+                    float wideCorona = exp(-(ringDist * ringDist) * 24.0);
+                    float flareAng = abs(sin(ang * 5.0 + t * 1.4 + turb2 * 3.2));
+                    float rays = pow(max(1.0 - flareAng, 0.0001), 5.0) * smoothstep(0.95, 0.34, r) * smoothstep(0.18, 0.42, r);
+                    float outerGlow = exp(-max(r - 0.35, 0.0) * 4.8) * (1.0 - smoothstep(0.75, 1.0, r));
+                    // Embers sparkling out from the blazing ring
+                    float emberN = valueNoise2D(uv * 11.5 - normalize(uv + vec2(0.0001)) * (uTime * 4.5) + vec2(seed * 5.0));
+                    float embers = smoothstep(0.76, 0.94, emberN) * smoothstep(0.32, 0.50, r) * (1.0 - smoothstep(0.60, 0.98, r));
+
+                    if (extra < 0.5) {
+                        // Alpha-blended dark volatile smoky core (drawn FIRST)
+                        float coreMask = smoothstep(0.41 + (turb2 - 0.5) * 0.08, 0.14, r);
+                        float smokeSwirl = 0.35 + 0.65 * turb2;
+                        vec3 darkCore = mix(vec3(0.06, 0.02, 0.01), vec3(0.32, 0.06, 0.01), smokeSwirl * smoothstep(0.0, 0.36, r));
+                        float aCore = coreMask * (0.90 + 0.08 * turb1);
+                        if (aCore < 0.01) discard;
+                        return vec4(darkCore, aCore);
+                    } else {
+                        // Additive incandescent solar plasma corona (drawn SECOND)
+                        float pulse = 0.90 + 0.16 * sin(uTime * 16.0 + seed * 5.0);
+                        vec3 hotWhite = vec3(1.0, 0.97, 0.86);
+                        vec3 solarOrange = vec3(1.0, 0.42, 0.06);
+                        vec3 crimsonEdge = vec3(0.95, 0.16, 0.03);
+                        vec3 col = crimsonEdge * (outerGlow * 0.65 + wideCorona * 0.48)
+                            + solarOrange * (wideCorona * 1.15 + rays * 0.95 + embers * 1.8)
+                            + hotWhite * (plasmaRing * 1.55 + embers * 0.75);
+                        float alpha = clamp((plasmaRing * 1.1 + wideCorona * 0.75 + outerGlow * 0.45 + rays * 0.55 + embers) * pulse * intensity, 0.0, 1.0);
+                        if (alpha < 0.008) discard;
+                        return vec4(col * intensity * pulse, alpha);
+                    }
+                }
+
+                // Mode 3: Blur Energy Bolt / Descarga (dark radioactive core + blazing plasma + whipping arcs + Mach ripple)
+                if (mode < 3.5) {
+                    if (r >= 1.0) discard;
+                    float t = uTime * 7.5 + seed * 13.0;
+                    float n1 = fbm3(uv * 3.8 + vec2(t * 0.4, -t * 0.5));
+                    float n2 = fbm3(vec2(ang * 2.5 - t * 0.6, r * 4.5 - t * 0.9));
+                    if (extra < 0.5) {
+                        // Dense dark violet-black singularity core
+                        float core = smoothstep(0.30 + (n1 - 0.5) * 0.09, 0.10, r);
+                        vec3 col = mix(vec3(0.03, 0.005, 0.08), vec3(0.28, 0.04, 0.24), smoothstep(0.08, 0.28, r) * n1);
+                        if (core < 0.01) discard;
+                        return vec4(col, core * 0.96);
+                    } else if (extra < 1.5) {
+                        // Blazing radioactive solar-magenta energy shell + lightning tendrils
+                        float rimD = abs(r - (0.28 + (n1 - 0.5) * 0.08));
+                        float rim = exp(-(rimD * rimD) * 105.0);
+                        float halo = exp(-max(r - 0.20, 0.0) * 4.2) * (1.0 - smoothstep(0.72, 1.0, r));
+                        float whip = pow(max(1.0 - abs(n2 - 0.5) * 3.6, 0.0001), 3.0) * smoothstep(0.92, 0.22, r) * smoothstep(0.14, 0.28, r);
+                        vec3 col = uVfxColor.rgb * (halo * 0.95 + whip * 1.45)
+                            + uVfxColor2.rgb * (rim * 1.65 + whip * 0.55)
+                            + vec3(1.0, 0.98, 0.92) * (rim * 0.72);
+                        float a = clamp((rim + halo * 0.62 + whip * 0.8) * intensity, 0.0, 1.0);
+                        if (a < 0.008) discard;
+                        return vec4(col * intensity, a);
+                    } else {
+                        // Supersonic Mach shockwave ring perpendicular to travel direction
+                        float ringD = abs(r - 0.72);
+                        float mach = exp(-(ringD * ringD) * 85.0);
+                        float shimmer = 0.65 + 0.35 * sin(ang * 10.0 + uTime * 18.0 + n1 * 4.0);
+                        float fade = (1.0 - age) * (1.0 - smoothstep(0.88, 1.0, r));
+                        vec3 col = mix(uVfxColor.rgb, vec3(1.0, 0.96, 0.88), mach * 0.65) * mach * shimmer * fade;
+                        float a = clamp(mach * shimmer * fade * intensity, 0.0, 1.0);
+                        if (a < 0.008) discard;
+                        return vec4(col * intensity, a);
+                    }
+                }
+
+                // Mode 4: Blur Shellshock Wave (compact intense violet-magenta EM blast ring + arcs)
+                if (mode < 4.5) {
+                    if (r >= 1.0) discard;
+                    float fade = (1.0 - age) * (1.0 - age * 0.55);
+                    float t = uTime * 9.0 + seed * 7.0;
+                    float n = fbm3(vec2(ang * 3.0 + t * 0.5, r * 5.0 - t));
+                    float mainD = abs(r - (0.76 + (n - 0.5) * 0.08));
+                    float outerRing = exp(-(mainD * mainD) * 95.0);
+                    float innerD = abs(r - 0.52);
+                    float innerWave = exp(-(innerD * innerD) * 42.0) * 0.55;
+                    float arc = pow(max(1.0 - abs(n - 0.5) * 4.2, 0.0001), 3.0) * smoothstep(0.96, 0.55, r) * smoothstep(0.28, 0.52, r);
+                    float wash = smoothstep(0.84, 0.35, r) * 0.22;
+                    vec3 col = uVfxColor.rgb * (outerRing * 1.15 + innerWave + wash)
+                        + uVfxColor2.rgb * (outerRing * 0.85 + arc * 1.65);
+                    float a = clamp((outerRing + innerWave * 0.7 + arc * 0.8 + wash) * fade * intensity, 0.0, 1.0);
+                    if (a < 0.008) discard;
+                    return vec4(col * intensity, a);
+                }
+
+                // Mode 5: Blur Repair / Refresh Aura (soft translucent mint-cyan wisps & sparkling motes)
+                if (mode < 5.5) {
+                    if (r >= 1.0) discard;
+                    float fade = sin(clamp(age, 0.0, 1.0) * 3.14159);
+                    float t = uTime * 2.6 + seed * 9.0;
+                    float n = fbm3(vec2(uv.x * 3.2 + seed, uv.y * 2.4 - t * 0.9));
+                    float swirl = sin(uv.y * 6.0 - t * 3.0 + uv.x * 3.5 + n * 3.0) * 0.5 + 0.5;
+                    float wisp = pow(max(swirl, 0.0001), 3.2) * n * smoothstep(0.98, 0.22, r);
+                    float moteN = valueNoise2D(uv * 10.5 - vec2(0.0, t * 2.4) + vec2(seed * 7.0));
+                    float motes = smoothstep(0.82, 0.96, moteN) * smoothstep(0.95, 0.18, r);
+                    float softAura = exp(-r * r * 3.2) * 0.34;
+                    vec3 col = mix(uVfxColor.rgb, uVfxColor2.rgb, smoothstep(-0.6, 0.6, uv.y)) * (wisp * 1.2 + softAura)
+                        + vec3(0.92, 1.0, 0.98) * (motes * 1.9);
+                    float a = clamp((wisp * 0.75 + softAura + motes) * fade * intensity, 0.0, 1.0);
+                    if (a < 0.008) discard;
+                    return vec4(col * intensity, a);
+                }
+
+                // Mode 6: Turbulent Volumetric Explosion / Fireball / Energy Blast
+                if (mode < 6.5) {
+                    if (r >= 1.0) discard;
+                    float n = fbm3(uv * 3.0 + vec2(seed * 8.1, -age * 2.8));
+                    float n2 = fbm3(uv * 6.2 - vec2(age * 1.9, seed * 4.3));
+                    float warpR = r + (n - 0.5) * 0.36;
+                    float mask = smoothstep(0.96, 0.30, warpR);
+                    float cool = clamp(age * 1.15 + r * 0.55 - (1.0 - n2) * 0.32, 0.0, 1.0);
+                    vec3 whiteHot = vec3(1.0, 0.97, 0.88);
+                    vec3 midCol = mix(whiteHot, uVfxColor.rgb, smoothstep(0.0, 0.38, cool));
+                    vec3 col = mix(midCol, uVfxColor2.rgb, smoothstep(0.32, 0.85, cool));
+                    float alpha = mask * (1.0 - smoothstep(0.58, 1.0, age)) * uVfxColor.a * intensity;
+                    if (alpha < 0.008) discard;
+                    return vec4(col * (1.25 - cool * 0.45), clamp(alpha, 0.0, 1.0));
+                }
+
+                // Mode 7: Machine Gun Feathered Plasma Tracer Streak
+                if (mode < 7.5) {
+                    float dx = uv.x * 1.05;
+                    // Head near uv.y = +0.75, feathered vapor tail extending to uv.y = -0.98
+                    float headGlow = exp(-(dx * dx * 26.0 + (uv.y - 0.72) * (uv.y - 0.72) * 32.0));
+                    float tailMask = smoothstep(-0.98, 0.72, uv.y) * smoothstep(0.98, 0.68, uv.y);
+                    float streak = exp(-dx * dx * mix(42.0, 18.0, clamp((uv.y + 1.0) * 0.5, 0.0, 1.0))) * tailMask;
+                    vec3 col = uVfxColor.rgb * streak * 1.45 + vec3(1.0, 0.98, 0.88) * (headGlow * 2.2 + streak * 0.65);
+                    float a = clamp((headGlow + streak) * intensity, 0.0, 1.0);
+                    if (a < 0.01) discard;
+                    return vec4(col * intensity, a);
+                }
+
+                // Mode 8: Ground Quad — Organic Iridescent Oil Slick (extra < 0.5) OR Soft Neon Light Spill (extra >= 0.5)
+                if (mode < 8.5) {
+                    if (extra < 0.5) {
+                        // Organic domain-warped petroleum puddle melting smoothly into asphalt
+                        float n1 = fbm3(uv * 2.2 + vec2(seed * 5.7, seed * 2.3));
+                        float n2 = fbm3(uv * 4.4 - vec2(seed * 3.1, -seed * 4.9));
+                        float blob = r + (n1 - 0.5) * 0.44 + (n2 - 0.5) * 0.16;
+                        float mask = smoothstep(0.86, 0.52, blob);
+                        if (mask < 0.01) discard;
+                        // Subtle thin-film rainbow iridescent oil sheen reacting to view angle
+                        vec3 Vg = normalize(uCameraPos - vWorldPos);
+                        float film = n2 * 6.2831 + dot(Vg, vec3(0.0, 1.0, 0.0)) * 5.5 + uv.x * 2.5;
+                        vec3 rainbow = vec3(
+                            0.5 + 0.5 * sin(film),
+                            0.5 + 0.5 * sin(film + 2.094),
+                            0.5 + 0.5 * sin(film + 4.188)
+                        );
+                        float fres = pow(max(1.0 - max(Vg.y, 0.0), 0.0001), 2.2);
+                        vec3 oilCol = mix(vec3(0.018, 0.020, 0.024), rainbow * 0.36 + vec3(0.06, 0.08, 0.10), fres * 0.72 + n2 * 0.24);
+                        float alpha = mask * (0.78 + 0.20 * smoothstep(0.55, 0.15, blob)) * intensity;
+                        return vec4(oilCol, clamp(alpha, 0.0, 0.94));
+                    } else {
+                        // Soft Gaussian neon light reflection pool on asphalt beneath pickups/mines/bolts
+                        float pool = exp(-r * r * 3.8) * (1.0 - smoothstep(0.82, 1.0, r));
+                        float pulse = 0.90 + 0.10 * sin(uTime * 5.0 + seed * 6.0);
+                        float a = pool * uVfxColor.a * intensity * pulse;
+                        if (a < 0.006) discard;
+                        return vec4(uVfxColor.rgb * (1.25 * intensity * pulse), clamp(a, 0.0, 1.0));
+                    }
+                }
+
+                // Mode 9: Blur Holographic Pickup Aura (matches image_f48c0758.png: frosted neon rounded square)
+                if (mode < 9.5) {
+                    float pulse = 0.92 + 0.08 * sin(uTime * 4.8 + seed * 5.0);
+                    float d = sdRoundedBox(uv, vec2(0.54, 0.54), 0.14);
+                    float fill = smoothstep(0.04, -0.05, d) * 0.28;
+                    float rim = exp(-(d * d) * 190.0) * 1.15;
+                    float innerGlow = smoothstep(0.02, -0.35, d) * 0.22;
+                    float bloom = exp(-max(d, 0.0) * 5.2) * smoothstep(0.45, 0.0, d) * 0.52;
+                    float scan = 0.92 + 0.08 * sin(uv.y * 24.0 - uTime * 8.0);
+                    vec3 col = mix(uVfxColor.rgb, vec3(1.0), rim * 0.55) * (fill + rim + innerGlow + bloom) * scan * pulse;
+                    float a = clamp((fill + rim * 0.92 + innerGlow + bloom * 0.72) * intensity, 0.0, 1.0);
+                    if (a < 0.008) discard;
+                    return vec4(col * intensity, a);
+                }
+
+                // Mode 10: Glowing Soft Diamond Target-Lock Reticle (zero chunky wireframe rings!)
+                vec2 pRot = vec2((uv.x + uv.y) * 0.7071, (uv.y - uv.x) * 0.7071);
+                float dBox = sdRoundedBox(pRot, vec2(0.50, 0.50), 0.06);
+                float cornerMask = smoothstep(0.18, 0.34, max(abs(pRot.x), abs(pRot.y)));
+                float bracket = exp(-(dBox * dBox) * 280.0) * cornerMask;
+                float haloD = exp(-(dBox * dBox) * 28.0) * 0.32;
+                float dotC = exp(-r * r * 140.0) * 0.95;
+                float pulseL = 0.85 + 0.15 * sin(uTime * 14.0);
+                vec3 colL = mix(uVfxColor.rgb, vec3(1.0, 0.98, 0.86), bracket * 0.5 + dotC * 0.6) * (bracket + haloD + dotC) * pulseL;
+                float aL = clamp((bracket + haloD + dotC) * intensity, 0.0, 1.0);
+                if (aL < 0.008) discard;
+                return vec4(colL * intensity, aL);
+            }
+
             void main() {
                 // ------------------------------------------------------------------
                 // 1. Projected car-silhouette contact shadow pass (uniform branch)
                 // ------------------------------------------------------------------
                 if (uShadowPass > 0.5) {
                     fragColor = vec4(0.008, 0.010, 0.016, vColor.a * 0.66);
+                    return;
+                }
+
+                // ------------------------------------------------------------------
+                // 1b. Procedural Volumetric Blur VFX Pass (zero primitive shapes!)
+                // ------------------------------------------------------------------
+                if (uVfxMode > 0.5) {
+                    vec4 vfx = evalVolumetricVfx(vTrackUV);
+                    float fogArgV = length(uCameraPos - vWorldPos) * (uFogDensity * 0.42);
+                    float fogV = clamp(exp(-(fogArgV * fogArgV)), 0.0, 1.0);
+                    float distFade = mix(0.35, 1.0, fogV);
+                    fragColor = vec4(vfx.rgb * distFade, vfx.a * distFade);
                     return;
                 }
 
@@ -513,10 +866,35 @@ class ShaderProgram {
                     float grazingLift = 0.14 + 0.44 * pow(max(1.0 - dot(Ngeom, V), 0.0001), 3.6);
                     vec3 fresnelBounce = envRoad * Fenv * (1.0 - roadRough * 0.80) * grazingLift;
 
+                    vec3 brakeSpill =
+                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos0, uBrakeFwd0) +
+                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos1, uBrakeFwd1) +
+                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2) +
+                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos3, uBrakeFwd3);
+
+                    // Subtle electric cyan aerodynamic road shimmer behind player car during Nitro
+                    vec3 nitroRoadWash = vec3(0.0);
+                    if (uNitroActive > 0.05) {
+                        vec2 relN = vWorldPos.xz - uCarPos.xz;
+                        float behindN = -dot(relN, uCarForward);
+                        vec2 rightN = vec2(-uCarForward.y, uCarForward.x);
+                        float latN = dot(relN, rightN);
+                        if (behindN > 1.2 && behindN < 11.5 && abs(latN) < 3.6) {
+                            float alongFade = smoothstep(1.2, 2.5, behindN) * (1.0 - smoothstep(4.0, 11.5, behindN));
+                            float latFade = exp(-(latN * latN) * 0.55);
+                            float wave = 0.85 + 0.15 * sin(vTrackUV.y * 1.6 - uTime * 34.0);
+                            vec3 nDir = normalize(vec3(-uCarForward.x * 0.3, 0.35, -uCarForward.y * 0.3));
+                            float nSpec = pow(max(dot(N, normalize(nDir + V)), 0.0001), mix(36.0, 10.0, roadRough));
+                            nitroRoadWash = vec3(0.12, 0.78, 1.0) * (alongFade * latFade * wave) * (0.16 + nSpec * 0.42) * uNitroActive;
+                        }
+                    }
+
                     vec3 lit = diffuse
                         + uKeyColor.rgb * uKeyColor.a * specSun * 0.48
                         + specLow * 0.45
-                        + fresnelBounce * 0.42;
+                        + fresnelBounce * 0.42
+                        + brakeSpill
+                        + nitroRoadWash;
 
                     lit = lit / (lit + vec3(0.76)) * 1.42;
                     float fogArgR = distToCam * uFogDensity;
@@ -526,23 +904,28 @@ class ShaderProgram {
                 }
 
                 // ------------------------------------------------------------------
-                // 3. Emissive path (LED lights, taillights, brake lights, neon pickups, sparks)
+                // 3. Emissive path (sculpted LED headlights/taillights, brake optics, energy VFX)
                 // ------------------------------------------------------------------
                 if (emissive > 0.01) {
                     float pulse = 1.0 + 0.05 * sin(uTime * 2.6) + 0.36 * uRevIntensity;
                     float boost = emissive > 1.05 ? (emissive * 1.32) : emissive;
                     vec3 emCol = baseColor * (boost * pulse);
 
-                    // Detect automotive crimson LED taillights/brake lights on car body meshes
+                    // Real sculpted taillight / brake-light LED optics (strictly on the rear fascia mesh!)
+                    float rearMask = smoothstep(-0.85, -1.65, vLocalPos.z);
                     float isTailRed = step(0.5, uCarBodyPass)
+                        * rearMask
                         * smoothstep(0.55, 0.82, baseColor.r)
                         * (1.0 - smoothstep(0.28, 0.48, max(baseColor.g, baseColor.b)));
                     if (isTailRed > 0.05) {
                         float brake = clamp(uBrakeIntensity, 0.0, 1.0);
-                        vec3 ledBase = vec3(1.0, 0.09, 0.11);
-                        vec3 ledHot = vec3(1.0, 0.34, 0.20);
-                        float ledGain = 1.85 + brake * 2.85;
-                        emCol = mix(emCol, mix(ledBase, ledHot, brake * 0.55) * ledGain, isTailRed);
+                        float viewAlign = pow(max(dot(Ngeom, V), 0.0001), 2.1);
+                        vec3 rubyEdge = vec3(0.96, 0.03, 0.05);
+                        vec3 diodeCore = vec3(1.0, 0.44, 0.28);
+                        // Smooth ruby position glow when cruising; vivid optical LED surge when braking
+                        vec3 tailOptical = mix(rubyEdge, diodeCore, brake * (0.35 + 0.55 * viewAlign));
+                        float ledGain = 1.25 + brake * (2.65 + 1.45 * viewAlign);
+                        emCol = mix(emCol, tailOptical * ledGain, isTailRed);
                     } else if (emissive > 1.15) {
                         emCol += vec3(0.14) * (emCol / (emCol + vec3(1.0)));
                     }

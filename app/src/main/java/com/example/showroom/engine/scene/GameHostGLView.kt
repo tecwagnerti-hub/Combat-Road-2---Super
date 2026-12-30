@@ -45,6 +45,8 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private val pendingHud = AtomicReference<RaceHudSnapshot?>(null)
     private var hudCallback: ((RaceHudSnapshot) -> Unit)? = null
     private var togglePauseCallback: (() -> Unit)? = null
+    private var confirmCallback: (() -> Unit)? = null
+    private var backCallback: (() -> Unit)? = null
     private var isCombatMode = false
 
     private val dispatchHudRunnable = Runnable {
@@ -94,6 +96,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var hudSteerLeft = false
     private var hudSteerRight = false
     private var hudBrakeHeld = false
+    private var hudNitroHeld = false
     private var autoThrottleEnabled = true
     private var swipePointerId = -1
     private var swipeStartX = 0f
@@ -104,6 +107,13 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var gamepadSteer = 0f
     private var gamepadThrottle = 0f
     private var gamepadBrake = 0f
+    private var gamepadL2Btn = false
+    private var gamepadR2Btn = false
+    private var gamepadNitroHeld = false
+    private var gamepadStickUpHeld = false
+    private var gamepadStickDownHeld = false
+    private var gamepadHatUpHeld = false
+    private var gamepadHatDownHeld = false
     private var activeSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
 
     @Volatile var isRaceSceneActive: Boolean = false
@@ -163,6 +173,8 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         pendingHud.set(null)
         hudCallback = null
         togglePauseCallback = null
+        confirmCallback = null
+        backCallback = null
         raceHaptics?.cancelAll()
         raceHaptics = null
         raceAudioEngine?.release()
@@ -176,6 +188,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         hudSteerLeft = false
         hudSteerRight = false
         hudBrakeHeld = false
+        hudNitroHeld = false
         autoThrottleEnabled = true
         swipePointerId = -1
         swipeFiredThisGesture = false
@@ -183,6 +196,13 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         gamepadSteer = 0f
         gamepadThrottle = 0f
         gamepadBrake = 0f
+        gamepadL2Btn = false
+        gamepadR2Btn = false
+        gamepadNitroHeld = false
+        gamepadStickUpHeld = false
+        gamepadStickDownHeld = false
+        gamepadHatUpHeld = false
+        gamepadHatDownHeld = false
         activeSource = ActiveInputSource.TOUCH_AUTO
         lastCrashSeq = 0
         lastExplosionSeq = 0
@@ -243,13 +263,17 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         onHudSnapshot: (RaceHudSnapshot) -> Unit,
         onTogglePause: () -> Unit,
         onProgress: (Float, String) -> Unit,
-        onReady: () -> Unit
+        onReady: () -> Unit,
+        onConfirm: (() -> Unit)? = null,
+        onBack: (() -> Unit)? = null
     ) {
         isRaceSceneActive = false
         releaseRacePeripherals()
         isCombatMode = raceMode == RaceMode.COMBAT_ROAD
         hudCallback = onHudSnapshot
         togglePauseCallback = onTogglePause
+        confirmCallback = onConfirm
+        backCallback = onBack
 
         val appCtx = context.applicationContext
         val audio = RaceAudioEngine(appCtx)
@@ -377,7 +401,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     // --- Race controls ---
 
     fun setPaused(paused: Boolean) {
-        if (paused) raceHaptics?.cancelAll()
+        if (paused) {
+            raceHaptics?.cancelAll()
+            gamepadNitroHeld = false
+            hudNitroHeld = false
+            pushInput()
+        }
         activeRace()?.isPaused = paused
         raceAudioEngine?.setPaused(paused)
     }
@@ -397,6 +426,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     fun setHudBrakeHeld(held: Boolean) {
         activeSource = ActiveInputSource.TOUCH_AUTO
         hudBrakeHeld = held
+        pushInput()
+    }
+
+    fun setHudNitroHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudNitroHeld = held
         pushInput()
     }
 
@@ -421,10 +456,34 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         activeRace()?.cyclePowerUpSlot(delta)
     }
 
-    fun firePowerUp(isForward: Boolean) {
+    fun discardSelectedPowerUp() {
         if (!isCombatMode) return
-        activeRace()?.firePowerUp(isForward)
+        raceHaptics?.triggerUiTick()
+        activeRace()?.discardSelectedPowerUp()
     }
+
+    fun cycleLockedTarget() {
+        if (!isCombatMode) return
+        raceHaptics?.triggerUiTick()
+        activeRace()?.cycleLockedTarget()
+    }
+
+    fun firePowerUp(isForward: Boolean, explicitBack: Boolean = false) {
+        if (!isCombatMode) return
+        activeRace()?.firePowerUp(isForward, explicitBack)
+    }
+
+    private fun isUpHeld(): Boolean =
+        pressedKeys.contains(KeyEvent.KEYCODE_W) ||
+            pressedKeys.contains(KeyEvent.KEYCODE_DPAD_UP) ||
+            gamepadStickUpHeld ||
+            gamepadHatUpHeld
+
+    private fun isDownHeld(): Boolean =
+        pressedKeys.contains(KeyEvent.KEYCODE_S) ||
+            pressedKeys.contains(KeyEvent.KEYCODE_DPAD_DOWN) ||
+            gamepadStickDownHeld ||
+            gamepadHatDownHeld
 
     fun restartRace() {
         lastCrashSeq = 0
@@ -516,7 +575,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                         if (maxOf(adx, ady) >= swipeThresholdPx) {
                             swipeFiredThisGesture = true
                             if (ady >= adx) {
-                                firePowerUp(dy < 0f)
+                                firePowerUp(isForward = dy < 0f, explicitBack = dy > 0f)
                             } else {
                                 cyclePowerUpSlot(if (dx > 0f) 1 else -1)
                             }
@@ -575,7 +634,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     fun handleRaceKeyDown(keyCode: Int, event: KeyEvent? = null): Boolean {
         if (!isRaceSceneActive) return false
         val rr = activeRace() ?: return false
-        val isGamepad = event?.let { (it.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD } == true
+        val isRepeat = (event?.repeatCount ?: 0) > 0
+        val isGamepad = event?.let {
+            (it.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                (it.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        } == true
+        val inMenuState = rr.isPaused || rr.physics.isFinished
         when (keyCode) {
             KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -586,49 +650,136 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 pushInput()
                 return true
             }
+            // Keyboard hold-to-use Nitro
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
-            KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_BUTTON_A,
-            KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1 -> {
+            KeyEvent.KEYCODE_N -> {
                 activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
-                rr.requestNitro()
+                pressedKeys.add(keyCode)
+                pushInput()
+                return true
+            }
+            // Joystick B = hold Nitro while pressed (release stops) / Back-Cancel in pause & finish
+            KeyEvent.KEYCODE_BUTTON_B -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                if (inMenuState) {
+                    if (!isRepeat) backCallback?.invoke()
+                } else {
+                    gamepadNitroHeld = true
+                    pushInput()
+                }
+                return true
+            }
+            // Joystick A = use Power-Up (forward ONLY if Up is held; default behind for Mine!) / Confirm in menus
+            KeyEvent.KEYCODE_BUTTON_A -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                if (isRepeat) return true
+                if (inMenuState) {
+                    confirmCallback?.invoke()
+                    return true
+                }
+                if (isCombatMode) {
+                    firePowerUp(isForward = isUpHeld(), explicitBack = isDownHeld())
+                    return true
+                }
+                return false
+            }
+            // Joystick X = cycle Power-Up
+            KeyEvent.KEYCODE_BUTTON_X -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                if (!isRepeat && isCombatMode) {
+                    cyclePowerUpSlot(1)
+                }
+                return true
+            }
+            // Joystick Y = discard selected Power-Up
+            KeyEvent.KEYCODE_BUTTON_Y -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                if (!isRepeat && isCombatMode) {
+                    discardSelectedPowerUp()
+                }
+                return true
+            }
+            // Joystick L1 = switch camera
+            KeyEvent.KEYCODE_BUTTON_L1 -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                if (!isRepeat) rr.cycleCameraMode()
+                return true
+            }
+            // Joystick R1 = cycle locked target
+            KeyEvent.KEYCODE_BUTTON_R1 -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                if (!isRepeat && isCombatMode) {
+                    cycleLockedTarget()
+                }
+                return true
+            }
+            // Joystick L2 = brake
+            KeyEvent.KEYCODE_BUTTON_L2 -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                gamepadL2Btn = true
+                pushInput()
+                return true
+            }
+            // Joystick R2 = throttle
+            KeyEvent.KEYCODE_BUTTON_R2 -> {
+                activeSource = ActiveInputSource.GAMEPAD
+                gamepadR2Btn = true
+                pushInput()
                 return true
             }
             KeyEvent.KEYCODE_Q -> {
-                if (isCombatMode) {
+                if (!isRepeat && isCombatMode) {
                     cyclePowerUpSlot(-1)
                     return true
                 }
             }
             KeyEvent.KEYCODE_E -> {
-                if (isCombatMode) {
+                if (!isRepeat && isCombatMode) {
                     cyclePowerUpSlot(1)
                     return true
                 }
             }
-            KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_B -> {
+            KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_ENTER -> {
+                if (isRepeat) return true
+                if (inMenuState && keyCode == KeyEvent.KEYCODE_ENTER) {
+                    confirmCallback?.invoke()
+                    return true
+                }
                 if (isCombatMode) {
                     activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
-                    firePowerUp(true)
+                    firePowerUp(isForward = isUpHeld(), explicitBack = isDownHeld())
                     return true
                 }
             }
-            KeyEvent.KEYCODE_G, KeyEvent.KEYCODE_BUTTON_X -> {
-                if (isCombatMode) {
+            KeyEvent.KEYCODE_G -> {
+                if (!isRepeat && isCombatMode) {
                     activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
-                    firePowerUp(false)
+                    firePowerUp(isForward = false, explicitBack = true)
                     return true
                 }
             }
-            KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                rr.cycleCameraMode()
+            KeyEvent.KEYCODE_X -> {
+                if (!isRepeat && isCombatMode) {
+                    discardSelectedPowerUp()
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_TAB -> {
+                if (!isRepeat && isCombatMode) {
+                    cycleLockedTarget()
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                if (!isRepeat) rr.cycleCameraMode()
                 return true
             }
             KeyEvent.KEYCODE_R -> {
-                restartRace()
+                if (!isRepeat) restartRace()
                 return true
             }
             KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_BUTTON_START -> {
-                togglePauseCallback?.invoke()
+                if (!isRepeat) togglePauseCallback?.invoke()
                 return true
             }
         }
@@ -637,6 +788,23 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
 
     fun handleRaceKeyUp(keyCode: Int): Boolean {
         if (!isRaceSceneActive) return false
+        when (keyCode) {
+            KeyEvent.KEYCODE_BUTTON_B -> {
+                gamepadNitroHeld = false
+                pushInput()
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_L2 -> {
+                gamepadL2Btn = false
+                pushInput()
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_R2 -> {
+                gamepadR2Btn = false
+                pushInput()
+                return true
+            }
+        }
         if (pressedKeys.remove(keyCode)) {
             pushInput()
             return true
@@ -661,6 +829,13 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         val rawZ = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val stick = if (abs(rawX) > abs(rawZ)) rawX else rawZ
         gamepadSteer = if (abs(stick) > 0.12f) stick.coerceIn(-1f, 1f) else 0f
+
+        val rawY = event.getAxisValue(MotionEvent.AXIS_Y)
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        gamepadStickUpHeld = rawY < -0.45f
+        gamepadStickDownHeld = rawY > 0.45f
+        gamepadHatUpHeld = hatY < -0.45f
+        gamepadHatDownHeld = hatY > 0.45f
 
         val gas = maxOf(
             event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
@@ -692,17 +867,21 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
             else -> 0f
         }
 
-        val manualThrottle = when {
-            gamepadThrottle > 0.08f -> gamepadThrottle
-            keyThrottle -> 1f
-            else -> 0f
-        }
+        val manualThrottle = maxOf(
+            gamepadThrottle,
+            if (gamepadR2Btn || keyThrottle) 1f else 0f
+        )
 
-        val brake = when {
-            gamepadBrake > 0.08f -> gamepadBrake
-            keyBrake || hudBrakeHeld -> 1f
-            else -> 0f
-        }
+        val brake = maxOf(
+            gamepadBrake,
+            if (gamepadL2Btn || keyBrake || hudBrakeHeld) 1f else 0f
+        )
+
+        val nitroHeld = gamepadNitroHeld || hudNitroHeld ||
+            pressedKeys.contains(KeyEvent.KEYCODE_SPACE) ||
+            pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_LEFT) ||
+            pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_RIGHT) ||
+            pressedKeys.contains(KeyEvent.KEYCODE_N)
 
         rr.updateInput(
             RaceInput(
@@ -710,6 +889,8 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 throttle = manualThrottle,
                 brake = brake,
                 autoThrottle = autoThrottleEnabled,
+                nitroHeld = nitroHeld,
+                nitroHoldControl = true,
                 inputSource = activeSource
             )
         )

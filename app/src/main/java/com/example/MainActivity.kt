@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var activeGameView: GameHostGLView? = null
+    private var menuKeyHandler: ((KeyEvent) -> Boolean)? = null
     private lateinit var updateManager: AppUpdateManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +49,9 @@ class MainActivity : ComponentActivity() {
                     ShowroomScreen(
                         onActiveGameViewChanged = { view ->
                             activeGameView = view
+                        },
+                        onMenuKeyHandlerChanged = { handler ->
+                            menuKeyHandler = handler
                         }
                     )
                     UpdateDialogOverlay(
@@ -86,6 +90,8 @@ class MainActivity : ComponentActivity() {
                 else -> false
             }
             if (handled) return true
+        } else if (menuKeyHandler?.invoke(event) == true) {
+            return true
         }
         return super.dispatchKeyEvent(event)
     }

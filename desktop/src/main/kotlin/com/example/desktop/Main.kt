@@ -335,14 +335,19 @@ fun main() {
                     audioEngine.setPaused(false)
                 }
                 GLFW.GLFW_KEY_C -> renderer.cycleCameraMode()
-                GLFW.GLFW_KEY_LEFT_SHIFT, GLFW.GLFW_KEY_RIGHT_SHIFT, GLFW.GLFW_KEY_N -> renderer.requestNitro()
                 GLFW.GLFW_KEY_Q -> renderer.cyclePowerUpSlot(-1)
                 GLFW.GLFW_KEY_E -> renderer.cyclePowerUpSlot(1)
+                GLFW.GLFW_KEY_X -> renderer.discardSelectedPowerUp()
+                GLFW.GLFW_KEY_TAB -> renderer.cycleLockedTarget()
                 GLFW.GLFW_KEY_1 -> renderer.selectPowerUpSlot(0)
                 GLFW.GLFW_KEY_2 -> renderer.selectPowerUpSlot(1)
                 GLFW.GLFW_KEY_3 -> renderer.selectPowerUpSlot(2)
-                GLFW.GLFW_KEY_F -> renderer.firePowerUp(isForward = true)
-                GLFW.GLFW_KEY_G -> renderer.firePowerUp(isForward = false)
+                GLFW.GLFW_KEY_F -> {
+                    val upHeld = isPressed(window, GLFW.GLFW_KEY_UP) || isPressed(window, GLFW.GLFW_KEY_W)
+                    val downHeld = isPressed(window, GLFW.GLFW_KEY_DOWN) || isPressed(window, GLFW.GLFW_KEY_S)
+                    renderer.firePowerUp(isForward = upHeld, explicitBack = downHeld)
+                }
+                GLFW.GLFW_KEY_G -> renderer.firePowerUp(isForward = false, explicitBack = true)
             }
         }
     }
@@ -388,7 +393,8 @@ fun main() {
                         throttle = throttle,
                         brake = brake,
                         autoThrottle = false,
-                        nitroRequested = nitro,
+                        nitroHeld = nitro,
+                        nitroHoldControl = true,
                         inputSource = ActiveInputSource.KEYBOARD
                     )
                 )

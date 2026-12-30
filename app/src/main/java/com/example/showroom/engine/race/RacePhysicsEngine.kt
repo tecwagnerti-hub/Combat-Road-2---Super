@@ -34,6 +34,8 @@ data class RaceInput(
     val brake: Float = 0f,          // 0..1 manual brake / drift trigger
     val autoThrottle: Boolean = true,
     val nitroRequested: Boolean = false,
+    val nitroHeld: Boolean = false,
+    val nitroHoldControl: Boolean = false,
     val inputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
 )
 
@@ -579,7 +581,18 @@ class RacePhysicsEngine(
         combat.cycleSlot(delta)
     }
 
-    fun firePowerUp(isForward: Boolean): Boolean {
+    fun discardSelectedPowerUp(): Boolean {
+        if (!isCombatMode) return false
+        return combat.discardSelectedSlot()
+    }
+
+    fun cycleLockedTarget(): Int {
+        if (!isCombatMode) return -1
+        val yawRad = headingYawDeg * DEG_TO_RAD
+        return combat.cycleLockedTarget(position, sin(yawRad), cos(yawRad), rivals)
+    }
+
+    fun firePowerUp(isForward: Boolean, explicitBack: Boolean = false): Boolean {
         if (!isCombatMode || !isRaceStarted || isFinished || isCrashing) return false
         return combat.consumeAndFireSelected(
             isForward = isForward,
@@ -597,7 +610,9 @@ class RacePhysicsEngine(
             },
             onRecoilShake = { amount ->
                 collisionCameraShake = maxOf(collisionCameraShake, amount)
-            }
+            },
+            explicitBack = explicitBack,
+            launcherSpeedMs = forwardSpeedMs.coerceAtLeast(0f)
         )
     }
 
@@ -612,7 +627,17 @@ class RacePhysicsEngine(
         val frameDt = dtRaw.coerceIn(0f, 0.05f)
         currentInputSource = input.inputSource
         currentAutoThrottle = input.autoThrottle
-        if (input.nitroRequested) triggerNitro()
+        if (input.nitroHoldControl) {
+            if (input.nitroHeld) {
+                if (isRaceStarted && !isFinished && !isCrashing && nitro >= 0.05f && nitroCooldown <= 0f) {
+                    nitroActive = true
+                }
+            } else {
+                nitroActive = false
+            }
+        } else if (input.nitroRequested) {
+            triggerNitro()
+        }
 
         // Crisp Wreckfest-style slow-motion curve: brief emphasis right at impact, then snaps back to real time!
         if (isCrashing) {
@@ -756,39 +781,49 @@ class RacePhysicsEngine(
         val onKerb = abs(playerProj.lateralOffset) in (halfW - 0.1f)..(halfW + 1.5f)
         isOffTrack = abs(playerProj.lateralOffset) > halfW + 1.0f
 
-        // --- 3. WEIGHT & SPEED-DRIVEN DRIFT STATE MACHINE (Brake-then-turn OR Brake+turn!) ---
+        // --- 3. PHYSICAL BRAKE-TO-DRIFT & WEIGHT-TRANSFER STATE MACHINE ---
+        // Right-handed frame check: fwd=(sin(yaw), cos(yaw)), right=(-cos(yaw), sin(yaw))
+        // Turning RIGHT: rawSteer > 0, omegaRad > 0, headingYawDeg DECREASES, tail swings LEFT -> vRight < 0!
         val absSteer = abs(steerSmoothed)
         val speedAbs = sqrt(vFwd * vFwd + vRight * vRight)
-        if (brakeInput > 0.14f && vFwd > 10f) {
-            trailBrakeMemory = 0.45f
+        if (brakeInput > 0.10f && vFwd > 9f) {
+            trailBrakeMemory = 0.42f
         } else if (trailBrakeMemory > 0f) {
             trailBrakeMemory = (trailBrakeMemory - dt).coerceAtLeast(0f)
         }
-        val canDrift = !isOffTrack && vFwd > 11f && !isFinished
-        val speedWeightFactor = (vFwd / 58f).coerceIn(0.45f, 1.35f) * (massKg / 1450f).coerceIn(0.90f, 1.25f)
-        val counterSteeringOutOfDrift = driftFactor > 0.16f && rawSteer != 0f && sign(rawSteer) != driftDir && brakeInput < 0.10f && trailBrakeMemory < 0.08f
-        val brakeTurningDrift = (brakeInput > 0.10f || trailBrakeMemory > 0.06f) && absSteer > 0.14f
-        val highSpeedSnapDrift = vFwd > 44f && absSteer > 0.78f && brakeInput > 0.04f
-        val initiateDrift = canDrift && !counterSteeringOutOfDrift && (
-            brakeTurningDrift || highSpeedSnapDrift ||
-                (driftFactor > 0.25f && absSteer > 0.14f && (brakeInput > 0.04f || throttleInput > 0.45f))
-            )
+        val onOil = oilSlipTimer > 0f
+        val canDrift = vFwd > 10f && !isFinished && !onOil
+        val steerSign = if (abs(steerSmoothed) > 0.05f) sign(steerSmoothed) else 0f
+        val isSteeringHard = absSteer > 0.16f
+        val counterSteeringOut = driftFactor > 0.14f &&
+            rawSteer != 0f &&
+            sign(rawSteer) != driftDir &&
+            brakeInput < 0.08f &&
+            trailBrakeMemory < 0.06f &&
+            abs(vRight) < vFwd * 0.28f
+        val brakeInitiates = (brakeInput > 0.08f || trailBrakeMemory > 0.05f) && absSteer > 0.12f
+        val highSpeedKick = vFwd > 34f && absSteer > 0.72f && brakeInput > 0.02f
+        val keepSliding = driftFactor > 0.20f && (abs(vRight) > vFwd * 0.10f || (isSteeringHard && throttleInput > 0.35f))
 
+        val initiateDrift = canDrift && !counterSteeringOut && (brakeInitiates || highSpeedKick || keepSliding)
         if (initiateDrift) {
-            if (driftFactor < 0.18f || (absSteer > 0.42f && sign(steerSmoothed) != driftDir)) {
-                driftDir = sign(steerSmoothed)
+            if (driftFactor < 0.14f && steerSign != 0f) {
+                driftDir = steerSign
+            } else if (abs(vRight) < vFwd * 0.12f && steerSign != 0f && steerSign != driftDir && absSteer > 0.40f) {
+                // Clean Scandinavian-flick transition into opposite corner!
+                driftDir = steerSign
             }
-            driftHoldTimer = 0.34f
-            driftFactor = (driftFactor + dt * (4.6f + speedWeightFactor * 1.4f)).coerceAtMost(1f)
+            driftHoldTimer = 0.36f
+            val weightBoost = (vFwd / 45f).coerceIn(0.6f, 1.35f) * (massKg / 1450f).coerceIn(0.9f, 1.25f)
+            driftFactor = (driftFactor + dt * (5.2f + weightBoost * 2.2f)).coerceAtMost(1f)
         } else {
-            if (driftHoldTimer > 0f && !counterSteeringOutOfDrift && absSteer > 0.16f && vFwd > 11f) {
+            if (driftHoldTimer > 0f && !counterSteeringOut && isSteeringHard && vFwd > 10f && canDrift) {
                 driftHoldTimer -= dt
             } else {
-                val wasDrifting = driftFactor > 0.45f
-                val decayRate = if (counterSteeringOutOfDrift) 7.5f else 4.6f
+                val wasDrifting = driftFactor > 0.42f
+                val decayRate = if (counterSteeringOut) 6.5f else 3.8f
                 driftFactor = (driftFactor - dt * decayRate).coerceAtLeast(0f)
-                // Signature mini-boost when cleanly straightening out of a sustained drift!
-                if (wasDrifting && driftFactor < 0.12f && throttleInput > 0.5f && vFwd > 20f) {
+                if (wasDrifting && driftFactor < 0.12f && throttleInput > 0.45f && vFwd > 18f) {
                     exitBoostTimer = 0.55f
                 }
             }
@@ -834,7 +869,6 @@ class RacePhysicsEngine(
         val shiftScale = if (shiftCutTimer > 0f) 0.58f else 1.0f
 
         // Oil slick causes dramatic LOW-SPEED WHEELSPIN struggle (tires spin helplessly, RPM screams!)
-        val onOil = oilSlipTimer > 0f
         val oilLowSpeedStruggle = if (onOil && abs(vFwd) < 22f) 0.28f else if (onOil) 0.65f else 1.0f
         if (onOil && throttleInput > 0.2f && abs(vFwd) < 22f) {
             currentRpm = (currentRpm + (7800f - currentRpm) * (dt * 6f).coerceAtMost(1f))
@@ -853,7 +887,7 @@ class RacePhysicsEngine(
 
         if (brakeInput > 0.01f) {
             if (vFwd > 1.2f) {
-                val brakeScale = (if (driftFactor > 0.20f) 0.24f else 1.0f) * (if (onOil) 0.35f else 1f)
+                val brakeScale = (if (driftFactor > 0.20f) 0.36f else 1.0f) * (if (onOil) 0.35f else 1f)
                 aFwd -= maxBrakeDecelMs2 * brakeInput * brakeScale
             } else if (vFwd > -18f) {
                 aFwd -= 8.0f * brakeInput * (if (onOil) 0.45f else 1f)
@@ -874,48 +908,56 @@ class RacePhysicsEngine(
         val maxCap = if (nitroActive) maxSpeedMs * 1.28f else maxSpeedMs
         vFwd = vFwd.coerceIn(-18f, maxCap)
 
-        // --- 5. DIRECT BLUR/NFS CARVING STEERING (+omega = RIGHT, follows front wheels!) ---
+        // --- 5. TRUE PHYSICAL DRIFT PIVOT & VELOCITY-LAG STEERING ---
+        // +steer = +omega = RIGHT = decreasing headingYawDeg!
+        // When nose pivots RIGHT faster than momentum curves, rear sweeps LEFT -> vRight becomes NEGATIVE!
         val surfaceGrip = if (isOffTrack) 0.62f else 1.0f
-        val gripFactor = (0.90f + gripScore * 0.22f) * (1f + wingGripBonus * 0.22f) * surfaceGrip
+        val gripFactor = (0.92f + gripScore * 0.22f) * (1f + wingGripBonus * 0.20f) * surfaceGrip
 
         val targetOmegaRad: Float
         if (speedAbs < 0.20f) {
             targetOmegaRad = 0f
         } else if (vFwd >= -0.4f) {
-            // Weighty NFS: The Run speed-mapped turn rate — sweeping high-speed arcs carry real 1.5-ton inertia
-            val lowSpeedRamp = (vFwd / 6.2f).coerceIn(0f, 1f)
-            val gripTurnRateMax = (2.06f / (1f + vFwd * 0.030f)).coerceIn(0.56f, 1.86f) * gripFactor * lowSpeedRamp
+            val lowSpeedRamp = (vFwd / 5.2f).coerceIn(0f, 1f)
+            val gripTurnRateMax = (2.30f / (1f + vFwd * 0.025f)).coerceIn(0.66f, 2.08f) * gripFactor * lowSpeedRamp
             val gripOmega = steerSmoothed * gripTurnRateMax
 
-            // Controlled brake-to-drift adds crisp extra nose rotation without spinning out
-            val driftSteerBlend = (steerSmoothed * 0.85f + driftDir * 0.25f).coerceIn(-1.15f, 1.15f)
-            val driftOmega = driftSteerBlend * (gripTurnRateMax * 1.30f)
+            // During brake-to-drift, front tires bite while rear breaks free -> STRONG nose rotation into the apex!
+            // Driver can modulate angle smoothly: steering INTO drift deepens angle, counter-steering holds/exits!
+            val brakePivotBoost = if (brakeInput > 0.10f) 1.24f else 1.0f
+            val driftSteerBlend = (driftDir * 0.44f + steerSmoothed * 0.78f).coerceIn(-1.22f, 1.22f)
+            val driftOmega = driftSteerBlend * gripTurnRateMax * (1.42f * brakePivotBoost)
             targetOmegaRad = gripOmega + (driftOmega - gripOmega) * driftFactor
         } else {
-            // Authentic reverse steering geometry (holding RIGHT backs rear right -> nose swings LEFT!)
             val revRamp = (abs(vFwd) / 4.5f).coerceIn(0f, 1f)
             targetOmegaRad = -steerSmoothed * 1.35f * revRamp
         }
 
-        // Speed-damped chassis yaw inertia (grounded & heavy at high speed, agile in slow hairpins!)
-        val highSpeedMassFactor = (vFwd / 82f).coerceIn(0f, 1.15f)
+        // Responsive chassis yaw inertia: pivots crisply when breaking rear traction into a corner!
+        val highSpeedMassFactor = (vFwd / 86f).coerceIn(0f, 1.15f)
         val yawResponsiveness = when {
             isOffTrack -> 6.0f
-            driftFactor > 0.25f -> (8.4f - highSpeedMassFactor * 1.8f).coerceAtLeast(5.4f)
-            else -> (12.4f - highSpeedMassFactor * 5.8f).coerceAtLeast(5.8f)
+            driftFactor > 0.20f -> (9.8f - highSpeedMassFactor * 1.8f).coerceAtLeast(6.6f)
+            else -> (12.4f - highSpeedMassFactor * 5.2f).coerceAtLeast(6.2f)
         }
         omegaRad += (targetOmegaRad - omegaRad) * (1f - exp(-dt * yawResponsiveness).toFloat())
 
-        // Rotate chassis yaw: remember +omega = RIGHT = decreasing headingYawDeg!
+        // Rotate chassis yaw around vertical axis (nose pivots into the turn!)
         val dYawRad = -omegaRad * dt
         headingYawDeg += dYawRad * RAD_TO_DEG
 
-        // Rotate velocity frame with chassis so forward momentum bends cleanly through corners
-        // (oil slick breaks grip heavily so car fishtails & can slide right off the asphalt!)
+        // Rotate momentum frame: during drift the velocity direction LAGS BEHIND the rotating nose
+        // naturally creating the REAL tail-out slip angle (zero fake sideways shoving!).
+        // Check: turning RIGHT (omegaRad > 0, dYawRad < 0): frameRotRad > 0 ->
+        //   rotRight = -vFwd * sin(+frameRotRad) < 0 (momentum lags LEFT -> rear kicks LEFT, nose points RIGHT!)
         val velFollowRatio = when {
-            onOil -> 0.28f
-            isOffTrack -> 0.55f
-            driftFactor > 0.20f -> 0.52f
+            onOil -> 0.26f
+            isOffTrack -> 0.56f
+            driftFactor > 0.15f -> {
+                // Tight hairpins & brake initiation kick rear loose while power-on holds a wide graceful arc!
+                val looseRatio = if (brakeInput > 0.10f) 0.26f else 0.42f
+                0.94f + (looseRatio - 0.94f) * driftFactor
+            }
             else -> 0.94f
         }
         val frameRotRad = -dYawRad * velFollowRatio
@@ -924,7 +966,7 @@ class RacePhysicsEngine(
         val rotFwd = vFwd * cosDy + vRight * sinDy
         val rotRight = -vFwd * sinDy + vRight * cosDy
         vFwd = rotFwd
-        vRight = rotRight + gravRightAccel * dt * (if (driftFactor > 0.20f || onOil) 0.65f else 0.18f)
+        vRight = rotRight + gravRightAccel * dt * (if (driftFactor > 0.20f || onOil) 0.55f else 0.18f)
 
         // Oil slick sinusoidal fishtail torque & sideways slide
         if (onOil && abs(vFwd) > 5f) {
@@ -934,34 +976,44 @@ class RacePhysicsEngine(
             vRight += sin(oilWobblePhase * 1.15f) * 10.5f * dt
         }
 
-        // Desired slip angle: 0 in grip mode, weighty speed-driven tail-out angle during drift!
-        val desiredDriftSlip = if (driftFactor > 0.12f && vFwd > 11f && !onOil) {
-            val weightBias = (massKg / 1450f).coerceIn(0.85f, 1.25f)
-            val spdBias = (vFwd / 54f).coerceIn(0.55f, 1.22f)
-            val slipBase = (0.26f * weightBias * spdBias).coerceIn(0.18f, 0.34f)
-            val slipFrac = (slipBase * driftDir + steerSmoothed * 0.12f).coerceIn(-0.42f, 0.42f)
-            vFwd * slipFrac * driftFactor
+        // Physical rear-tire lateral traction & CORRECT sign for natural drift slip:
+        // Turning RIGHT (driftDir = +1) -> nose RIGHT, tail LEFT -> velocity lags LEFT -> vRight < 0!
+        // Turning LEFT  (driftDir = -1) -> nose LEFT, tail RIGHT -> velocity lags RIGHT -> vRight > 0!
+        val naturalLateralFriction = when {
+            onOil -> 1.4f
+            isOffTrack -> 5.8f
+            driftFactor > 0.15f -> {
+                // Soft rear lateral bite lets natural momentum carry a true 20°–38° slip angle without spinning out
+                val throttleHold = if (throttleInput > 0.35f) 2.2f else 3.4f
+                22f + (throttleHold - 22f) * driftFactor
+            }
+            else -> 24.0f
+        }
+        // Subtle stability target pulls toward the true negative-signed slip direction (prevents snap-spin & zero-angle loss)
+        val driftStabilityTarget = if (driftFactor > 0.18f && vFwd > 10f && !onOil) {
+            val weightBias = (massKg / 1450f).coerceIn(0.88f, 1.25f)
+            val spdBias = (vFwd / 44f).coerceIn(0.55f, 1.20f)
+            val steerMod = (0.72f + (steerSmoothed * driftDir).coerceIn(-0.45f, 0.55f) * 0.55f)
+            val targetSlipMag = (0.34f * weightBias * spdBias * steerMod).coerceIn(0.18f, 0.54f)
+            // CRITICAL SIGN FIX: negate driftDir so nose points INSIDE the turn & rear swings OUTSIDE!
+            -driftDir * vFwd * targetSlipMag * driftFactor
         } else {
             0f
         }
-        val lateralGripRate = when {
-            onOil -> 1.5f
-            isOffTrack -> 6.5f
-            driftFactor > 0.20f -> 6.2f
-            else -> 24.0f // Planted front+rear tire bite in grip mode!
-        }
-        vRight += (desiredDriftSlip - vRight) * (1f - exp(-dt * lateralGripRate).toFloat())
-        // Strict slip clamp keeps normal steering laser-precise and drifts exhilarating yet controllable
+        // Gentle blend toward physical target (natural velocity lag dominates turn-in!)
+        val blendRate = if (driftFactor > 0.18f && !onOil) 3.8f else naturalLateralFriction
+        vRight += (driftStabilityTarget - vRight) * (1f - exp(-dt * blendRate).toFloat())
+        // Also damp excessive sideways energy smoothly so drifting feels planted & controllable
         val maxAllowedSlipSpeed = abs(vFwd) * (when {
             onOil -> 0.85f
-            driftFactor > 0.20f -> 0.48f
+            driftFactor > 0.18f -> 0.72f // Allows dramatic up to ~36° physical drift angle!
             else -> 0.08f
         }) + 0.35f
         vRight = vRight.coerceIn(-maxAllowedSlipSpeed, maxAllowedSlipSpeed)
 
         // Clean, zero-noise centripetal lateral acceleration for body roll feel (+ = accelerating RIGHT -> leans LEFT)
         lastFwdAccel = aFwd
-        lastLatAccel = (vFwd * omegaRad).coerceIn(-20f, 20f)
+        lastLatAccel = (vFwd * omegaRad).coerceIn(-22f, 22f)
 
         // Reconstruct world velocity STRICTLY from updated car-local (vFwd, vRight)
         val newYawRad = headingYawDeg * DEG_TO_RAD
@@ -1722,15 +1774,35 @@ class RacePhysicsEngine(
         val suspDamp = (1f - exp(-dt * 9.5)).toFloat()
         val lookSample = rivalSample
         val proj = MutableTrackProjection()
-        val baseTopSpeed = 72f
+        val baseTopSpeed = 76f
+        val safeEdgeMargin = 2.6f // Keeps AI wheels cleanly ON the asphalt, never wandering off-track!
+
+        // Precompute player track progress for fair competitive pacing
+        val playerProgTotal = playerTotalProgress
 
         for (rIdx in rivals.indices) {
             val rival = rivals[rIdx]
-            val diff = rival.difficulty.coerceIn(0.65f, 0.98f)
+            val diff = rival.difficulty.coerceIn(0.68f, 0.98f)
 
             if (rival.respawnTimer > 0f) {
                 rival.respawnTimer = (rival.respawnTimer - dt).coerceAtLeast(0f)
                 if (rival.respawnTimer == 0f) {
+                    track.sampleInto(rival.progress, lookSample)
+                    val recLane = rival.targetLane.coerceIn(-lookSample.halfWidth + 3.2f, lookSample.halfWidth - 3.2f)
+                    val recYaw = atan2(lookSample.fwdX, lookSample.fwdZ) * RAD_TO_DEG
+                    val recSpeed = 34f
+                    rival.position = Vec3(
+                        lookSample.posX + lookSample.rightX * recLane,
+                        lookSample.posY + 0.03f,
+                        lookSample.posZ + lookSample.rightZ * recLane
+                    )
+                    rival.headingYawDeg = recYaw
+                    rival.yawDeg = recYaw
+                    rival.velX = lookSample.fwdX * recSpeed
+                    rival.velZ = lookSample.fwdZ * recSpeed
+                    rival.speedMs = recSpeed
+                    rival.omegaRad = 0f
+                    rival.steerSmoothed = 0f
                     rival.health = 100f
                     rival.airY = 0f
                     rival.airVelY = 0f
@@ -1739,6 +1811,7 @@ class RacePhysicsEngine(
                     rival.spinAngleDeg = 0f
                     rival.wobbleTimer = 0f
                 }
+                continue
             }
             if (rival.oilSlipTimer > 0f) rival.oilSlipTimer = (rival.oilSlipTimer - dt).coerceAtLeast(0f)
             if (rival.wobbleTimer > 0f) {
@@ -1752,7 +1825,7 @@ class RacePhysicsEngine(
                 rival.spinAngleDeg *= exp(-dt * 6.5).toFloat()
             }
 
-            // Difficulty-scaled human-like racing mistakes (wide apex drift, brief lift/brake)
+            // Subtle, realistic human-like driver imperfections (ALWAYS kept strictly inside the asphalt!)
             if (rival.mistakeTimer > 0f) {
                 rival.mistakeTimer = (rival.mistakeTimer - dt).coerceAtLeast(0f)
                 if (rival.mistakeTimer == 0f) {
@@ -1762,18 +1835,18 @@ class RacePhysicsEngine(
             } else {
                 rival.mistakeCooldown -= dt
                 if (rival.mistakeCooldown <= 0f) {
-                    val errorChance = (1.0f - diff) * 1.45f
-                    rival.mistakeCooldown = 5.5f + ((rIdx * 2.1f) + 3.2f) * diff
+                    val errorChance = (1.0f - diff) * 0.90f
+                    rival.mistakeCooldown = 7.5f + rIdx * 2.6f
                     if (((rival.progress * 1000f).toInt() + rIdx * 37) % 100 < (errorChance * 100f).toInt()) {
-                        val sign = if (((rival.lap + rIdx) % 2) == 0) 1f else -1f
-                        rival.mistakeLatBias = sign * (1.8f + (1f - diff) * 4.5f)
-                        rival.mistakeThrottleScale = 0.72f + diff * 0.22f
-                        rival.mistakeTimer = 1.15f + (1f - diff) * 1.6f
+                        val sgn = if (((rival.lap + rIdx) % 2) == 0) 1f else -1f
+                        rival.mistakeLatBias = sgn * (0.8f + (1f - diff) * 1.4f) // Max ~1.2m wobble, never off-road!
+                        rival.mistakeThrottleScale = 0.88f + diff * 0.10f
+                        rival.mistakeTimer = 0.85f + (1f - diff) * 0.9f
                     }
                 }
             }
 
-            // 1. Project current smooth physics position onto track spline
+            // 1. Project current position onto track spline
             track.projectInto(rival.position.x, rival.position.z, rival.hintSampleIdx, proj)
             rival.hintSampleIdx = proj.sampleIndex
             val ms = proj.sample
@@ -1783,80 +1856,192 @@ class RacePhysicsEngine(
             rival.lateralOffset = proj.lateralOffset
             rival.groundY = proj.groundY
 
-            // 2. Smooth look-ahead steering point along dynamic lane (avoids jittery per-frame curvature snaps!)
             val speedNow = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
-            val lookAheadM = (18f + speedNow * 0.42f).coerceIn(18f, 44f)
-            val farAheadM = (42f + speedNow * 0.78f).coerceIn(42f, 88f)
-            val lookProg = (proj.progress + lookAheadM / track.totalLength) % 1f
-            val farProg = (proj.progress + farAheadM / track.totalLength) % 1f
+            val usableHalfW = (ms.halfWidth - safeEdgeMargin).coerceAtLeast(4.5f)
 
+            // 2. Predictive multi-point curvature scan (12m..128m ahead) so AI brakes BEFORE corners like a real pilot!
+            var maxCurvAhead = abs(ms.curvature)
+            var peakSignedCurv = ms.curvature
+            var safeCornerSpeed = baseTopSpeed * 1.25f
+            val invTrackLen = 1f / track.totalLength.coerceAtLeast(100f)
+            val sampleOffsets = floatArrayOf(14f, 28f, 44f, 64f, 88f, 118f)
+            for (sIdx in sampleOffsets.indices) {
+                val distAhead = sampleOffsets[sIdx]
+                val pAhead = (proj.progress + distAhead * invTrackLen) % 1f
+                track.sampleInto(pAhead, lookSample)
+                val sc = lookSample.curvature
+                val ac = abs(sc)
+                if (ac > maxCurvAhead) {
+                    maxCurvAhead = ac
+                    peakSignedCurv = sc
+                }
+                // Estimate real corner radius R ≈ segmentLength(6.7m) / |curvature|
+                if (ac > 0.015f) {
+                    val radius = (6.7f / ac).coerceIn(18f, 450f)
+                    val latGripMs2 = 22f + diff * 12f // Realistic high-downforce supercar cornering limit
+                    val vCorner = sqrt(latGripMs2 * radius)
+                    // Account for braking distance ahead: vAllowed = sqrt(vCorner² + 2 * aBrake * distAhead)
+                    val decelAllow = 12.5f + diff * 4.5f
+                    val entryAllowance = sqrt(vCorner * vCorner + 2f * decelAllow * (distAhead - 8f).coerceAtLeast(0f))
+                    if (entryAllowance < safeCornerSpeed) {
+                        safeCornerSpeed = entryAllowance
+                    }
+                }
+            }
+
+            // 3. Optimal Out -> Apex -> Out racing line (strictly clamped INSIDE the painted track!)
+            val apexFactor = (abs(peakSignedCurv) / 0.08f).coerceIn(0f, 1f)
+            // Note: InterlagosTrack curvature > 0 curves RIGHT/LEFT? Check: crossY = vIn.z*vOut.x - vIn.x*vOut.z;
+            // kerbLeft = curvature > 0.011f -> positive curvature curves LEFT (-right), negative curves RIGHT (+right)!
+            val apexSide = if (peakSignedCurv > 0.008f) -1f else if (peakSignedCurv < -0.008f) 1f else 0f
+            var desiredLane = if (apexFactor > 0.25f) {
+                apexSide * usableHalfW * 0.62f * apexFactor + rival.targetLane * 0.25f
+            } else {
+                rival.targetLane
+            } + rival.mistakeLatBias
+
+            // 4. Smart Overtaking & Traffic Avoidance (player + other AI rivals ahead)
+            val myTotalProg = (rival.lap - 1) + rival.progress
+            for (oIdx in rivals.indices) {
+                if (oIdx == rIdx) continue
+                val other = rivals[oIdx]
+                if (other.respawnTimer > 0f) continue
+                val dAlong = ((other.progress - rival.progress + 1.5f) % 1f - 0.5f) * track.totalLength
+                if (dAlong in 1.5f..28f) {
+                    val latDiff = other.lateralOffset - desiredLane
+                    if (abs(latDiff) < 3.4f) {
+                        val passDir = if (other.lateralOffset > 0f) -1f else 1f
+                        desiredLane = other.lateralOffset + passDir * 4.4f
+                    }
+                }
+            }
+            val dPlayer = ((lastProgress - rival.progress + 1.5f) % 1f - 0.5f) * track.totalLength
+            if (dPlayer in 2.0f..26f && !isCrashing) {
+                val latDiffP = playerProj.lateralOffset - desiredLane
+                if (abs(latDiffP) < 3.5f) {
+                    val passDir = if (playerProj.lateralOffset > 0f) -1f else 1f
+                    desiredLane = playerProj.lateralOffset + passDir * 4.6f
+                }
+            }
+
+            // 5. Smart Hazard Avoidance (dodges armed mines & oil slicks proportional to driver skill!)
+            if (isCombatMode && diff > 0.72f) {
+                for (h in combat.hazards) {
+                    if (!h.active) continue
+                    val dxH = h.position.x - rival.position.x
+                    val dzH = h.position.z - rival.position.z
+                    val fwdDist = dxH * ms.fwdX + dzH * ms.fwdZ
+                    if (fwdDist in 3.0f..44f) {
+                        val hLat = (h.position.x - ms.posX) * ms.rightX + (h.position.z - ms.posZ) * ms.rightZ
+                        if (abs(hLat - desiredLane) < 3.8f) {
+                            val dodgeDir = if (hLat > 0f) -1f else 1f
+                            desiredLane = hLat + dodgeDir * (4.4f + (diff - 0.7f) * 3.0f)
+                        }
+                    }
+                }
+            }
+
+            // Hard asphalt clamp: AI racing target NEVER leaves the road surface!
+            desiredLane = desiredLane.coerceIn(-usableHalfW, usableHalfW)
+
+            // 6. Dynamic look-ahead steering using SAME right-handed coordinate frame as player!
+            //    fwd=(sin(yaw), cos(yaw)), right=(-cos(yaw), sin(yaw)), +omega = RIGHT, dYaw = -omega * dt
+            val lookAheadM = (13f + speedNow * 0.34f).coerceIn(13f, 34f)
+            val lookProg = (proj.progress + lookAheadM * invTrackLen) % 1f
             track.sampleInto(lookProg, lookSample)
-            val clampedLane = (rival.targetLane + rival.mistakeLatBias).coerceIn(-lookSample.halfWidth + 2.2f, lookSample.halfWidth - 2.2f)
-            val aimX = lookSample.posX + lookSample.rightX * clampedLane
-            val aimZ = lookSample.posZ + lookSample.rightZ * clampedLane
-            val nearCurv = abs(lookSample.curvature)
-
-            track.sampleInto(farProg, lookSample)
-            val farCurv = abs(lookSample.curvature)
-            val maxCurv = maxOf(nearCurv, farCurv)
-
-            val desiredYaw = atan2(aimX - rival.position.x, aimZ - rival.position.z) * RAD_TO_DEG
-            val yawErrorDeg = wrapAngleDeg(desiredYaw - rival.headingYawDeg)
-            val wobbleSteer = if (rival.wobbleTimer > 0f) sin(rival.wobblePhase) * 0.45f else 0f
-            val targetSteer = ((yawErrorDeg / 26f) + wobbleSteer).coerceIn(-1f, 1f)
-            rival.steerSmoothed += (targetSteer - rival.steerSmoothed) * (1f - exp(-dt * 9.0).toFloat())
-
-            // 3. Smooth throttle & braking physics matching player car feel
-            val cornerFactor = (1f - maxCurv * (2.6f - diff * 0.85f)).coerceIn(0.46f, 1.0f)
-            val oilFactor = if (rival.oilSlipTimer > 0f) 0.56f else 1.0f
-            val wobbleFactor = if (rival.wobbleTimer > 0f) 0.86f else 1.0f
-            val desiredSpeed = (baseTopSpeed * rival.baseSpeedFactor * cornerFactor * oilFactor * wobbleFactor * rival.mistakeThrottleScale).coerceIn(14f, 76f)
-
-            val speedDiff = desiredSpeed - speedNow
-            val accelCmd = if (speedDiff > 0.5f) (speedDiff / 10f).coerceIn(0f, 1f) else 0f
-            val brakeCmd = if (speedDiff < -3.2f) ((-speedDiff - 3.2f) / 14f).coerceIn(0f, 1f) else 0f
-            rival.isBraking = brakeCmd > 0.25f
+            val aimLane = desiredLane.coerceIn(-(lookSample.halfWidth - safeEdgeMargin), lookSample.halfWidth - safeEdgeMargin)
+            val aimX = lookSample.posX + lookSample.rightX * aimLane
+            val aimZ = lookSample.posZ + lookSample.rightZ * aimLane
 
             val yawRad = rival.headingYawDeg * DEG_TO_RAD
             val fwdX = sin(yawRad)
             val fwdZ = cos(yawRad)
-            val rightX = cos(yawRad)
-            val rightZ = -sin(yawRad)
+            val rightX = -cos(yawRad) // Matches player & InterlagosTrack!
+            val rightZ = sin(yawRad)
+
+            // Dot product toward aim point yields EXACT signed steering error (+ = aim is RIGHT, - = aim is LEFT!)
+            val toAimX = aimX - rival.position.x
+            val toAimZ = aimZ - rival.position.z
+            val toAimLen = sqrt(toAimX * toAimX + toAimZ * toAimZ).coerceAtLeast(0.1f)
+            val aimDotRight = (toAimX * rightX + toAimZ * rightZ) / toAimLen
+            val aimDotFwd = (toAimX * fwdX + toAimZ * fwdZ) / toAimLen
+            val safeRight = if (aimDotFwd < 0f && abs(aimDotRight) < 0.15f) 1f else aimDotRight
+            val headingErrRad = atan2(safeRight, aimDotFwd.coerceAtLeast(0.05f))
+
+            // Emergency centering recovery if pushed near/outside painted edge by a blast or bump
+            val edgeExcess = (abs(rival.lateralOffset) - (ms.halfWidth - 2.0f)).coerceAtLeast(0f)
+            val trackKeepSteer = if (edgeExcess > 0f) -sign(rival.lateralOffset) * (edgeExcess * 0.38f).coerceAtMost(0.95f) else 0f
+            val wobbleSteer = if (rival.wobbleTimer > 0f) sin(rival.wobblePhase) * 0.38f else 0f
+            val rawTargetSteer = (headingErrRad * 2.15f + trackKeepSteer + wobbleSteer).coerceIn(-1f, 1f)
+            rival.steerSmoothed += (rawTargetSteer - rival.steerSmoothed) * (1f - exp(-dt * 10.5).toFloat())
+
+            // 7. Real racing speed target + subtle rubber-banding (never stalls, never teleports!)
+            val gapToPlayer = (playerProgTotal - myTotalProg) * track.totalLength
+            val rubberBand = when {
+                !isRaceStarted -> 0f
+                gapToPlayer > 85f -> (1.0f + ((gapToPlayer - 85f) / 360f).coerceAtMost(0.11f))
+                gapToPlayer < -110f -> (1.0f - ((-gapToPlayer - 110f) / 420f).coerceAtMost(0.10f))
+                else -> 1.0f
+            }
+            val oilFactor = if (rival.oilSlipTimer > 0f) 0.56f else 1.0f
+            val wobbleFactor = if (rival.wobbleTimer > 0f) 0.85f else 1.0f
+            val offTrackSpeedCap = if (abs(rival.lateralOffset) > ms.halfWidth) 0.72f else 1.0f
+            val maxCruise = baseTopSpeed * rival.baseSpeedFactor * rubberBand
+            val desiredSpeed = minOf(maxCruise, safeCornerSpeed) * oilFactor * wobbleFactor * offTrackSpeedCap * rival.mistakeThrottleScale
+            val targetSpeedClamped = desiredSpeed.coerceIn(18f, 84f)
+
+            val speedDiff = targetSpeedClamped - speedNow
+            val accelCmd = if (speedDiff > 0.4f) (speedDiff / 9f).coerceIn(0f, 1f) else 0f
+            val brakeCmd = if (speedDiff < -2.4f) ((-speedDiff - 2.4f) / 11f).coerceIn(0f, 1f) else 0f
+            rival.isBraking = brakeCmd > 0.18f
 
             var fwdSpeed = rival.velX * fwdX + rival.velZ * fwdZ
             var latSpeed = rival.velX * rightX + rival.velZ * rightZ
 
-            // Engine thrust, braking, aero drag, and natural tire grip
-            val accelMs2 = 11.8f + diff * 4.2f
-            fwdSpeed += (accelCmd * accelMs2 - brakeCmd * 15.0f) * dt
+            // Engine thrust, braking, slope & drag
+            val accelMs2 = (12.8f + diff * 4.6f) * (if (fwdSpeed < 22f) 1.18f else 1.0f)
+            fwdSpeed += (accelCmd * accelMs2 - brakeCmd * 16.5f) * dt
             fwdSpeed += -ms.fwdY * 9.5f * dt
-            fwdSpeed *= (1f - dt * 0.08f).coerceAtLeast(0.8f)
+            fwdSpeed -= 0.0012f * fwdSpeed * abs(fwdSpeed) * dt
+            if (isRaceStarted && fwdSpeed < 4.0f) {
+                // Anti-stall launch push so no AI car ever gets stuck standing still!
+                fwdSpeed += 8.5f * dt
+            }
+            fwdSpeed = fwdSpeed.coerceIn(0f, 86f)
 
-            // Smooth lateral tire grip (looser on oil or wobble!)
-            val latGrip = if (rival.oilSlipTimer > 0f) 1.4f else if (rival.wobbleTimer > 0f) 3.4f else (7.8f + diff * 2.4f)
+            // Crisp lateral tire grip (with slight realistic slip in hard corners & loose slide on oil!)
+            val isHardCornering = abs(rival.steerSmoothed) > 0.55f && speedNow > 32f && maxCurvAhead > 0.04f
+            val latGrip = when {
+                rival.oilSlipTimer > 0f -> 1.5f
+                rival.wobbleTimer > 0f -> 3.6f
+                isHardCornering -> 6.8f + diff * 1.4f
+                else -> 14.5f + diff * 2.5f
+            }
             latSpeed *= exp(-dt * latGrip).toFloat()
 
-            // Smooth steering angular velocity
-            val maxYawRate = (1.65f + (speedNow / 70f) * 0.45f).coerceIn(0.8f, 2.2f)
-            val steerTurn = (rival.steerSmoothed * maxYawRate) * (speedNow / 14f).coerceIn(0.18f, 1.0f)
-            rival.omegaRad += (steerTurn - rival.omegaRad) * (1f - exp(-dt * 8.5).toFloat())
-            rival.headingYawDeg = (rival.headingYawDeg + rival.omegaRad * RAD_TO_DEG * dt) % 360f
+            // Unified RIGHT-handed angular velocity (+omega = RIGHT -> headingYawDeg DECREASES!)
+            val maxYawRate = (2.25f / (1f + speedNow * 0.024f)).coerceIn(0.68f, 2.05f) * (1.0f + diff * 0.12f)
+            val lowSpdRamp = (speedNow / 5.5f).coerceIn(0.25f, 1f)
+            val steerTurn = rival.steerSmoothed * maxYawRate * lowSpdRamp
+            rival.omegaRad += (steerTurn - rival.omegaRad) * (1f - exp(-dt * 11.0).toFloat())
+            val dYawRad = -rival.omegaRad * dt
+            rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg + dYawRad * RAD_TO_DEG)
 
             val newYawRad = rival.headingYawDeg * DEG_TO_RAD
             val nfX = sin(newYawRad)
             val nfZ = cos(newYawRad)
-            val nrX = cos(newYawRad)
-            val nrZ = -sin(newYawRad)
+            val nrX = -cos(newYawRad)
+            val nrZ = sin(newYawRad)
             rival.velX = nfX * fwdSpeed + nrX * latSpeed
             rival.velZ = nfZ * fwdSpeed + nrZ * latSpeed
             rival.speedMs = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
 
-            // Integrate continuous 3D world position smoothly (zero spline teleporting!)
+            // Integrate world position smoothly
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
 
-            // Keep rivals safely inside outer Armco barriers with smooth glancing slide
-            val wallDist = ms.halfWidth + 4.0f
+            // Strict track-keeping wall guard: keeps AI cleanly off barriers AND re-aligns nose if shoved into wall!
+            val wallDist = ms.halfWidth + 2.4f
             val nextProjLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
             if (abs(nextProjLat) > wallDist) {
                 val side = if (nextProjLat > 0f) 1f else -1f
@@ -1865,13 +2050,17 @@ class RacePhysicsEngine(
                 nextZ -= ms.rightZ * side * pen
                 val vn = rival.velX * (-ms.rightX * side) + rival.velZ * (-ms.rightZ * side)
                 if (vn < 0f) {
-                    rival.velX -= 1.08f * vn * (-ms.rightX * side)
-                    rival.velZ -= 1.08f * vn * (-ms.rightZ * side)
-                    rival.omegaRad *= 0.6f
+                    rival.velX -= 1.05f * vn * (-ms.rightX * side)
+                    rival.velZ -= 1.05f * vn * (-ms.rightZ * side)
                 }
+                // Gently turn nose back parallel to track tangent so AI NEVER gets pinned against a guardrail!
+                val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
+                rival.headingYawDeg += wrapAngleDeg(trackYaw - rival.headingYawDeg) * (dt * 6.5f).coerceAtMost(0.45f)
+                rival.omegaRad *= 0.4f
+                rival.speedMs = maxOf(rival.speedMs, 14f)
             }
 
-            // Vertical ballistic arc (when blasted by mines/bolts/Shellshock)
+            // Re-sync forward progress smoothly & handle vertical blast hops
             if (rival.airY > 0.001f || rival.airVelY > 0.05f) {
                 rival.airVelY -= 19.5f * dt
                 rival.airY += rival.airVelY * dt
@@ -1890,7 +2079,7 @@ class RacePhysicsEngine(
             rival.yawDeg = rival.headingYawDeg + rival.spinAngleDeg
             rival.roadPitchDeg = -asin(ms.fwdY.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
             rival.roadBankDeg = -ms.bankingRad * RAD_TO_DEG
-            val bodyPitch = (if (rival.isBraking) 1.8f else if (accelCmd > 0.4f) -1.2f else 0f)
+            val bodyPitch = (if (rival.isBraking) 1.6f else if (accelCmd > 0.4f) -1.1f else 0f)
             val bodyRoll = -rival.omegaRad * (speedNow / 55f).coerceIn(0f, 1.3f) * 2.2f
             rival.pitchDeg += (rival.roadPitchDeg + bodyPitch + rival.flipPitchDeg - rival.pitchDeg) * suspDamp
             rival.rollDeg += (rival.roadBankDeg + bodyRoll + rival.flipRollDeg - rival.rollDeg) * suspDamp

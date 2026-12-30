@@ -42,6 +42,21 @@ private class SparkParticle(
     var maxLife: Float = 0.35f
 )
 
+private class TireSmokePuff(
+    var active: Boolean = false,
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var z: Float = 0f,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var vz: Float = 0f,
+    var size: Float = 0.85f,
+    var seed: Float = 0f,
+    var opacity: Float = 0.55f,
+    var life: Float = 0f,
+    var maxLife: Float = 0.9f
+)
+
 private class PreparedTrackChunk(chunk: GeneratedTrackChunk) {
     val index: Int = chunk.index
     val asphaltVerts: Int = chunk.asphalt.vertexCount
@@ -135,16 +150,21 @@ class RaceRenderer(
     // Scene GPU buffers (chunk-streamed around player!)
     private var horizonBuffer: GlMeshBuffer? = null
     private var skyDomeBuffer: GlMeshBuffer? = null
-    private var nitroFlameBuffer: GlMeshBuffer? = null
+    private var nitroWarpArcBuffer: GlMeshBuffer? = null
+    private var nitroRibbonBuffer: GlMeshBuffer? = null
     private var sparkShardBuffer: GlMeshBuffer? = null
+    private var tireSmokeQuadBuffer: GlMeshBuffer? = null
     private var scratchDecalBuffer: GlMeshBuffer? = null
     private var mirrorMaskBuffer: GlMeshBuffer? = null
-    private var brakeGlowBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
     private val rivalBundles = ArrayList<GlCarBundle>(3)
     private val combatEffects = CombatEffects3D(playerBuild.paint.hex)
     private val pendingCombatActions = ConcurrentLinkedQueue<() -> Unit>()
     private var lastCrashBounceSeq = 0
+    private val tireSmokePool = Array(72) { TireSmokePuff() }
+    private var tireSmokeCursor = 0
+    private var tireSmokeAccum = 0f
+    private var tireSmokeSeed = 1.37f
 
     private val chunkBounds = TrackMeshGenerator.computeChunkBounds(track, TrackMeshGenerator.NUM_CHUNKS)
     private val chunkVisible = BooleanArray(TrackMeshGenerator.NUM_CHUNKS)
@@ -199,12 +219,12 @@ class RaceRenderer(
     }
 
     private fun shouldLoadChunk(idx: Int, px: Float, pz: Float, centerChunk: Int): Boolean {
-        if (isInSplineWindow(idx, centerChunk, behind = 1, ahead = 3)) return true
+        if (isInSplineWindow(idx, centerChunk, behind = 1, ahead = 2)) return true
         return distSqToChunkEdge(idx, px, pz) <= CHUNK_LOAD_RADIUS_SQ
     }
 
     private fun shouldKeepChunk(idx: Int, px: Float, pz: Float, centerChunk: Int): Boolean {
-        if (isInSplineWindow(idx, centerChunk, behind = 2, ahead = 4)) return true
+        if (isInSplineWindow(idx, centerChunk, behind = 2, ahead = 3)) return true
         return distSqToChunkEdge(idx, px, pz) <= CHUNK_UNLOAD_RADIUS_SQ
     }
 
@@ -301,9 +321,19 @@ class RaceRenderer(
         pendingCombatActions.offer { physics.cyclePowerUpSlot(delta) }
     }
 
-    fun firePowerUp(isForward: Boolean) {
+    fun discardSelectedPowerUp() {
         if (!physics.isCombatMode) return
-        pendingCombatActions.offer { physics.firePowerUp(isForward) }
+        pendingCombatActions.offer { physics.discardSelectedPowerUp() }
+    }
+
+    fun cycleLockedTarget() {
+        if (!physics.isCombatMode) return
+        pendingCombatActions.offer { physics.cycleLockedTarget() }
+    }
+
+    fun firePowerUp(isForward: Boolean, explicitBack: Boolean = false) {
+        if (!physics.isCombatMode) return
+        pendingCombatActions.offer { physics.firePowerUp(isForward, explicitBack) }
     }
 
     fun release() {
@@ -377,11 +407,11 @@ class RaceRenderer(
 
         horizonBuffer = null
         skyDomeBuffer = null
-        nitroFlameBuffer = null
+        nitroWarpArcBuffer = null
+        nitroRibbonBuffer = null
         sparkShardBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
-        brakeGlowBuffer = null
         playerCarBundle = null
         rivalBundles.clear()
         combatEffects.releaseReferences()
@@ -409,6 +439,8 @@ class RaceRenderer(
             physics.reset()
             hasInitializedCam = false
             for (s in sparks) s.active = false
+            for (ts in tireSmokePool) ts.active = false
+            tireSmokeAccum = 0f
             sparkSpawnAccum = 0f
             lastCrashBounceSeq = 0
         }
@@ -432,6 +464,7 @@ class RaceRenderer(
                 spawnSparkBurst(physics.scrapeWorldPos, 18)
             }
             updateSparks(physics.lastScaledDt)
+            updateTireSmoke(physics.lastScaledDt)
         }
 
         updateCamera(camDt)
@@ -456,18 +489,20 @@ class RaceRenderer(
         }
         horizonBuffer?.release()
         skyDomeBuffer?.release()
-        nitroFlameBuffer?.release()
+        nitroWarpArcBuffer?.release()
+        nitroRibbonBuffer?.release()
         sparkShardBuffer?.release()
+        tireSmokeQuadBuffer?.release()
         scratchDecalBuffer?.release()
         mirrorMaskBuffer?.release()
-        brakeGlowBuffer?.release()
         horizonBuffer = null
         skyDomeBuffer = null
-        nitroFlameBuffer = null
+        nitroWarpArcBuffer = null
+        nitroRibbonBuffer = null
         sparkShardBuffer = null
+        tireSmokeQuadBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
-        brakeGlowBuffer = null
 
         playerCarBundle?.release()
         playerCarBundle = null
@@ -552,11 +587,12 @@ class RaceRenderer(
             for (prepared in ready.initialChunks) {
                 activeChunkSlots[prepared.index] = GlTrackChunk(prepared)
             }
-            nitroFlameBuffer = GlMeshBuffer(buildNitroFlamesMesh())
+            nitroWarpArcBuffer = GlMeshBuffer(buildNitroWarpArcMesh())
+            nitroRibbonBuffer = GlMeshBuffer(buildNitroSlipstreamRibbonMesh())
             sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
+            tireSmokeQuadBuffer = GlMeshBuffer(buildTireSmokeQuadMesh())
             scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
             mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
-            brakeGlowBuffer = GlMeshBuffer(buildBrakeGlowMesh())
             playerCarBundle = GlCarBundle(ready.playerMeshes)
             rivalBundles.clear()
             for (rMesh in ready.rivalMeshes) {
@@ -579,7 +615,7 @@ class RaceRenderer(
 
         updateChunkStreaming()
 
-        Matrix.perspectiveM(projMatrix, 0, camFov, aspectRatio, 0.35f, 2800f)
+        Matrix.perspectiveM(projMatrix, 0, camFov, aspectRatio, 0.35f, 1600f)
         Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, camLook.x, camLook.y, camLook.z, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
@@ -599,7 +635,7 @@ class RaceRenderer(
         GLES20.glDepthMask(true)
 
         // 2. Horizon + frustum-culled active streamed track chunks ONLY (far fewer draw calls!)
-        GLES20.glUniform1f(shader.uFogDensity, 0.00148f)
+        GLES20.glUniform1f(shader.uFogDensity, 0.00215f)
         Matrix.setIdentityM(modelMatrix, 0)
         uploadMatrices(modelMatrix)
 
@@ -688,7 +724,10 @@ class RaceRenderer(
         }
 
         // 5. Combat Road 3D Power-Ups, Mines, Oil Slicks, Energy Bolts, Purple Shellshock Spheres, Explosions & Debris!
-        combatEffects.draw(shader, vpMatrix, physics, camPos, elapsedTime)
+        combatEffects.draw(shader, vpMatrix, physics, camPos, camLook, elapsedTime)
+
+        // 5b. Volumetric Blur-style white tire smoke clouds billowing behind rear tires during drifts & hard braking
+        drawTireSmoke(vpMatrix, camPos, camLook)
 
         // 6. Draw bright 3D scrape spark streaks bursting off the guardrail / roof impact
         drawSparks()
@@ -851,7 +890,10 @@ class RaceRenderer(
         }
 
         // Render live Combat Road hazards & incoming Energy Bolts right inside the mirror!
-        combatEffects.draw(shader, mirrorVpMatrix, physics, Vec3(eyeX, eyeY, eyeZ), elapsedTime)
+        val mirrorLook = Vec3(lookX, lookY, lookZ)
+        val mirrorEye = Vec3(eyeX, eyeY, eyeZ)
+        combatEffects.draw(shader, mirrorVpMatrix, physics, mirrorEye, mirrorLook, elapsedTime)
+        drawTireSmoke(mirrorVpMatrix, mirrorEye, mirrorLook)
 
         // Restore full-screen viewport & stencil state cleanly
         GLES20.glDisable(GLES20.GL_STENCIL_TEST)
@@ -975,13 +1017,15 @@ class RaceRenderer(
             return
         }
         val carYaw = physics.renderYawDeg
-        // NFS / Blur style chase camera: stays locked onto chassis heading with gentle drift swing
-        // and ZERO world-space lag along the forward axis (eliminates forward/back jitter completely!).
+        // Blur-style dynamic chase camera: blends strongly toward actual travel velocity heading
+        // during drifts & tight hairpins so the car visibly rotates 22–38° sideways across frame!
         val speed = physics.speedMs
-        val targetYaw = if (speed > 10f && physics.forwardSpeedMs > 5f && cameraMode != RaceCameraMode.HOOD) {
+        val slipAbs = abs(physics.slipAngleDeg)
+        val targetYaw = if (speed > 8.5f && physics.forwardSpeedMs > 4.5f && cameraMode != RaceCameraMode.HOOD) {
             val velYawDeg = Math.toDegrees(atan2(physics.velX.toDouble(), physics.velZ.toDouble())).toFloat()
-            val driftSwing = ((abs(physics.slipAngleDeg) - 8f) / 24f).coerceIn(0f, 1f) * 0.22f
-            carYaw + wrapAngleDeg(velYawDeg - carYaw) * driftSwing
+            val driftBlend = ((slipAbs - 3.5f) / 16f).coerceIn(0f, 1f)
+            val velWeight = 0.22f + driftBlend * 0.68f
+            carYaw + wrapAngleDeg(velYawDeg - carYaw) * velWeight
         } else {
             carYaw
         }
@@ -1043,10 +1087,11 @@ class RaceRenderer(
             hasInitializedCam = true
         } else {
             val yawDiff = wrapAngleDeg(targetYaw - camYawSmoothed)
+            val isVisiblyDrifting = slipAbs > 8f && speed > 11f
             val yawFollowRate = when (cameraMode) {
                 RaceCameraMode.HOOD -> 26.0
                 RaceCameraMode.HELI -> 7.5
-                else -> 14.0 // Firm crisp follow — car turns immediately on screen!
+                else -> if (isVisiblyDrifting) 5.8 else 9.2
             }
             camYawSmoothed += yawDiff * (1f - kotlin.math.exp(-dt * yawFollowRate)).toFloat()
             val relDamp = (1f - kotlin.math.exp(-dt * 10.0)).toFloat()
@@ -1058,9 +1103,16 @@ class RaceRenderer(
 
         val yawRad = camYawSmoothed * (PI.toFloat() / 180f)
         val fwd = Vec3(sin(yawRad), 0f, cos(yawRad))
+        val right = Vec3(-cos(yawRad), 0f, sin(yawRad))
+        // Subtle lateral swing toward the outside of the drift so the pivoted chassis profile reads vividly
+        val driftSideSwing = if (cameraMode == RaceCameraMode.CHASE_DYNAMIC || cameraMode == RaceCameraMode.CHASE_CLOSE) {
+            (physics.slipAngleDeg / 32f).coerceIn(-1f, 1f) * ((speed - 11f) / 20f).coerceIn(0f, 1f) * 0.65f
+        } else {
+            0f
+        }
         // Directly anchored in car-relative coordinates -> 100% stutter-free forward motion!
         val hOffset = if (cameraMode == RaceCameraMode.CHASE_DYNAMIC) -camSlopeSmoothed * 0.35f else 0f
-        camPos = targetPos - fwd * camDistSmoothed + Vec3(0f, camHeightSmoothed + hOffset, 0f) + shake
+        camPos = targetPos - fwd * camDistSmoothed + right * driftSideSwing + Vec3(0f, camHeightSmoothed + hOffset, 0f) + shake
         camLook = targetPos + fwd * targetLookDist + Vec3(0f, targetLookY + camSlopeSmoothed * 0.72f, 0f)
     }
 
@@ -1182,28 +1234,9 @@ class RaceRenderer(
         if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 0f)
         if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, 0f)
 
-        // Realistic glowing crimson LED brake-light halo behind rear bumper when braking
-        if (isBraking) {
-            brakeGlowBuffer?.let { bGlow ->
-                GLES20.glDepthMask(false)
-                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
-                System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
-                Matrix.translateM(modelMatrix, 0, 0f, 0.72f, -2.38f)
-                uploadMatrices(modelMatrix)
-                bGlow.draw(shader)
-                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-                GLES20.glDepthMask(true)
-            }
-        }
-
-        // 3. NFS-style glowing twin exhaust Nitro flames shooting straight backward along -Z
+        // 3. Dynamic translucent aerodynamic speed-distortion VFX (curved shock arcs + slipstream ribbons; zero fake discs!)
         if (showNitro) {
-            val flicker = 0.85f + 0.35f * sin(elapsedTime * 75f)
-            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
-            Matrix.translateM(modelMatrix, 0, 0f, 0.30f, -2.26f)
-            Matrix.scaleM(modelMatrix, 0, 1f, 1f, flicker)
-            uploadMatrices(modelMatrix)
-            nitroFlameBuffer?.draw(shader)
+            drawNitroDistortionVfx()
         }
 
         // 3b. Bare-metal scraped corner scuffs revealed cleanly after brushing guardrails
@@ -1237,33 +1270,126 @@ class RaceRenderer(
         }
     }
 
-    private fun buildNitroFlamesMesh() = MeshBuilder().apply {
-        val outerCyan = Color4.fromHex(0x22D3EE)
-        val coreWhite = Color4.fromHex(0xF0FCFF)
-        val emStrong = VertexMaterial(0f, 0.2f, emissive = 2.4f, clearCoat = 0f)
-        for (sign in listOf(-1f, 1f)) {
-            val ox = sign * 0.34f
-            addStrut(Vec3(ox, 0f, 0.04f), Vec3(ox, 0f, -1.35f), radius = 0.072f, sides = 6, color = outerCyan, material = emStrong)
-            addStrut(Vec3(ox, 0f, 0.04f), Vec3(ox, 0f, -0.78f), radius = 0.042f, sides = 6, color = coreWhite, material = emStrong)
+    private fun drawNitroDistortionVfx() {
+        GLES20.glDepthMask(false)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+
+        // Two staggered aerodynamic shock/pressure arcs sweeping cleanly from nose to rear wake
+        nitroWarpArcBuffer?.let { arcBuf ->
+            for (k in 0..1) {
+                val phase = ((elapsedTime * 4.9f + k * 0.5f) % 1.0f)
+                val zPos = 1.95f - phase * 5.25f
+                val expand = 0.88f + phase * 0.58f
+                val stretchZ = 0.75f + phase * 1.15f
+                val yLift = 0.36f + sin(phase * PI.toFloat()) * 0.08f
+                System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, 0f, yLift, zPos)
+                Matrix.scaleM(modelMatrix, 0, expand, 0.88f + phase * 0.36f, stretchZ)
+                uploadMatrices(modelMatrix)
+                arcBuf.draw(shader)
+            }
+        }
+
+        // Tapered translucent slipstream air ribbons hugging both flanks & diffuser
+        nitroRibbonBuffer?.let { ribbonBuf ->
+            val pulse = 0.88f + 0.24f * sin(elapsedTime * 42f)
+            val swayX = 1.0f + 0.05f * sin(elapsedTime * 31f)
+            val driftZ = -0.15f * ((elapsedTime * 11f) % 1.0f)
+            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+            Matrix.translateM(modelMatrix, 0, 0f, 0.42f, driftZ)
+            Matrix.scaleM(modelMatrix, 0, swayX, 1.0f, pulse)
+            uploadMatrices(modelMatrix)
+            ribbonBuf.draw(shader)
+        }
+
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(true)
+    }
+
+    private fun buildNitroWarpArcMesh() = MeshBuilder().apply {
+        val segs = 20
+        val crestCol = Color4.fromHex(0xB8F6FF, 0.40f)
+        val midCol = Color4.fromHex(0x38BDF8, 0.16f)
+        val tailCol = Color4.fromHex(0x0EA5E9, 0.0f)
+        val frontCol = Color4.fromHex(0xE0FCFF, 0.0f)
+        val mat = VertexMaterial(0f, 0.10f, emissive = 3.2f, clearCoat = 0f)
+        for (i in 0 until segs) {
+            val t0 = i.toFloat() / segs.toFloat()
+            val t1 = (i + 1).toFloat() / segs.toFloat()
+            val a0 = -0.10f * PI.toFloat() + t0 * (1.20f * PI.toFloat())
+            val a1 = -0.10f * PI.toFloat() + t1 * (1.20f * PI.toFloat())
+            val rx = 1.24f
+            val ry = 0.92f
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val n0 = Vec3(c0, s0, 0.25f).normalized()
+            val n1 = Vec3(c1, s1, 0.25f).normalized()
+
+            val f0 = Vec3(c0 * rx * 0.92f, s0 * ry * 0.90f, 0.28f)
+            val f1 = Vec3(c1 * rx * 0.92f, s1 * ry * 0.90f, 0.28f)
+            val p0 = Vec3(c0 * rx, s0 * ry, 0.0f)
+            val p1 = Vec3(c1 * rx, s1 * ry, 0.0f)
+            val m0 = Vec3(c0 * rx * 1.12f, s0 * ry * 1.10f, -0.58f)
+            val m1 = Vec3(c1 * rx * 1.12f, s1 * ry * 1.10f, -0.58f)
+            val r0 = Vec3(c0 * rx * 1.26f, s0 * ry * 1.22f, -1.42f)
+            val r1 = Vec3(c1 * rx * 1.26f, s1 * ry * 1.22f, -1.42f)
+
+            // Soft feathered leading edge -> bright Mach crest
+            addVertex(f0, n0, frontCol, mat); addVertex(f1, n1, frontCol, mat); addVertex(p1, n1, crestCol, mat)
+            addVertex(f0, n0, frontCol, mat); addVertex(p1, n1, crestCol, mat); addVertex(p0, n0, crestCol, mat)
+            // Crest -> translucent ice-blue wash
+            addVertex(p0, n0, crestCol, mat); addVertex(p1, n1, crestCol, mat); addVertex(m1, n1, midCol, mat)
+            addVertex(p0, n0, crestCol, mat); addVertex(m1, n1, midCol, mat); addVertex(m0, n0, midCol, mat)
+            // Mid wash -> invisible trailing fade
+            addVertex(m0, n0, midCol, mat); addVertex(m1, n1, midCol, mat); addVertex(r1, n1, tailCol, mat)
+            addVertex(m0, n0, midCol, mat); addVertex(r1, n1, tailCol, mat); addVertex(r0, n0, tailCol, mat)
         }
     }.build()
 
-    private fun buildBrakeGlowMesh() = MeshBuilder().apply {
-        val coreCol = Color4.fromHex(0xFF4238, 0.58f)
-        val outerCol = Color4.fromHex(0xFF0B12, 0.0f)
-        val mat = VertexMaterial(0f, 0.1f, emissive = 3.8f, clearCoat = 0f)
-        val segs = 14
-        for (side in floatArrayOf(-0.62f, 0.62f)) {
-            val center = Vec3(side, 0f, 0f)
-            for (i in 0 until segs) {
-                val a0 = i * (PI.toFloat() * 2f / segs)
-                val a1 = (i + 1) * (PI.toFloat() * 2f / segs)
-                val rx = 0.42f
-                val ry = 0.24f
-                val p0 = Vec3(side + cos(a0) * rx, sin(a0) * ry, -0.02f)
-                val p1 = Vec3(side + cos(a1) * rx, sin(a1) * ry, -0.02f)
-                addTri(center, p0, p1, coreCol, mat)
-                addTri(center, p1, p0, outerCol, mat)
+    private fun buildNitroSlipstreamRibbonMesh() = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0.12f, emissive = 3.0f, clearCoat = 0f)
+        val headZero = Color4.fromHex(0xFFFFFF, 0.0f)
+        val coreGlow = Color4.fromHex(0xCCF7FF, 0.34f)
+        val trailBlue = Color4.fromHex(0x38BDF8, 0.14f)
+        val fadeZero = Color4.fromHex(0x0284C7, 0.0f)
+
+        val zStops = floatArrayOf(1.65f, 0.55f, -0.75f, -2.15f, -3.95f)
+        val widths = floatArrayOf(0.03f, 0.09f, 0.12f, 0.17f, 0.02f)
+        val colors = arrayOf(headZero, coreGlow, coreGlow, trailBlue, fadeZero)
+
+        // Two sleek flank ribbons + two higher mirror/shoulder wind streaks
+        for (sign in floatArrayOf(-1f, 1f)) {
+            for (tier in 0..1) {
+                val baseX = sign * (if (tier == 0) 1.06f else 0.78f)
+                val baseY = if (tier == 0) 0.12f else 0.56f
+                val outFlare = sign * (if (tier == 0) 0.14f else 0.08f)
+                val dropY = if (tier == 0) -0.05f else 0.04f
+                for (i in 0 until zStops.lastIndex) {
+                    val t0 = i.toFloat() / zStops.lastIndex.toFloat()
+                    val t1 = (i + 1).toFloat() / zStops.lastIndex.toFloat()
+                    val cx0 = baseX + outFlare * t0 * t0
+                    val cy0 = baseY + dropY * t0
+                    val cx1 = baseX + outFlare * t1 * t1
+                    val cy1 = baseY + dropY * t1
+                    val z0 = zStops[i]; val z1 = zStops[i + 1]
+                    val w0 = widths[i]; val w1 = widths[i + 1]
+                    val n = Vec3(sign, 0.3f, 0f).normalized()
+                    val a0 = Vec3(cx0, cy0 - w0, z0)
+                    val b0 = Vec3(cx0, cy0 + w0, z0)
+                    val a1 = Vec3(cx1, cy1 - w1, z1)
+                    val b1 = Vec3(cx1, cy1 + w1, z1)
+                    // Vertical-ish ribbon
+                    addVertex(a0, n, colors[i], mat); addVertex(b0, n, colors[i], mat); addVertex(b1, n, colors[i + 1], mat)
+                    addVertex(a0, n, colors[i], mat); addVertex(b1, n, colors[i + 1], mat); addVertex(a1, n, colors[i + 1], mat)
+                    // Cross-angled sheet so ribbon reads clearly from chase & side cameras alike
+                    val upN = Vec3(0f, 1f, 0f)
+                    val c0 = Vec3(cx0 - w0 * 0.9f, cy0, z0)
+                    val d0 = Vec3(cx0 + w0 * 0.9f, cy0, z0)
+                    val c1 = Vec3(cx1 - w1 * 0.9f, cy1, z1)
+                    val d1 = Vec3(cx1 + w1 * 0.9f, cy1, z1)
+                    addVertex(c0, upN, colors[i], mat); addVertex(d0, upN, colors[i], mat); addVertex(d1, upN, colors[i + 1], mat)
+                    addVertex(c0, upN, colors[i], mat); addVertex(d1, upN, colors[i + 1], mat); addVertex(c1, upN, colors[i + 1], mat)
+                }
             }
         }
     }.build()
@@ -1423,6 +1549,184 @@ class RaceRenderer(
         GLES20.glDepthMask(true)
     }
 
+    private fun buildTireSmokeQuadMesh() = MeshBuilder().apply {
+        val mat = VertexMaterial(0f, 0.2f, emissive = 1f, clearCoat = 0f)
+        val white = Color4.fromHex(0xFFFFFF, 1f)
+        val bl = Vec3(-1f, -1f, 0f)
+        val br = Vec3(1f, -1f, 0f)
+        val tr = Vec3(1f, 1f, 0f)
+        val tl = Vec3(-1f, 1f, 0f)
+        addQuadUv(bl, br, tr, tl, -1f, -1f, 1f, -1f, 1f, 1f, -1f, 1f, white, mat)
+        addQuadUv(bl, tl, tr, br, -1f, -1f, -1f, 1f, 1f, 1f, 1f, -1f, white, mat)
+    }.build()
+
+    private fun emitRearTireSmoke(
+        pos: Vec3,
+        groundY: Float,
+        yawDeg: Float,
+        wheelBase: Float,
+        trackHalfWidth: Float,
+        velX: Float,
+        velZ: Float,
+        intensity: Float
+    ) {
+        val yawRad = yawDeg * (PI.toFloat() / 180f)
+        val fwdX = sin(yawRad)
+        val fwdZ = cos(yawRad)
+        val rightX = -cos(yawRad)
+        val rightZ = sin(yawRad)
+        val rearZ = -wheelBase * 0.50f
+        for (side in -1..1 step 2) {
+            val p = tireSmokePool[tireSmokeCursor]
+            tireSmokeCursor = (tireSmokeCursor + 1) % tireSmokePool.size
+            val lat = side * trackHalfWidth * 0.96f
+            p.active = true
+            p.x = pos.x + fwdX * rearZ + rightX * lat + (nextRand01() - 0.5f) * 0.24f
+            p.y = groundY + 0.34f + nextRand01() * 0.16f
+            p.z = pos.z + fwdZ * rearZ + rightZ * lat + (nextRand01() - 0.5f) * 0.24f
+            p.vx = velX * 0.12f - fwdX * (1.2f + nextRand01() * 1.4f) + (nextRand01() - 0.5f) * 1.4f
+            p.vy = 0.75f + nextRand01() * 1.05f
+            p.vz = velZ * 0.12f - fwdZ * (1.2f + nextRand01() * 1.4f) + (nextRand01() - 0.5f) * 1.4f
+            p.size = 0.72f + intensity * 0.58f + nextRand01() * 0.28f
+            tireSmokeSeed = (tireSmokeSeed + 1.731f) % 10f
+            p.seed = tireSmokeSeed
+            p.opacity = (0.34f + intensity * 0.32f).coerceIn(0.24f, 0.68f)
+            p.maxLife = 0.62f + intensity * 0.48f + nextRand01() * 0.25f
+            p.life = p.maxLife
+        }
+    }
+
+    private fun updateTireSmoke(dt: Float) {
+        if (!physics.isCrashing) {
+            val slipAbs = abs(physics.slipAngleDeg)
+            val driftSmoke = if (physics.speedMs > 10f) ((slipAbs - 5.5f) / 20f).coerceIn(0f, 1f) else 0f
+            val brakeSmoke = if (physics.isBraking && physics.speedMs > 14f) ((physics.speedMs - 14f) / 26f).coerceIn(0f, 0.72f) else 0f
+            val oilSmoke = if (physics.oilSlipTimer > 0f && physics.speedMs > 5f) 0.78f else 0f
+            val playerIntensity = maxOf(driftSmoke, maxOf(brakeSmoke, oilSmoke))
+            if (playerIntensity > 0.08f) {
+                tireSmokeAccum += dt * (11f + playerIntensity * 24f)
+                while (tireSmokeAccum >= 1f) {
+                    tireSmokeAccum -= 1f
+                    emitRearTireSmoke(
+                        pos = physics.renderPosition,
+                        groundY = physics.renderGroundY,
+                        yawDeg = physics.renderYawDeg,
+                        wheelBase = physics.playerCarId.wheelBase,
+                        trackHalfWidth = physics.playerCarId.trackHalfWidth,
+                        velX = physics.velX,
+                        velZ = physics.velZ,
+                        intensity = playerIntensity
+                    )
+                }
+            } else {
+                tireSmokeAccum = 0f
+            }
+
+            // Nearby AI rivals also kick up white tire smoke when hard braking or sliding on oil/spin!
+            for (i in physics.rivals.indices) {
+                val r = physics.rivals[i]
+                if (r.respawnTimer > 0f || r.speedMs < 10f) continue
+                val dx = r.position.x - physics.position.x
+                val dz = r.position.z - physics.position.z
+                if (dx * dx + dz * dz > 110f * 110f) continue
+                val rInt = when {
+                    r.oilSlipTimer > 0f || r.spinTimer > 0f -> 0.72f
+                    r.isBraking -> 0.42f
+                    abs(r.steerVisualDeg) > 13f && r.speedMs > 28f -> 0.36f
+                    else -> 0f
+                }
+                if (rInt > 0.1f && nextRand01() < dt * (7f + rInt * 14f)) {
+                    emitRearTireSmoke(
+                        pos = r.position,
+                        groundY = r.groundY,
+                        yawDeg = r.yawDeg,
+                        wheelBase = r.carId.wheelBase,
+                        trackHalfWidth = r.carId.trackHalfWidth,
+                        velX = r.velX,
+                        velZ = r.velZ,
+                        intensity = rInt
+                    )
+                }
+            }
+        }
+
+        for (p in tireSmokePool) {
+            if (!p.active) continue
+            p.life -= dt
+            if (p.life <= 0f) {
+                p.active = false
+                continue
+            }
+            val drag = kotlin.math.exp((-dt * 2.2f).toDouble()).toFloat()
+            p.vx *= drag
+            p.vz *= drag
+            p.vy *= kotlin.math.exp((-dt * 0.9f).toDouble()).toFloat()
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.z += p.vz * dt
+        }
+    }
+
+    private fun drawTireSmoke(targetVp: FloatArray, eye: Vec3, look: Vec3) {
+        val quad = tireSmokeQuadBuffer ?: return
+        var anyActive = false
+        for (p in tireSmokePool) {
+            if (p.active) {
+                anyActive = true
+                break
+            }
+        }
+        if (!anyActive) return
+
+        var fx = look.x - eye.x
+        var fy = look.y - eye.y
+        var fz = look.z - eye.z
+        val fLen = sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(0.0001f)
+        fx /= fLen; fy /= fLen; fz /= fLen
+
+        var rx = -fz
+        var rz = fx
+        val rLen = sqrt(rx * rx + rz * rz).coerceAtLeast(0.0001f)
+        rx /= rLen; rz /= rLen
+
+        val ux = -rz * fy
+        val uy = rz * fx - rx * fz
+        val uz = rx * fy
+
+        GLES20.glDepthMask(false)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 1f)
+        if (shader.uVfxColor >= 0) GLES20.glUniform4f(shader.uVfxColor, 0.96f, 0.93f, 0.89f, 0.72f)
+        if (shader.uVfxColor2 >= 0) GLES20.glUniform4f(shader.uVfxColor2, 0.56f, 0.53f, 0.52f, 0.65f)
+
+        for (p in tireSmokePool) {
+            if (!p.active) continue
+            val t = (p.life / p.maxLife).coerceIn(0f, 1f)
+            val age = 1f - t
+            val sc = p.size * (0.95f + age * 2.15f)
+            val fade = (if (age < 0.14f) age / 0.14f else 1f) * t * t.let { sqrt(it) }
+            val alpha = p.opacity * fade
+            if (alpha < 0.01f) continue
+
+            if (shader.uVfxParams >= 0) GLES20.glUniform4f(shader.uVfxParams, age, p.seed, alpha, 0f)
+            modelMatrix[0] = rx * sc; modelMatrix[1] = 0f;      modelMatrix[2] = rz * sc; modelMatrix[3] = 0f
+            modelMatrix[4] = ux * sc; modelMatrix[5] = uy * sc; modelMatrix[6] = uz * sc; modelMatrix[7] = 0f
+            modelMatrix[8] = -fx;     modelMatrix[9] = -fy;     modelMatrix[10] = -fz;    modelMatrix[11] = 0f
+            modelMatrix[12] = p.x;    modelMatrix[13] = p.y;    modelMatrix[14] = p.z;    modelMatrix[15] = 1f
+            Matrix.multiplyMM(mvpMatrix, 0, targetVp, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
+            GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0)
+            normalMatrix[0] = modelMatrix[0]; normalMatrix[1] = modelMatrix[1]; normalMatrix[2] = modelMatrix[2]
+            normalMatrix[3] = modelMatrix[4]; normalMatrix[4] = modelMatrix[5]; normalMatrix[5] = modelMatrix[6]
+            normalMatrix[6] = modelMatrix[8]; normalMatrix[7] = modelMatrix[9]; normalMatrix[8] = modelMatrix[10]
+            GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+            quad.draw(shader)
+        }
+
+        if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 0f)
+        GLES20.glDepthMask(true)
+    }
+
     private fun drawCornerScratches(carId: ShowroomCarId) {
         val buf = scratchDecalBuffer ?: return
         val cw = carId.trackHalfWidth + 0.045f
@@ -1463,11 +1767,12 @@ class RaceRenderer(
         GLES20.glUniform4f(shader.uFillColor, fill.r, fill.g, fill.b, 0.58f)
         GLES20.glUniform4f(shader.uRimColor, rim.r, rim.g, rim.b, 1.24f)
         GLES20.glUniform3f(shader.uFogColor, fog.r, fog.g, fog.b)
-        GLES20.glUniform1f(shader.uFogDensity, 0.00148f)
+        GLES20.glUniform1f(shader.uFogDensity, 0.00215f)
         GLES20.glUniform1f(shader.uAmbientStrength, 0.26f)
         GLES20.glUniform1f(shader.uReflectionPass, 0f)
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
+        if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 0f)
         val speedNorm = (physics.speedMs / 92f).coerceIn(0f, 1.35f)
         val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
         val carPos = physics.renderPosition
@@ -1476,9 +1781,42 @@ class RaceRenderer(
         if (shader.uSpeed >= 0) GLES20.glUniform1f(shader.uSpeed, physics.speedMs)
         if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 0f)
         if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, 0f)
-        GLES20.glUniform2f(shader.uCarForward, sin(yawRad), cos(yawRad))
+        val fx = sin(yawRad)
+        val fz = cos(yawRad)
+        GLES20.glUniform2f(shader.uCarForward, fx, fz)
         GLES20.glUniform1f(shader.uTime, elapsedTime)
-        GLES20.glUniform1f(shader.uRevIntensity, if (physics.nitroActive) 0.9f else 0f)
+        val nitroOn = physics.nitroActive && !physics.isCrashing
+        GLES20.glUniform1f(shader.uRevIntensity, if (nitroOn) 0.9f else 0f)
+        if (shader.uNitroActive >= 0) GLES20.glUniform1f(shader.uNitroActive, if (nitroOn) 1f else 0f)
+
+        // Real physical taillight spill uniforms for player (slot 0) + 3 AI rivals (slots 1..3)
+        val pStrength = if (physics.isBraking && !physics.isCrashing) 1.0f else 0.16f
+        if (shader.uBrakePos0 >= 0) GLES20.glUniform4f(shader.uBrakePos0, carPos.x, carPos.y, carPos.z, pStrength)
+        if (shader.uBrakeFwd0 >= 0) GLES20.glUniform2f(shader.uBrakeFwd0, fx, fz)
+        val r0 = physics.rivals.getOrNull(0)
+        if (r0 != null) {
+            val ry0 = r0.yawDeg * (PI.toFloat() / 180f)
+            if (shader.uBrakePos1 >= 0) GLES20.glUniform4f(shader.uBrakePos1, r0.position.x, r0.position.y, r0.position.z, if (r0.isBraking) 1.0f else 0.14f)
+            if (shader.uBrakeFwd1 >= 0) GLES20.glUniform2f(shader.uBrakeFwd1, sin(ry0), cos(ry0))
+        } else if (shader.uBrakePos1 >= 0) {
+            GLES20.glUniform4f(shader.uBrakePos1, 0f, -999f, 0f, 0f)
+        }
+        val r1 = physics.rivals.getOrNull(1)
+        if (r1 != null) {
+            val ry1 = r1.yawDeg * (PI.toFloat() / 180f)
+            if (shader.uBrakePos2 >= 0) GLES20.glUniform4f(shader.uBrakePos2, r1.position.x, r1.position.y, r1.position.z, if (r1.isBraking) 1.0f else 0.14f)
+            if (shader.uBrakeFwd2 >= 0) GLES20.glUniform2f(shader.uBrakeFwd2, sin(ry1), cos(ry1))
+        } else if (shader.uBrakePos2 >= 0) {
+            GLES20.glUniform4f(shader.uBrakePos2, 0f, -999f, 0f, 0f)
+        }
+        val r2 = physics.rivals.getOrNull(2)
+        if (r2 != null) {
+            val ry2 = r2.yawDeg * (PI.toFloat() / 180f)
+            if (shader.uBrakePos3 >= 0) GLES20.glUniform4f(shader.uBrakePos3, r2.position.x, r2.position.y, r2.position.z, if (r2.isBraking) 1.0f else 0.14f)
+            if (shader.uBrakeFwd3 >= 0) GLES20.glUniform2f(shader.uBrakeFwd3, sin(ry2), cos(ry2))
+        } else if (shader.uBrakePos3 >= 0) {
+            GLES20.glUniform4f(shader.uBrakePos3, 0f, -999f, 0f, 0f)
+        }
     }
 
     private fun uploadMatrices(model: FloatArray) {
@@ -1500,8 +1838,8 @@ class RaceRenderer(
     }
 
     companion object {
-        private const val CHUNK_LOAD_RADIUS_SQ = 460f * 460f
-        private const val CHUNK_UNLOAD_RADIUS_SQ = 650f * 650f
+        private const val CHUNK_LOAD_RADIUS_SQ = 340f * 340f
+        private const val CHUNK_UNLOAD_RADIUS_SQ = 480f * 480f
         private const val GL_KEEP_VAL = GLES20.GL_KEEP
         const val MIRROR_LEFT_FRAC = 0.340f
         const val MIRROR_WIDTH_FRAC = 0.320f

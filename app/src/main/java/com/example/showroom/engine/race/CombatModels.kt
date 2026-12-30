@@ -49,7 +49,7 @@ class ActiveHazard(
     var lobDuration: Float = 0f,
     var isForwardShot: Boolean = false,
     var travelDist: Float = 0f,
-    var maxTravelDist: Float = 50f,
+    var maxTravelDist: Float = 150f,
     var velX: Float = 0f,
     var velZ: Float = 0f,
     var armTimer: Float = 0.35f,
@@ -74,6 +74,9 @@ class ActiveProjectile(
     var progress: Float,
     var lateralOffset: Float,
     var speedMs: Float,
+    var maxSpeedMs: Float = speedMs,
+    var accelMs2: Float = 0f,
+    var ageSec: Float = 0f,
     var lifeTimer: Float,
     var active: Boolean = true
 )
