@@ -30,7 +30,7 @@ class CombatEffects3D(playerPaintHex: Long) {
     private val normalMatrix = FloatArray(9)
 
     private var pickupRingBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
-    private var pickupPodBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupIconBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupBeaconBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupGlowBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var mineBodyBuffer: GlMeshBuffer? = null
@@ -54,49 +54,70 @@ class CombatEffects3D(playerPaintHex: Long) {
 
     private val paintColor = Color4.fromHex(playerPaintHex)
 
-    fun initGl() {
-        val rings = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
-        val pods = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
-        val beacons = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
-        val glows = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
-        for (type in PowerUpType.entries) {
-            val col = Color4.fromHex(type.colorHex)
-            rings[type] = GlMeshBuffer(buildHaloRingMesh(radius = 1.72f, tube = 0.13f, segments = 22, color = col.withAlpha(0.88f), emissive = 2.3f))
-            pods[type] = GlMeshBuffer(buildOctaDiamondMesh(radius = 0.72f, height = 1.12f, color = col.withAlpha(0.98f), emissive = 2.6f))
-            beacons[type] = GlMeshBuffer(buildBeaconColumnMesh(radius = 0.62f, height = 4.6f, color = col))
-            glows[type] = GlMeshBuffer(buildRoadGlowDiscMesh(radius = 2.5f, color = col))
+    fun initGl(enableCombatAssets: Boolean = true) {
+        if (enableCombatAssets) {
+            val rings = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            val icons = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            val beacons = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            val glows = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            for (type in PowerUpType.entries) {
+                val col = Color4.fromHex(type.colorHex)
+                rings[type] = GlMeshBuffer(buildHaloRingMesh(radius = 1.65f, tube = 0.11f, segments = 22, color = col.withAlpha(0.85f), emissive = 2.2f))
+                icons[type] = GlMeshBuffer(buildPowerUpIconPanelMesh(type, col))
+                beacons[type] = GlMeshBuffer(buildBeaconColumnMesh(radius = 0.48f, height = 3.8f, color = col))
+                glows[type] = GlMeshBuffer(buildRoadGlowDiscMesh(radius = 2.45f, color = col))
+            }
+            pickupRingBuffers = rings
+            pickupIconBuffers = icons
+            pickupBeaconBuffers = beacons
+            pickupGlowBuffers = glows
+
+            mineBodyBuffer = GlMeshBuffer(buildMineBodyMesh())
+            mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.16f, latSteps = 6, lonSteps = 10, color = Color4.fromHex(0xFF2200, 0.96f), emissive = 2.8f))
+            oilSlickBuffer = GlMeshBuffer(buildOilSlickMesh())
+            boltCoreBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.36f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFFE6EE, 0.98f), emissive = 3.0f))
+            boltAuraBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.68f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFF2E63, 0.50f), emissive = 2.4f))
+            bulletTracerBuffer = GlMeshBuffer(buildBulletTracerMesh())
+
+            // Signature semi-transparent purple SHELLSHOCK sphere + bright neon equator rings
+            shellshockSphereBuffer = GlMeshBuffer(
+                buildSphereMesh(radius = 1.0f, latSteps = 12, lonSteps = 20, color = Color4.fromHex(0xA855F7, 0.30f), emissive = 1.9f)
+            )
+            shellshockRingBuffer = GlMeshBuffer(
+                buildHaloRingMesh(radius = 1.0f, tube = 0.042f, segments = 28, color = Color4.fromHex(0xE9D5FF, 0.72f), emissive = 2.5f)
+            )
+
+            repairRingBuffer = GlMeshBuffer(
+                buildHaloRingMesh(radius = 2.4f, tube = 0.12f, segments = 24, color = Color4.fromHex(0x22C55E, 0.78f), emissive = 2.4f)
+            )
+            lockDiamondBuffer = GlMeshBuffer(
+                buildHaloRingMesh(radius = 1.15f, tube = 0.10f, segments = 4, color = Color4.fromHex(0xFACC15, 0.92f), emissive = 2.8f)
+            )
+            expCyanBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x22D3EE, 0.62f), emissive = 2.6f))
+            expPurpleBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xC084FC, 0.62f), emissive = 2.5f))
+            expGreenBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x4ADE80, 0.56f), emissive = 2.3f))
+        } else {
+            pickupRingBuffers = emptyMap()
+            pickupIconBuffers = emptyMap()
+            pickupBeaconBuffers = emptyMap()
+            pickupGlowBuffers = emptyMap()
+            mineBodyBuffer = null
+            mineBeaconBuffer = null
+            oilSlickBuffer = null
+            boltCoreBuffer = null
+            boltAuraBuffer = null
+            bulletTracerBuffer = null
+            shellshockSphereBuffer = null
+            shellshockRingBuffer = null
+            repairRingBuffer = null
+            lockDiamondBuffer = null
+            expCyanBuffer = null
+            expPurpleBuffer = null
+            expGreenBuffer = null
         }
-        pickupRingBuffers = rings
-        pickupPodBuffers = pods
-        pickupBeaconBuffers = beacons
-        pickupGlowBuffers = glows
 
-        mineBodyBuffer = GlMeshBuffer(buildMineBodyMesh())
-        mineBeaconBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.16f, latSteps = 6, lonSteps = 10, color = Color4.fromHex(0xFF2200, 0.96f), emissive = 2.8f))
-        oilSlickBuffer = GlMeshBuffer(buildOilSlickMesh())
-        boltCoreBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.36f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFFE6EE, 0.98f), emissive = 3.0f))
-        boltAuraBuffer = GlMeshBuffer(buildSphereMesh(radius = 0.68f, latSteps = 7, lonSteps = 12, color = Color4.fromHex(0xFF2E63, 0.50f), emissive = 2.4f))
-        bulletTracerBuffer = GlMeshBuffer(buildBulletTracerMesh())
-
-        // Signature semi-transparent purple SHELLSHOCK sphere + bright neon equator rings
-        shellshockSphereBuffer = GlMeshBuffer(
-            buildSphereMesh(radius = 1.0f, latSteps = 12, lonSteps = 20, color = Color4.fromHex(0xA855F7, 0.30f), emissive = 1.9f)
-        )
-        shellshockRingBuffer = GlMeshBuffer(
-            buildHaloRingMesh(radius = 1.0f, tube = 0.042f, segments = 28, color = Color4.fromHex(0xE9D5FF, 0.72f), emissive = 2.5f)
-        )
-
-        repairRingBuffer = GlMeshBuffer(
-            buildHaloRingMesh(radius = 2.4f, tube = 0.12f, segments = 24, color = Color4.fromHex(0x22C55E, 0.78f), emissive = 2.4f)
-        )
-        lockDiamondBuffer = GlMeshBuffer(
-            buildHaloRingMesh(radius = 1.15f, tube = 0.10f, segments = 4, color = Color4.fromHex(0xFACC15, 0.92f), emissive = 2.8f)
-        )
-
+        // Crash VFX buffers are always initialized (used by realistic collisions in all modes!)
         expFireBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xFF6B1A, 0.68f), emissive = 2.6f))
-        expCyanBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x22D3EE, 0.62f), emissive = 2.6f))
-        expPurpleBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0xC084FC, 0.62f), emissive = 2.5f))
-        expGreenBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 8, lonSteps = 12, color = Color4.fromHex(0x4ADE80, 0.56f), emissive = 2.3f))
         expFlashBuffer = GlMeshBuffer(buildSphereMesh(radius = 1.0f, latSteps = 7, lonSteps = 10, color = Color4.fromHex(0xFFF6D6, 0.76f), emissive = 3.2f))
 
         debrisBuffers = arrayOf(
@@ -112,7 +133,7 @@ class CombatEffects3D(playerPaintHex: Long) {
 
     fun releaseReferences() {
         pickupRingBuffers = emptyMap()
-        pickupPodBuffers = emptyMap()
+        pickupIconBuffers = emptyMap()
         pickupBeaconBuffers = emptyMap()
         pickupGlowBuffers = emptyMap()
         mineBodyBuffer = null
@@ -195,19 +216,22 @@ class CombatEffects3D(playerPaintHex: Long) {
                 }
             }
 
-            // 2b. Track pickup pods, pulsing road halo rings & tall translucent beacons
+            // 2b. Track pickup holographic ICON panels (billboarded to camera — NO orbs!)
             for (p in combat.pickups) {
                 if (p.respawnTimer > 0f) continue
                 if (!isWithinRange(p.position, camPos, 320f)) continue
                 val ringBuf = pickupRingBuffers[p.type] ?: continue
-                val podBuf = pickupPodBuffers[p.type] ?: continue
+                val iconBuf = pickupIconBuffers[p.type] ?: continue
                 val beaconBuf = pickupBeaconBuffers[p.type]
                 val glowBuf = pickupGlowBuffers[p.type]
-                val bob = sin(elapsedTime * 3.8f + p.id * 1.1f) * 0.20f
-                val spin = (elapsedTime * 110f + p.id * 37f) % 360f
-                val ringScale = 0.90f + 0.14f * sin(elapsedTime * 5.2f + p.id)
+                val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.14f
+                val pulse = 0.94f + 0.09f * sin(elapsedTime * 5.0f + p.id)
+                val ringScale = 0.90f + 0.12f * sin(elapsedTime * 4.8f + p.id)
+                val faceYawDeg = Math.toDegrees(
+                    atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
+                ).toFloat()
 
-                // Soft colored light reflection pool on asphalt beneath orb (Blur vibe!)
+                // Soft colored light reflection pool on asphalt beneath the icon card
                 if (glowBuf != null) {
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.98f, p.position.z)
@@ -215,29 +239,28 @@ class CombatEffects3D(playerPaintHex: Long) {
                     glowBuf.draw(shader)
                 }
 
-                // Halo on road plane
+                // Crisp halo ring on road plane
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.95f, p.position.z)
                 Matrix.scaleM(modelMatrix, 0, ringScale, 1f, ringScale)
                 upload(shader, vpMatrix)
                 ringBuf.draw(shader)
 
-                // Soft vertical light beacon so every lane orb reads from far down the straight
+                // Subtle vertical light beacon so every lane icon reads cleanly from far away
                 if (beaconBuf != null) {
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.95f, p.position.z)
-                    Matrix.rotateM(modelMatrix, 0, -spin * 0.45f, 0f, 1f, 0f)
                     upload(shader, vpMatrix)
                     beaconBuf.draw(shader)
                 }
 
-                // Floating rotating diamond power-up orb
+                // Camera-facing glowing holographic ICON panel
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y + 0.15f + bob, p.position.z)
-                Matrix.rotateM(modelMatrix, 0, spin, 0f, 1f, 0f)
-                Matrix.rotateM(modelMatrix, 0, 14f, 1f, 0f, 0f)
+                Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y + 0.30f + bob, p.position.z)
+                Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
+                Matrix.scaleM(modelMatrix, 0, pulse, pulse, 1f)
                 upload(shader, vpMatrix)
-                podBuf.draw(shader)
+                iconBuf.draw(shader)
             }
 
             // 2c. Pulsing mine warning beacons
@@ -410,21 +433,116 @@ class CombatEffects3D(playerPaintHex: Long) {
 
     // --- Procedural Mesh Builders ---
 
-    private fun buildOctaDiamondMesh(radius: Float, height: Float, color: Color4, emissive: Float) = MeshBuilder().apply {
-        val mat = VertexMaterial(0.2f, 0.15f, emissive = emissive, clearCoat = 0.8f)
-        val top = Vec3(0f, height * 0.65f, 0f)
-        val bot = Vec3(0f, -height * 0.65f, 0f)
-        val bright = color.brighten(1.35f)
-        val ring = List(6) { i ->
-            val a = i * (PI.toFloat() * 2f / 6f)
-            Vec3(cos(a) * radius, 0f, sin(a) * radius)
+    private fun buildPowerUpIconPanelMesh(type: PowerUpType, color: Color4) = MeshBuilder().apply {
+        val backingMat = VertexMaterial(0f, 0.15f, emissive = 1.65f, clearCoat = 0.2f)
+        val frameMat = VertexMaterial(0f, 0.10f, emissive = 2.85f, clearCoat = 0f)
+        val glyphMat = VertexMaterial(0f, 0.10f, emissive = 3.25f, clearCoat = 0f)
+        val white = Color4.fromHex(0xFFFFFF, 0.98f)
+        val frameCol = color.brighten(1.35f).withAlpha(0.95f)
+        val bgCol = color.withAlpha(0.30f)
+
+        val hs = 0.72f
+        val cut = 0.18f
+        // Octagonal rounded-bevel translucent glass backing card (double-sided)
+        val cardCenter = Vec3(0f, 0f, 0f)
+        val outer = listOf(
+            Vec3(-hs + cut, hs, 0f),
+            Vec3(hs - cut, hs, 0f),
+            Vec3(hs, hs - cut, 0f),
+            Vec3(hs, -hs + cut, 0f),
+            Vec3(hs - cut, -hs, 0f),
+            Vec3(-hs + cut, -hs, 0f),
+            Vec3(-hs, -hs + cut, 0f),
+            Vec3(-hs, hs - cut, 0f)
+        )
+        for (i in outer.indices) {
+            val j = (i + 1) % outer.size
+            addTri(cardCenter, outer[i], outer[j], bgCol, backingMat)
+            addTri(cardCenter, outer[j], outer[i], bgCol, backingMat)
+            // Crisp neon glowing outer frame border
+            addStrut(outer[i], outer[j], radius = 0.052f, sides = 4, color = frameCol, material = frameMat)
         }
-        for (i in 0 until 6) {
-            val j = (i + 1) % 6
-            addTri(top, ring[j], ring[i], if (i % 2 == 0) bright else color, mat)
-            addTri(bot, ring[i], ring[j], color, mat)
+
+        // Bold front-and-back white/neon icon glyph so every track pickup is instantly recognizable!
+        val zOffsets = floatArrayOf(0.055f, -0.055f)
+        for (zf in zOffsets) {
+            when (type) {
+                PowerUpType.NITRO -> {
+                    // Iconic Blur double upward chevron / nitro boost arrows
+                    addStrut(Vec3(-0.34f, -0.26f, zf), Vec3(0f, 0.12f, zf), 0.068f, 4, white, glyphMat)
+                    addStrut(Vec3(0f, 0.12f, zf), Vec3(0.34f, -0.26f, zf), 0.068f, 4, white, glyphMat)
+                    addStrut(Vec3(-0.28f, 0.04f, zf), Vec3(0f, 0.38f, zf), 0.062f, 4, white, glyphMat)
+                    addStrut(Vec3(0f, 0.38f, zf), Vec3(0.28f, 0.04f, zf), 0.062f, 4, white, glyphMat)
+                    addStrut(Vec3(-0.26f, -0.34f, zf), Vec3(0.26f, -0.34f, zf), 0.045f, 4, frameCol, frameMat)
+                }
+                PowerUpType.MINE -> {
+                    // Spiked radial naval/road mine icon
+                    for (i in 0 until 8) {
+                        val a = i * (PI.toFloat() / 4f)
+                        addStrut(
+                            Vec3(cos(a) * 0.14f, sin(a) * 0.14f, zf),
+                            Vec3(cos(a) * 0.44f, sin(a) * 0.44f, zf),
+                            0.048f, 4, white, glyphMat
+                        )
+                    }
+                    addPolygonDisc(Vec3(0f, 0f, zf), 0.25f, 10, white, glyphMat)
+                }
+                PowerUpType.OIL_SLICK -> {
+                    // Bold droplet silhouette
+                    addTri(Vec3(0f, 0.46f, zf), Vec3(-0.30f, -0.02f, zf), Vec3(0.30f, -0.02f, zf), white, glyphMat)
+                    addTri(Vec3(0f, 0.46f, zf), Vec3(0.30f, -0.02f, zf), Vec3(-0.30f, -0.02f, zf), white, glyphMat)
+                    addPolygonDisc(Vec3(0f, -0.10f, zf), 0.30f, 10, white, glyphMat)
+                }
+                PowerUpType.ENERGY_BOLT -> {
+                    // Aggressive zig-zag lightning bolt
+                    addStrut(Vec3(0.14f, 0.46f, zf), Vec3(-0.22f, 0.02f, zf), 0.072f, 4, white, glyphMat)
+                    addStrut(Vec3(-0.22f, 0.02f, zf), Vec3(0.16f, 0.02f, zf), 0.068f, 4, white, glyphMat)
+                    addStrut(Vec3(0.16f, 0.02f, zf), Vec3(-0.18f, -0.46f, zf), 0.072f, 4, white, glyphMat)
+                }
+                PowerUpType.REPAIR -> {
+                    // Crisp medical/repair cross
+                    addStrut(Vec3(0f, -0.40f, zf), Vec3(0f, 0.40f, zf), 0.125f, 4, white, glyphMat)
+                    addStrut(Vec3(-0.40f, 0f, zf), Vec3(0.40f, 0f, zf), 0.125f, 4, white, glyphMat)
+                }
+                PowerUpType.MACHINE_GUN -> {
+                    // Triple vertical rounds
+                    for (bx in floatArrayOf(-0.28f, 0f, 0.28f)) {
+                        addStrut(Vec3(bx, -0.34f, zf), Vec3(bx, 0.18f, zf), 0.075f, 5, white, glyphMat)
+                        addStrut(Vec3(bx, 0.18f, zf), Vec3(bx, 0.38f, zf), 0.045f, 4, frameCol, frameMat)
+                    }
+                }
+                PowerUpType.SHELLSHOCK -> {
+                    // Concentric sonic rings + bright core
+                    addFlatRing(Vec3(0f, 0f, zf), 0.38f, 0.46f, 14, white, glyphMat)
+                    addFlatRing(Vec3(0f, 0f, zf), 0.21f, 0.28f, 12, Color4.fromHex(0xE9D5FF, 0.96f), frameMat)
+                    addPolygonDisc(Vec3(0f, 0f, zf), 0.11f, 8, white, glyphMat)
+                }
+            }
         }
     }.build()
+
+    private fun MeshBuilder.addPolygonDisc(center: Vec3, radius: Float, sides: Int, color: Color4, mat: VertexMaterial) {
+        for (i in 0 until sides) {
+            val a0 = i * (PI.toFloat() * 2f / sides)
+            val a1 = (i + 1) * (PI.toFloat() * 2f / sides)
+            val p0 = Vec3(center.x + cos(a0) * radius, center.y + sin(a0) * radius, center.z)
+            val p1 = Vec3(center.x + cos(a1) * radius, center.y + sin(a1) * radius, center.z)
+            addTri(center, p0, p1, color, mat)
+            addTri(center, p1, p0, color, mat)
+        }
+    }
+
+    private fun MeshBuilder.addFlatRing(center: Vec3, innerR: Float, outerR: Float, sides: Int, color: Color4, mat: VertexMaterial) {
+        for (i in 0 until sides) {
+            val a0 = i * (PI.toFloat() * 2f / sides)
+            val a1 = (i + 1) * (PI.toFloat() * 2f / sides)
+            val p0 = Vec3(center.x + cos(a0) * innerR, center.y + sin(a0) * innerR, center.z)
+            val p1 = Vec3(center.x + cos(a0) * outerR, center.y + sin(a0) * outerR, center.z)
+            val p2 = Vec3(center.x + cos(a1) * outerR, center.y + sin(a1) * outerR, center.z)
+            val p3 = Vec3(center.x + cos(a1) * innerR, center.y + sin(a1) * innerR, center.z)
+            addDoubleSidedQuad(p0, p1, p2, p3, color, mat)
+        }
+    }
 
     private fun buildBeaconColumnMesh(radius: Float, height: Float, color: Color4) = MeshBuilder().apply {
         val mat = VertexMaterial(0f, 0.1f, emissive = 2.1f, clearCoat = 0f)

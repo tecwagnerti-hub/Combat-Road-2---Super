@@ -2,6 +2,7 @@ package com.example.showroom.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -92,11 +93,37 @@ fun ShowroomScreen(
 
     var viewportReady by remember { mutableStateOf(false) }
     var sheetCarId by remember { mutableStateOf<ShowroomCarId?>(null) }
+    var garageLoading by remember { mutableStateOf(true) }
+    var garageLoadSituation by remember { mutableStateOf(LoadingSituation.GARAGE_STARTUP) }
+    var garageLoadProgress by remember { mutableStateOf(0.25f) }
+    var garageLoadStage by remember { mutableStateOf("PREPARANDO ESTÚDIO...") }
 
     // Wait one rendered Compose frame before starting GLThread & mesh warmup so VRI finishes SurfaceSyncGroup fast
     LaunchedEffect(Unit) {
         withFrameNanos { }
         viewportReady = true
+        garageLoadProgress = 0.72f
+        garageLoadStage = "CARREGANDO SHOWROOM..."
+        delay(420L)
+        garageLoadProgress = 1.0f
+        garageLoadStage = "PRONTO!"
+        delay(180L)
+        garageLoading = false
+    }
+
+    LaunchedEffect(garageLoading) {
+        if (garageLoading && garageLoadSituation == LoadingSituation.EXIT_TO_GARAGE) {
+            garageLoadProgress = 0.30f
+            garageLoadStage = "ENCERRANDO CORRIDA..."
+            delay(280L)
+            garageLoadProgress = 0.76f
+            garageLoadStage = "CARREGANDO GARAGEM..."
+            delay(320L)
+            garageLoadProgress = 1.0f
+            garageLoadStage = "PRONTO!"
+            delay(160L)
+            garageLoading = false
+        }
     }
 
     // Login silencioso não-bloqueante após o primeiro frame estabilizar
@@ -114,7 +141,13 @@ fun ShowroomScreen(
             totalLaps = uiState.selectedTrack.laps,
             raceMode = uiState.selectedRaceMode,
             onActiveRaceViewChanged = onActiveRaceViewChanged,
-            onExitToGarage = { vm.navigateBackToHome() }
+            onExitToGarage = {
+                garageLoadSituation = LoadingSituation.EXIT_TO_GARAGE
+                garageLoadProgress = 0.22f
+                garageLoadStage = "LIBERANDO PISTA..."
+                garageLoading = true
+                vm.navigateBackToHome()
+            }
         )
         return
     }
@@ -404,6 +437,19 @@ fun ShowroomScreen(
                     style = MaterialTheme.typography.labelMedium
                 )
             }
+        }
+
+        // 8. Cinematic Garage Startup / Post-Race Return Transition Overlay
+        AnimatedVisibility(
+            visible = garageLoading,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            LoadingTransitionScreen(
+                situation = garageLoadSituation,
+                progress = garageLoadProgress,
+                stageLabel = garageLoadStage
+            )
         }
     }
 }

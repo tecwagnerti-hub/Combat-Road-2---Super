@@ -156,9 +156,9 @@ fun BlurPowerUpBag(
             .testTag("combat_powerup_bag"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Subtle directional swipe hint or selected power-up label floating right above bumper tiles
+        // Show directional arrow or lock badge ONLY transiently when dragging/locked (zero idle clutter like Blur!)
         AnimatedVisibility(
-            visible = selectedSlot != null,
+            visible = selectedSlot != null && (dragDirection != 0 || (selectedSlot.type == PowerUpType.MACHINE_GUN && lockedRivalDistM > 0)),
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -166,36 +166,34 @@ fun BlurPowerUpBag(
             val txt = when {
                 dragDirection > 0 -> "▲ ${stringResource(R.string.label_fire_forward)}"
                 dragDirection < 0 -> "▼ ${stringResource(R.string.label_fire_back)}"
-                selectedSlot?.type == PowerUpType.MACHINE_GUN && lockedRivalDistM > 0 ->
-                    "${selectedSlot.type.shortLabel} • ${lockedRivalDistM}m"
-                else -> selectedSlot?.type?.shortLabel ?: ""
+                else -> "${lockedRivalDistM}m"
             }
             Text(
                 text = txt,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.1.sp,
+                    letterSpacing = 1.sp,
                     shadow = Shadow(color = Color.Black, offset = Offset(0f, 1.5f), blurRadius = 6f)
                 ),
                 color = if (dragDirection != 0) Color.White else accent,
-                modifier = Modifier.padding(bottom = 2.dp)
+                modifier = Modifier.padding(bottom = 1.dp)
             )
         }
 
-        // Box layers the soft neon bumper underglow reflection right underneath the 3 glass tiles
+        // Box layers the vivid neon bumper ground pool right beneath the 3 glass holo-tiles
         Box(contentAlignment = Alignment.Center) {
             if (glowColor != null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .width(126.dp)
-                        .height(32.dp)
+                        .width(120.dp)
+                        .height(34.dp)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    glowColor.copy(alpha = 0.42f),
-                                    glowColor.copy(alpha = 0.14f),
+                                    glowColor.copy(alpha = 0.56f),
+                                    glowColor.copy(alpha = 0.18f),
                                     Color.Transparent
                                 )
                             )
@@ -203,9 +201,9 @@ fun BlurPowerUpBag(
                 )
             }
 
-            // 3 Frameless holographic rounded-bevel tiles straight out of Blur!
+            // 3 Frameless translucent rounded-square holo-tiles hugging the lower rear bumper
             Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 safeSlots.forEachIndexed { idx, slot ->
@@ -213,38 +211,38 @@ fun BlurPowerUpBag(
                     val hasItem = slot != null
                     val slotColor = slot?.let { Color(it.type.colorHex) } ?: TelemetryWhite
                     val tileW = when {
-                        isSelected && hasItem -> 50.dp
-                        hasItem -> 38.dp
-                        isSelected -> 38.dp
-                        else -> 34.dp
+                        isSelected && hasItem -> 48.dp
+                        hasItem -> 36.dp
+                        isSelected -> 35.dp
+                        else -> 32.dp
                     }
                     val tileH = when {
-                        isSelected && hasItem -> 46.dp
-                        hasItem -> 35.dp
-                        isSelected -> 35.dp
-                        else -> 31.dp
+                        isSelected && hasItem -> 44.dp
+                        hasItem -> 33.dp
+                        isSelected -> 32.dp
+                        else -> 29.dp
                     }
-                    val tileShape = RoundedCornerShape(if (isSelected) 11.dp else 8.dp)
+                    val tileShape = RoundedCornerShape(if (isSelected) 9.dp else 7.dp)
 
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(width = 54.dp, height = 50.dp)
+                            .size(width = 50.dp, height = 48.dp)
                             .pointerInput(idx) {
                                 detectTapGestures(onTap = { onSelectSlot(idx) })
                             }
                             .testTag("powerup_slot_$idx"),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Outer soft holographic bloom behind selected glowing tile
+                        // Outer holographic bloom behind selected glowing tile
                         if (isSelected && hasItem) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = 56.dp, height = 52.dp)
+                                    .size(width = 54.dp, height = 50.dp)
                                     .background(
                                         Brush.radialGradient(
                                             colors = listOf(
-                                                slotColor.copy(alpha = 0.52f),
+                                                slotColor.copy(alpha = 0.65f),
                                                 slotColor.copy(alpha = 0.0f)
                                             )
                                         )

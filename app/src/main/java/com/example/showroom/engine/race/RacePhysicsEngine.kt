@@ -672,15 +672,16 @@ class RacePhysicsEngine(
         }
         isBraking = brakeInput > 0.12f
 
-        // Progressive curve gives surgical control on slight taps and full authority on hard holds
+        // NFS: The Run weighty steering — crisp at low speed, deliberate & heavy at 220–330+ km/h!
         val rawSteer = input.steer.coerceIn(-1f, 1f)
-        val shapedSteer = sign(rawSteer) * abs(rawSteer).pow(1.08f)
+        val shapedSteer = sign(rawSteer) * abs(rawSteer).pow(1.18f)
+        val speedNormSteer = (abs(forwardSpeedMs) / 78f).coerceIn(0f, 1.15f)
         val isCounterSteering = rawSteer != 0f && steerSmoothed != 0f && sign(rawSteer) != sign(steerSmoothed)
         val steerRate = when {
-            isCounterSteering -> 22.0f // Instant snap when catching a slide or flicking chicanes!
-            abs(shapedSteer) > abs(steerSmoothed) -> 15.5f
-            else -> 18.0f // Crisp self-centering return!
-        }
+            isCounterSteering -> 11.2f - speedNormSteer * 3.1f   // Deliberate counter-steer weight transfer
+            abs(shapedSteer) > abs(steerSmoothed) -> 8.8f - speedNormSteer * 3.4f // Heavier turn-in at high speed
+            else -> 10.6f - speedNormSteer * 2.8f                // Smooth weighted self-centering
+        }.coerceIn(4.6f, 11.5f)
         steerSmoothed += (shapedSteer - steerSmoothed) * (1f - exp(-dt * steerRate).toFloat())
 
         // Visual front-wheel angle is computed after angular velocity & slip angle update
@@ -844,15 +845,14 @@ class RacePhysicsEngine(
         if (speedAbs < 0.20f) {
             targetOmegaRad = 0f
         } else if (vFwd >= -0.4f) {
-            // High-authority speed-mapped turn rate so every steering angle immediately pitches the nose into corners!
-            // ~112 deg/s at 55 km/h, ~72 deg/s at 150 km/h, ~49 deg/s at 250 km/h, ~41 deg/s at 340 km/h
-            val lowSpeedRamp = (vFwd / 5.5f).coerceIn(0f, 1f)
-            val gripTurnRateMax = (2.30f / (1f + vFwd * 0.025f)).coerceIn(0.68f, 2.05f) * gripFactor * lowSpeedRamp
+            // Weighty NFS: The Run speed-mapped turn rate — sweeping high-speed arcs carry real 1.5-ton inertia
+            val lowSpeedRamp = (vFwd / 6.2f).coerceIn(0f, 1f)
+            val gripTurnRateMax = (2.06f / (1f + vFwd * 0.030f)).coerceIn(0.56f, 1.86f) * gripFactor * lowSpeedRamp
             val gripOmega = steerSmoothed * gripTurnRateMax
 
             // Controlled brake-to-drift adds crisp extra nose rotation without spinning out
             val driftSteerBlend = (steerSmoothed * 0.85f + driftDir * 0.25f).coerceIn(-1.15f, 1.15f)
-            val driftOmega = driftSteerBlend * (gripTurnRateMax * 1.32f)
+            val driftOmega = driftSteerBlend * (gripTurnRateMax * 1.30f)
             targetOmegaRad = gripOmega + (driftOmega - gripOmega) * driftFactor
         } else {
             // Authentic reverse steering geometry (holding RIGHT backs rear right -> nose swings LEFT!)
@@ -860,11 +860,12 @@ class RacePhysicsEngine(
             targetOmegaRad = -steerSmoothed * 1.35f * revRamp
         }
 
-        // Ultra-crisp turn-in & return-to-straight (zero sluggishness, zero wobble!)
+        // Speed-damped chassis yaw inertia (grounded & heavy at high speed, agile in slow hairpins!)
+        val highSpeedMassFactor = (vFwd / 82f).coerceIn(0f, 1.15f)
         val yawResponsiveness = when {
-            isOffTrack -> 8.5f
-            driftFactor > 0.25f -> 11.5f
-            else -> 19.5f
+            isOffTrack -> 6.0f
+            driftFactor > 0.25f -> (8.4f - highSpeedMassFactor * 1.8f).coerceAtLeast(5.4f)
+            else -> (12.4f - highSpeedMassFactor * 5.8f).coerceAtLeast(5.8f)
         }
         omegaRad += (targetOmegaRad - omegaRad) * (1f - exp(-dt * yawResponsiveness).toFloat())
 

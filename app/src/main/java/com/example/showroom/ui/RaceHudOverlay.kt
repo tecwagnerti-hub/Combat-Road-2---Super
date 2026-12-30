@@ -90,11 +90,6 @@ import com.example.ui.theme.TelemetryWhite
 import com.example.ui.theme.TrackGreen
 import java.util.Locale
 
-private val BlurGlassTop = Color(0xA6123C6E)
-private val BlurGlassBottom = Color(0xBD0A1E38)
-private val BlurGlassRim = Color(0xCC38BDF8)
-private val BlurSkyLabel = Color(0xFF7DD3FC)
-
 private fun formatLapTime(ms: Long): String {
     val totalSec = ms / 1000L
     val mins = totalSec / 60L
@@ -198,34 +193,34 @@ fun RaceHudOverlay(
             )
         }
 
-        // 2. TOP-LEFT: Blur Blue-Glass Position Card + Timer + Compact AUTO Toggle
+        // 2. TOP-LEFT: Modern GRID 2 Chamfered Carbon Position Badge + Lap Timer + AUTO Toggle
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 14.dp, top = 10.dp),
+                .padding(start = 16.dp, top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            val blurCardShape = RoundedCornerShape(10.dp)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Top
             ) {
+                // Sharp slanted GRID 2 Position Card
                 Column(
                     modifier = Modifier
-                        .clip(blurCardShape)
-                        .background(Brush.verticalGradient(listOf(BlurGlassTop, BlurGlassBottom)))
-                        .border(1.dp, BlurGlassRim.copy(alpha = 0.72f), blurCardShape)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .clip(slantButtonShape(14f))
+                        .background(CarbonPanelGlass.copy(alpha = 0.90f))
+                        .border(1.5.dp, RaceOrange.copy(alpha = 0.85f), slantButtonShape(14f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.Start
                 ) {
                     Text(
-                        text = "POSIÇÃO",
+                        text = stringResource(R.string.label_pos),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.4.sp
                         ),
-                        color = BlurSkyLabel
+                        color = RaceAmber
                     )
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
@@ -235,43 +230,40 @@ fun RaceHudOverlay(
                                 lineHeight = 28.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = Color.White
+                            color = TelemetryWhite
                         )
                         Text(
                             text = "/${hud.totalRacers}",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = BlurSkyLabel.copy(alpha = 0.85f),
+                            color = TelemetrySubtle,
                             modifier = Modifier.padding(bottom = 2.dp, start = 2.dp)
                         )
                     }
-                    // Compact Combat Road loaded power-up pip bar (mirrors Blur's badge under Position!)
                     if (hud.isCombatMode) {
                         Spacer(modifier = Modifier.height(3.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (i in 0 until 3) {
                                 val slot = hud.bagSlots.getOrNull(i)
-                                val pipCol = slot?.let { Color(it.type.colorHex) } ?: Color(0x443B82F6)
+                                val pipCol = slot?.let { Color(it.type.colorHex) } ?: SteelBorder
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (slot != null) pipCol else Color(0x330A192F))
+                                        .size(width = 14.dp, height = 4.dp)
+                                        .background(if (slot != null) pipCol else AsphaltObsidian.copy(alpha = 0.7f))
                                         .border(
-                                            width = if (i == hud.selectedBagSlot) 1.4.dp else 0.8.dp,
-                                            color = if (i == hud.selectedBagSlot) Color.White else pipCol,
-                                            shape = CircleShape
+                                            width = if (i == hud.selectedBagSlot) 1.dp else 0.6.dp,
+                                            color = if (i == hud.selectedBagSlot) Color.White else pipCol.copy(alpha = 0.8f)
                                         )
                                 )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = formatLapTime(hud.currentLapTimeMs),
                         fontFamily = JetBrainsMonoFont,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE0F2FE)
+                        color = TelemetryWhite
                     )
                     hud.bestLapTimeMs?.let { best ->
                         Text(
@@ -283,24 +275,22 @@ fun RaceHudOverlay(
                     }
                 }
 
-                // Compact AUTO-throttle pill (>=48.dp touch target)
+                // Modern GRID 2 slanted AUTO-throttle chip (>=48.dp touch target)
                 Box(
                     modifier = Modifier
                         .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(slantButtonShape(12f))
                         .background(
-                            if (hud.autoThrottle) Color(0xAA0C4A2E) else Brush.verticalGradient(
-                                listOf(BlurGlassTop, BlurGlassBottom)
-                            ).let { Color(0x99102A4A) }
+                            if (hud.autoThrottle) Color(0xCC0E3323) else CarbonPanelGlass.copy(alpha = 0.88f)
                         )
                         .border(
-                            1.dp,
-                            if (hud.autoThrottle) TrackGreen else BlurGlassRim.copy(alpha = 0.5f),
-                            RoundedCornerShape(10.dp)
+                            1.2.dp,
+                            if (hud.autoThrottle) TrackGreen else SteelBorder,
+                            slantButtonShape(12f)
                         )
                         .clickable(onClick = onToggleAutoThrottle)
                         .testTag("race_auto_throttle_toggle")
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -308,9 +298,10 @@ fun RaceHudOverlay(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 10.sp
+                            lineHeight = 10.sp,
+                            letterSpacing = 0.8.sp
                         ),
-                        color = if (hud.autoThrottle) TrackGreen else BlurSkyLabel
+                        color = if (hud.autoThrottle) TrackGreen else TelemetrySubtle
                     )
                 }
             }
@@ -501,11 +492,11 @@ fun RaceHudOverlay(
             }
         }
 
-        // 4. TOP-RIGHT: Blur Circular Blue Radar Minimap + Compact Lap/Speed Glass Card + Pause/Cam Buttons
+        // 4. TOP-RIGHT: Modern GRID 2 Chamfered Rectangular Minimap + Lap Badge + Slanted Pause/Cam Buttons
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 12.dp, top = 10.dp),
+                .padding(end = 14.dp, top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
@@ -513,35 +504,34 @@ fun RaceHudOverlay(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Circular Blur blue-glass radar minimap with subtle lap & speed badge docked right beside it
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brush.verticalGradient(listOf(BlurGlassTop, BlurGlassBottom)))
-                        .border(1.dp, BlurGlassRim.copy(alpha = 0.70f), RoundedCornerShape(12.dp))
-                        .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+                        .clip(chamferShape(14f))
+                        .background(CarbonPanelGlass.copy(alpha = 0.90f))
+                        .border(1.5.dp, SteelBorder, chamferShape(14f))
+                        .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     InterlagosMinimap(
                         outline = hud.minimapOutline,
                         cars = hud.minimapCars,
                         modifier = Modifier
-                            .size(66.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x99081B33))
-                            .border(1.5.dp, BlurGlassRim.copy(alpha = 0.85f), CircleShape)
-                            .padding(6.dp)
+                            .size(width = 76.dp, height = 58.dp)
+                            .clip(chamferShape(8f))
+                            .background(AsphaltObsidian.copy(alpha = 0.85f))
+                            .border(1.dp, SteelBorder.copy(alpha = 0.75f), chamferShape(8f))
+                            .padding(5.dp)
                     )
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             text = "${stringResource(R.string.label_lap)} ${hud.lap}/${hud.totalLaps}",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
                             ),
-                            color = BlurSkyLabel
+                            color = RaceAmber
                         )
                         Text(
                             text = "${hud.speedKmh}",
@@ -550,12 +540,12 @@ fun RaceHudOverlay(
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = Color.White
+                            color = TelemetryWhite
                         )
                         Text(
                             text = "KM/H",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp),
-                            color = BlurSkyLabel.copy(alpha = 0.85f)
+                            color = TelemetrySubtle
                         )
                     }
                 }
@@ -565,12 +555,12 @@ fun RaceHudOverlay(
                         fontFamily = JetBrainsMonoFont,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFFE0F2FE),
+                        color = RaceAmber,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(BlurGlassBottom)
-                            .border(1.dp, BlurGlassRim.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .clip(slantButtonShape(10f))
+                            .background(CarbonPanelGlass.copy(alpha = 0.90f))
+                            .border(1.dp, RaceOrange.copy(alpha = 0.75f), slantButtonShape(10f))
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -583,9 +573,9 @@ fun RaceHudOverlay(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(BlurGlassBottom)
-                            .border(1.dp, BlurGlassRim.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                            .clip(chamferShape(10f))
+                            .background(CarbonPanelGlass.copy(alpha = 0.92f))
+                            .border(1.dp, SteelBorder, chamferShape(10f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -603,15 +593,15 @@ fun RaceHudOverlay(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(BlurGlassBottom)
-                            .border(1.dp, BlurGlassRim.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                            .clip(chamferShape(10f))
+                            .background(CarbonPanelGlass.copy(alpha = 0.92f))
+                            .border(1.dp, RaceOrange.copy(alpha = 0.7f), chamferShape(10f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Videocam,
                             contentDescription = stringResource(R.string.cd_switch_camera),
-                            tint = BlurSkyLabel,
+                            tint = RaceAmber,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1139,12 +1129,7 @@ private fun BlurRearViewMirrorFrame(
     val topDp = with(density) { mirrorTopPx.toDp() }
     val widthDp = with(density) { mirrorWidthPx.toDp() }
     val heightDp = with(density) { mirrorHeightPx.toDp() }
-    val mirrorShape = RoundedCornerShape(
-        topStart = 12.dp,
-        topEnd = 12.dp,
-        bottomStart = 16.dp,
-        bottomEnd = 16.dp
-    )
+    val mirrorShape = chamferShape(14f)
 
     Column(
         modifier = Modifier
@@ -1152,27 +1137,24 @@ private fun BlurRearViewMirrorFrame(
             .width(widthDp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Transparent glass window bordered by Blur's iconic dark panoramic rounded mirror bezel
+        // Sleek modern GRID 2 chamfered carbon mirror bezel around live 3D GL rear feed
         Box(
             modifier = Modifier
                 .width(widthDp)
                 .height(heightDp)
                 .clip(mirrorShape)
-                .border(2.5.dp, Color(0xEE0C1118), mirrorShape)
-                .border(1.dp, BlurGlassRim.copy(alpha = 0.48f), mirrorShape)
+                .border(2.5.dp, AsphaltObsidian.copy(alpha = 0.94f), mirrorShape)
+                .border(1.2.dp, SteelBorder.copy(alpha = 0.92f), mirrorShape)
         ) {
-            // Subtle curved inner glass reflection along top rim (keeps live 3D render crystal-clear!)
+            // Subtle slim orange motorsport top accent bar
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .fillMaxWidth(0.92f)
-                    .height(6.dp)
+                    .fillMaxWidth(0.55f)
+                    .height(2.dp)
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0x3893C5FD),
-                                Color.Transparent
-                            )
+                        Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, RaceOrange.copy(alpha = 0.78f), Color.Transparent)
                         )
                     )
             )
@@ -1372,21 +1354,21 @@ private fun InterlagosMinimap(
         scale(scaleX = size.width, scaleY = size.height, pivot = Offset.Zero) {
             drawPath(
                 cachedPath,
-                color = Color(0xAA1E3A5F),
+                color = SteelBorder.copy(alpha = 0.85f),
                 style = Stroke(width = 7.5f / maxOf(size.width, 1f))
             )
             drawPath(
                 cachedPath,
-                color = Color(0xFFE0F2FE).copy(alpha = 0.85f),
-                style = Stroke(width = 3.2f / maxOf(size.width, 1f))
+                color = TelemetryWhite.copy(alpha = 0.90f),
+                style = Stroke(width = 3.0f / maxOf(size.width, 1f))
             )
         }
 
         cars.forEach { dot ->
             if (!dot.isPlayer) {
                 drawCircle(
-                    color = Color(0xFF93C5FD),
-                    radius = 3.5f,
+                    color = SignalCyan,
+                    radius = 3.6f,
                     center = Offset(dot.x * size.width, dot.y * size.height)
                 )
             }

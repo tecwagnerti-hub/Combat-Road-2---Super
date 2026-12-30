@@ -29,7 +29,8 @@ class RaceGLView(
     totalLaps: Int = 3,
     private val raceMode: RaceMode = RaceMode.CIRCUIT,
     private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
-    private val onTogglePause: () -> Unit
+    private val onTogglePause: () -> Unit,
+    private val onLoadingProgress: (Float, String, Boolean) -> Unit = { _, _, _ -> }
 ) : GLSurfaceView(context) {
 
     private val isCombatMode: Boolean = raceMode == RaceMode.COMBAT_ROAD
@@ -87,16 +88,26 @@ class RaceGLView(
                     haptics.triggerScrapeTick(scrapeIntensity)
                 }
             }
+        },
+        onLoadingProgress = { progress, stageLabel, ready ->
+            mainHandler.post {
+                onLoadingProgress(progress, stageLabel, ready)
+            }
         }
     )
 
-    // Multi-touch tracking
+    // Multi-touch tracking + full-screen Combat Road swipe gesture state
     private var touchSteerLeft = false
     private var touchSteerRight = false
     private var hudSteerLeft = false
     private var hudSteerRight = false
     private var hudBrakeHeld = false
     private var autoThrottleEnabled = true
+    private var swipePointerId = -1
+    private var swipeStartX = 0f
+    private var swipeStartY = 0f
+    private var swipeFiredThisGesture = false
+    private val swipeThresholdPx = (34f * context.resources.displayMetrics.density).coerceAtLeast(36f)
 
     // Keyboard tracking
     private val pressedKeys = HashSet<Int>()
@@ -211,19 +222,65 @@ class RaceGLView(
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 activeSource = ActiveInputSource.TOUCH_AUTO
-                updateTouchSteering(event, halfWidth)
+                if (isCombatMode) {
+                    swipePointerId = event.getPointerId(0)
+                    swipeStartX = event.getX(0)
+                    swipeStartY = event.getY(0)
+                    swipeFiredThisGesture = false
+                }
+                // In Combat Road, dedicated left/right HUD pads steer cleanly so open-screen drags are pure swipes!
+                if (!isCombatMode) {
+                    updateTouchSteering(event, halfWidth)
+                }
                 return true
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
-                updateTouchSteering(event, halfWidth)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!isCombatMode) {
+                    updateTouchSteering(event, halfWidth)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (isCombatMode) {
+                    if (!swipeFiredThisGesture && swipePointerId != -1) {
+                        val pIdx = event.findPointerIndex(swipePointerId)
+                        if (pIdx >= 0) {
+                            val dx = event.getX(pIdx) - swipeStartX
+                            val dy = event.getY(pIdx) - swipeStartY
+                            val adx = abs(dx)
+                            val ady = abs(dy)
+                            if (maxOf(adx, ady) >= swipeThresholdPx) {
+                                swipeFiredThisGesture = true
+                                if (ady >= adx) {
+                                    // Swipe UP -> fire forward, Swipe DOWN -> fire backward
+                                    firePowerUp(dy < 0f)
+                                } else {
+                                    // Swipe LEFT / RIGHT -> cycle bag slot anywhere on screen!
+                                    cyclePowerUpSlot(if (dx > 0f) 1 else -1)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    updateTouchSteering(event, halfWidth)
+                }
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 val upIndex = event.actionIndex
-                updateTouchSteering(event, halfWidth, ignoreIndex = upIndex)
+                if (isCombatMode) {
+                    if (event.getPointerId(upIndex) == swipePointerId) {
+                        swipePointerId = -1
+                        swipeFiredThisGesture = false
+                    }
+                } else {
+                    updateTouchSteering(event, halfWidth, ignoreIndex = upIndex)
+                }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                swipePointerId = -1
+                swipeFiredThisGesture = false
                 touchSteerLeft = false
                 touchSteerRight = false
                 pushInput()

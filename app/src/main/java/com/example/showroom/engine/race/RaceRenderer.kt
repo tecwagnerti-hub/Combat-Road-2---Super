@@ -93,7 +93,8 @@ class RaceRenderer(
     private val raceMode: RaceMode = RaceMode.CIRCUIT,
     private val onHudSnapshot: (RaceHudSnapshot) -> Unit,
     private val onAudioTick: (RaceHudSnapshot, Int, Int, Float) -> Unit = { _, _, _, _ -> },
-    private val onCombatEvents: (CombatEventState, Float) -> Unit = { _, _ -> }
+    private val onCombatEvents: (CombatEventState, Float) -> Unit = { _, _ -> },
+    private val onLoadingProgress: (Float, String, Boolean) -> Unit = { _, _, _ -> }
 ) : GLSurfaceView.Renderer {
 
     private val shader = ShaderProgram()
@@ -337,12 +338,14 @@ class RaceRenderer(
         GLES20.glClearColor(0.11f, 0.13f, 0.20f, 1f)
         if (initStage == 0) {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            onLoadingProgress(0.22f, "PREPARANDO MOTOR GRÁFICO...", false)
             initStage = 1
             lastFrameNanos = System.nanoTime()
             return
         }
         if (initStage == 1) {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+            onLoadingProgress(0.46f, "COMPILANDO SHADERS...", false)
             shader.compile()
             initStage = 2
             lastFrameNanos = System.nanoTime()
@@ -352,9 +355,11 @@ class RaceRenderer(
             val ready = prebuiltAssets
             if (ready == null) {
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
+                onLoadingProgress(0.68f, "GERANDO PISTA E VEÍCULOS...", false)
                 return
             }
             prebuiltAssets = null
+            onLoadingProgress(0.86f, "ENVIANDO TEXTURAS E MODELOS...", false)
             horizonBuffer = GlMeshBuffer(ready.horizon.horizon)
             skyDomeBuffer = GlMeshBuffer(ready.horizon.skyDome)
             for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
@@ -369,7 +374,9 @@ class RaceRenderer(
             for (rMesh in ready.rivalMeshes) {
                 rivalBundles.add(GlCarBundle(rMesh))
             }
-            combatEffects.initGl()
+            // Optimize GPU memory: skip loading combat pickups/weapons when not in Combat Road!
+            combatEffects.initGl(enableCombatAssets = physics.isCombatMode)
+            onLoadingProgress(1.0f, "PRONTO!", true)
             lastFrameNanos = System.nanoTime()
         }
 
@@ -537,9 +544,9 @@ class RaceRenderer(
                 val carFwdX = sin(yawRad)
                 val carFwdZ = cos(yawRad)
                 // Hug directly behind the lower rear bumper right under the taillights (Blur style!)
-                bagWorldAnchor[0] = pPos.x - carFwdX * 2.24f
-                bagWorldAnchor[1] = pPos.y + (if (cameraMode == RaceCameraMode.HELI) 0.95f else 0.48f)
-                bagWorldAnchor[2] = pPos.z - carFwdZ * 2.24f
+                bagWorldAnchor[0] = pPos.x - carFwdX * 2.28f
+                bagWorldAnchor[1] = pPos.y + (if (cameraMode == RaceCameraMode.HELI) 0.85f else 0.36f)
+                bagWorldAnchor[2] = pPos.z - carFwdZ * 2.28f
                 bagWorldAnchor[3] = 1.0f
                 Matrix.multiplyMV(bagClipPos, 0, vpMatrix, 0, bagWorldAnchor, 0)
                 if (bagClipPos[3] > 0.08f) {
