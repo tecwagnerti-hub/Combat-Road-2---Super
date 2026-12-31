@@ -208,11 +208,15 @@ fun ShowroomScreen(
             if (uiState.isOptionsOpen) {
                 return@action when (action) {
                     MenuInputAction.UP -> {
-                        optionsFocusedRow = (optionsFocusedRow - 1 + OPTIONS_ROW_COUNT) % OPTIONS_ROW_COUNT
+                        val curIdx = GRAPHICS_OPTION_ROWS.indexOf(optionsFocusedRow).takeIf { it >= 0 } ?: 0
+                        val nextIdx = (curIdx - 1 + GRAPHICS_OPTION_ROWS.size) % GRAPHICS_OPTION_ROWS.size
+                        optionsFocusedRow = GRAPHICS_OPTION_ROWS[nextIdx]
                         true
                     }
                     MenuInputAction.DOWN -> {
-                        optionsFocusedRow = (optionsFocusedRow + 1) % OPTIONS_ROW_COUNT
+                        val curIdx = GRAPHICS_OPTION_ROWS.indexOf(optionsFocusedRow).takeIf { it >= 0 } ?: 0
+                        val nextIdx = (curIdx + 1) % GRAPHICS_OPTION_ROWS.size
+                        optionsFocusedRow = GRAPHICS_OPTION_ROWS[nextIdx]
                         true
                     }
                     MenuInputAction.LEFT -> {
@@ -264,8 +268,8 @@ fun ShowroomScreen(
                     when (action) {
                         MenuInputAction.LEFT -> { homeFocusIndex = (homeFocusIndex - 1 + 4) % 4; true }
                         MenuInputAction.RIGHT -> { homeFocusIndex = (homeFocusIndex + 1) % 4; true }
-                        MenuInputAction.UP -> { vm.cycleCar(1); true }
-                        MenuInputAction.DOWN -> { vm.cycleCar(-1); true }
+                        MenuInputAction.UP -> { vm.cyclePaint(1); true }
+                        MenuInputAction.DOWN -> { vm.cyclePaint(-1); true }
                         MenuInputAction.TAB_PREV -> { vm.cycleCar(-1); true }
                         MenuInputAction.TAB_NEXT -> { vm.cycleCar(1); true }
                         MenuInputAction.OPTIONS -> { vm.setOptionsOpen(true); true }
@@ -443,9 +447,8 @@ fun ShowroomScreen(
             val action = keyEventToMenuAction(event) ?: return@onMenuKeyHandlerChanged false
             dispatchMenuAction(action)
         }
-        var lastStickNavTime = 0L
-        var lastStickDirX = 0
-        var lastStickDirY = 0
+        var lastHatDirY = 0
+        var lastHatTime = 0L
         onMenuMotionHandlerChanged { event ->
             val canOrbitGarage = !uiState.isOptionsOpen &&
                 (uiState.mode == ShowroomScreenMode.GARAGE ||
@@ -463,55 +466,43 @@ fun ShowroomScreen(
                     gameHostView.setShowroomStickOrbit(0f, 0f)
                 }
 
-                // On MAIN MENU (HOME), LEFT analog stick directly switches car (L/R) & paint color (U/D)
-                if (uiState.mode == ShowroomScreenMode.HOME) {
-                    val lx = event.getAxisValue(android.view.MotionEvent.AXIS_X)
-                    val ly = event.getAxisValue(android.view.MotionEvent.AXIS_Y)
-                    val dirX = when {
-                        lx > 0.55f -> 1
-                        lx < -0.55f -> -1
-                        else -> 0
-                    }
-                    val dirY = when {
-                        ly < -0.55f -> 1  // Stick UP -> next paint
-                        ly > 0.55f -> -1  // Stick DOWN -> previous paint
-                        else -> 0
-                    }
-                    val now = android.os.SystemClock.uptimeMillis()
-                    var handledLeftStick = false
-                    if (dirX != 0 || dirY != 0) {
-                        val edgeChanged = dirX != lastStickDirX || dirY != lastStickDirY
-                        if (edgeChanged || now - lastStickNavTime >= 260L) {
-                            if (dirX != 0) vm.cycleCar(dirX)
-                            if (dirY != 0) vm.cyclePaint(dirY)
-                            lastStickNavTime = now
-                        }
-                        handledLeftStick = true
-                    }
-                    lastStickDirX = dirX
-                    lastStickDirY = dirY
-                    if (handledLeftStick) return@onMenuMotionHandlerChanged true
-                } else {
-                    lastStickDirX = 0
-                    lastStickDirY = 0
-                }
-
-                // Let D-pad HAT axes still navigate menu buttons cleanly
+                // On HOME, D-pad HAT Up/Down cycles paint colors and Left Analog strictly navigates L/R buttons
                 val hatX = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X)
                 val hatY = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y)
+                if (uiState.mode == ShowroomScreenMode.HOME) {
+                    if (kotlin.math.abs(hatY) > 0.55f) {
+                        val dirY = if (hatY < 0f) 1 else -1
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (dirY != lastHatDirY || now - lastHatTime >= 240L) {
+                            vm.cyclePaint(dirY)
+                            lastHatDirY = dirY
+                            lastHatTime = now
+                        }
+                        return@onMenuMotionHandlerChanged true
+                    } else {
+                        lastHatDirY = 0
+                    }
+                    if (kotlin.math.abs(hatX) > 0.55f) {
+                        val action = joystickMenuDecoder.decode(event) ?: return@onMenuMotionHandlerChanged false
+                        return@onMenuMotionHandlerChanged dispatchMenuAction(action)
+                    }
+                    val action = joystickMenuDecoder.decode(event)
+                    if (action == MenuInputAction.LEFT || action == MenuInputAction.RIGHT) {
+                        return@onMenuMotionHandlerChanged dispatchMenuAction(action)
+                    }
+                    return@onMenuMotionHandlerChanged rMag > 0.14f
+                }
+
+                lastHatDirY = 0
                 if (kotlin.math.abs(hatX) > 0.55f || kotlin.math.abs(hatY) > 0.55f) {
                     val action = joystickMenuDecoder.decode(event) ?: return@onMenuMotionHandlerChanged false
                     return@onMenuMotionHandlerChanged dispatchMenuAction(action)
                 }
                 if (rMag > 0.14f) return@onMenuMotionHandlerChanged true
-                if (uiState.mode != ShowroomScreenMode.HOME) {
-                    val action = joystickMenuDecoder.decode(event)
-                    return@onMenuMotionHandlerChanged action != null && dispatchMenuAction(action)
-                }
-                return@onMenuMotionHandlerChanged false
+                val action = joystickMenuDecoder.decode(event)
+                return@onMenuMotionHandlerChanged action != null && dispatchMenuAction(action)
             } else {
-                lastStickDirX = 0
-                lastStickDirY = 0
+                lastHatDirY = 0
                 gameHostView.setShowroomStickOrbit(0f, 0f)
             }
             val action = joystickMenuDecoder.decode(event) ?: return@onMenuMotionHandlerChanged false

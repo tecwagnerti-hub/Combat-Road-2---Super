@@ -33,14 +33,14 @@ internal object TrackPropsBuilder {
         return true
     }
 
-    /** Lightweight baked directional ground shadow disc (6 tris, zero runtime cost!). */
+    /** Lightweight baked directional ground shadow disc (6 tris, unlit emissive=-1.0f, zero runtime cost!). */
     private fun addGroundShadowDisc(mb: MeshBuilder, base: Vec3, radiusX: Float, radiusZ: Float) {
-        val shadowCol = Color4(0.03f, 0.04f, 0.06f, 0.42f)
-        val shadowMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
-        // Offset slightly along sun shadow direction (+X/-Z) so trees look grounded by sunlight
-        val cx = base.x + radiusX * 0.34f
-        val cy = base.y + 0.14f
-        val cz = base.z - radiusZ * 0.28f
+        val shadowCol = Color4(0.02f, 0.03f, 0.05f, 0.58f)
+        val shadowMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+        // Offset along sun shadow direction (+X/-Z) so trees look unmistakably grounded by sunlight
+        val cx = base.x + radiusX * 0.42f
+        val cy = base.y + 0.22f
+        val cz = base.z - radiusZ * 0.34f
         val center = Vec3(cx, cy, cz)
         val up = Vec3(0f, 1f, 0f)
         val segs = 6
@@ -50,6 +50,7 @@ internal object TrackPropsBuilder {
             val p0 = Vec3(cx + cos(a0) * radiusX, cy, cz + sin(a0) * radiusZ)
             val p1 = Vec3(cx + cos(a1) * radiusX, cy, cz + sin(a1) * radiusZ)
             mb.addTri(center, p1, p0, shadowCol, shadowMat, customNormal = up)
+            mb.addTri(center, p0, p1, shadowCol, shadowMat, customNormal = up)
         }
     }
 
@@ -57,8 +58,8 @@ internal object TrackPropsBuilder {
         val trunk = Color4.fromHex(0x4E3622)
         val matte = VertexMaterial.CONCRETE_MATTE
         if (biome != TrackBiome.MONACO_HARBOR && biome != TrackBiome.SILVERSTONE_METRO) {
-            val sr = if (biome == TrackBiome.MEDITERRANEAN) 2.9f * scale else 4.6f * scale
-            addGroundShadowDisc(mb, base, sr * 1.18f, sr * 0.92f)
+            val sr = if (biome == TrackBiome.MEDITERRANEAN) 3.4f * scale else 5.2f * scale
+            addGroundShadowDisc(mb, base, sr * 1.32f, sr * 1.06f)
         }
         when (biome) {
             TrackBiome.MEDITERRANEAN -> {

@@ -742,6 +742,7 @@ class RaceRenderer(
 
         // 1. Seamless 360° Sky Dome centered on camera — depth test & write disabled + dedicated far=2600m
         //    so the horizon NEVER clips into a black hole at ANY speed or FOV!
+        GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthMask(false)
         GLES20.glUniform1f(shader.uFogDensity, 0f)
@@ -750,7 +751,7 @@ class RaceRenderer(
         Matrix.perspectiveM(skyProjMatrix, 0, camFov, aspectRatio, 0.35f, 2600f)
         Matrix.multiplyMM(vpMatrix, 0, skyProjMatrix, 0, viewMatrix, 0)
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, camPos.x, camPos.y - 24f, camPos.z)
+        Matrix.translateM(modelMatrix, 0, camPos.x, camPos.y, camPos.z)
         uploadMatrices(modelMatrix, uploadNormals = false)
         skyDomeBuffer?.draw(shader)
         if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 0f)
@@ -809,13 +810,14 @@ class RaceRenderer(
             if (!chunkVisible[i]) continue
             val chunk = activeChunkSlots[i] ?: continue
             chunk.roadDetails.draw(shader)
+            chunk.emissives.draw(shader)
         }
+        // Enable blending for skid marks + props (which include baked translucent ground shadows!)
+        GLES20.glEnable(GLES20.GL_BLEND)
         drawSkidMarks()
         for (i in activeChunkSlots.indices) {
             if (!chunkVisible[i]) continue
-            val chunk = activeChunkSlots[i] ?: continue
-            chunk.props.draw(shader)
-            chunk.emissives.draw(shader)
+            activeChunkSlots[i]?.props?.draw(shader)
         }
 
         // 3. Draw AI Rival Cars with smooth frame interpolation & frustum/distance culling (huge FPS win!)
@@ -859,7 +861,7 @@ class RaceRenderer(
                 useStencilShadow = !rival.isOnLoop && shadowLevel >= 2 && nearCamera && rival.airY < 3.5f,
                 drawContactShadow = !rival.isOnLoop && shadowLevel >= 1 && distSq <= 135f * 135f,
                 tumbleWheelsWithBody = rival.isOnLoop || rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f,
-                drawCalipers = distSq <= 20f * 20f,
+                drawCalipers = distSq <= 16f * 16f,
                 showDriver = physics.isRaceStarted && distSq <= 26f * 26f,
                 useLoopBasis = rival.isOnLoop,
                 loopFwdX = rival.trackFwdX, loopFwdY = rival.trackFwdY, loopFwdZ = rival.trackFwdZ,
@@ -1022,15 +1024,16 @@ class RaceRenderer(
             GLES20.glStencilOp(GLES20.GL_KEEP, GL_KEEP_VAL, GL_KEEP_VAL)
         }
 
-        // Upload mirrored VP for sky dome (depth test off -> zero clipped horizon hole in mirror!)
+        // Upload mirrored VP for sky dome (depth test off, blend off -> zero clipped horizon hole!)
+        GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthMask(false)
         GLES20.glUniform1f(shader.uFogDensity, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 1f)
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, eyeX, eyeY - 24f, eyeZ)
-        uploadMirrorMatrices(modelMatrix)
+        Matrix.translateM(modelMatrix, 0, eyeX, eyeY, eyeZ)
+        uploadMirrorMatrices(modelMatrix, uploadNormals = false)
         skyDomeBuffer?.draw(shader)
         if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 0f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -1044,7 +1047,7 @@ class RaceRenderer(
 
         val rearFwdX = -fwdX
         val rearFwdZ = -fwdZ
-        val mirrorMaxDist = if (graphicsSettings.preset.ordinal <= 1) 125f else 170f
+        val mirrorMaxDist = if (graphicsSettings.preset.ordinal <= 1) 105f else 135f
         GLES20.glUniform1f(shader.uRoadPass, 1f)
         for (i in activeChunkSlots.indices) {
             val chunk = activeChunkSlots[i] ?: continue
@@ -1069,22 +1072,36 @@ class RaceRenderer(
             val dot = cdx * rearFwdX + cdz * rearFwdZ
             if (dot >= -(b.radius + 25f)) {
                 chunk.roadDetails.draw(shader)
-                chunk.props.draw(shader)
                 chunk.emissives.draw(shader)
             }
         }
+        GLES20.glEnable(GLES20.GL_BLEND)
+        for (i in activeChunkSlots.indices) {
+            val chunk = activeChunkSlots[i] ?: continue
+            val b = chunkBounds[i]
+            val cdx = b.centerX - eyeX
+            val cdz = b.centerZ - eyeZ
+            val distLim = mirrorMaxDist + b.radius
+            if (cdx * cdx + cdz * cdz > distLim * distLim) continue
+            val dot = cdx * rearFwdX + cdz * rearFwdZ
+            if (dot >= -(b.radius + 25f)) {
+                chunk.props.draw(shader)
+            }
+        }
 
-        // Draw rivals visible behind the car (no stencil shadow inside mirror for peak FPS)
+        // Draw rivals visible behind the car (no stencil shadow & blend off inside mirror for peak FPS)
+        GLES20.glDisable(GLES20.GL_BLEND)
         for (idx in physics.rivals.indices) {
             val rival = physics.rivals[idx]
             val bundle = rivalBundles.getOrNull(idx) ?: continue
             val dx = rival.position.x - eyeX
             val dz = rival.position.z - eyeZ
             val distSq = dx * dx + dz * dz
-            if (distSq > 160f * 160f) continue
+            if (distSq > 125f * 125f) continue
             if (dx * rearFwdX + dz * rearFwdZ < -8f) continue
             drawMirrorCar(bundle, rival)
         }
+        GLES20.glEnable(GLES20.GL_BLEND)
 
         // Render live Combat Road hazards & incoming Energy Bolts right inside the mirror!
         if (physics.isCombatMode) {
@@ -1115,14 +1132,16 @@ class RaceRenderer(
         addDoubleSidedQuad(bl, br, tr, tl, white, mat)
     }.build()
 
-    private fun uploadMirrorMatrices(model: FloatArray) {
+    private fun uploadMirrorMatrices(model: FloatArray, uploadNormals: Boolean = true) {
         Matrix.multiplyMM(mvpMatrix, 0, mirrorVpMatrix, 0, model, 0)
         GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
         GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, model, 0)
-        normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
-        normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
-        normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
-        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        if (uploadNormals) {
+            normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
+            normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
+            normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
+            GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        }
     }
 
     private fun drawMirrorCar(bundle: GlCarBundle, rival: AiRivalState) {
@@ -1435,7 +1454,7 @@ class RaceRenderer(
 
         // 1. Planar shadow pass (skipped inside 360° loop or when Shadows = OFF)
         Matrix.setIdentityM(shadowMatrix, 0)
-        Matrix.translateM(shadowMatrix, 0, pos.x, groundY + 0.048f, pos.z)
+        Matrix.translateM(shadowMatrix, 0, pos.x, groundY + 0.058f, pos.z)
         Matrix.rotateM(shadowMatrix, 0, yawDeg, 0f, 1f, 0f)
         Matrix.rotateM(shadowMatrix, 0, roadPitchDeg, 1f, 0f, 0f)
         Matrix.rotateM(shadowMatrix, 0, roadBankDeg, 0f, 0f, 1f)
@@ -1531,6 +1550,7 @@ class RaceRenderer(
             Matrix.rotateM(baseCarMatrix, 0, rollDeg, 0f, 0f, 1f)
         }
 
+        GLES20.glDisable(GLES20.GL_BLEND)
         uploadMatrices(baseCarMatrix)
         if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 1f)
         if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, if (isBraking) 1f else 0f)
@@ -1541,17 +1561,7 @@ class RaceRenderer(
         if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 0f)
         if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, 0f)
 
-        // 3. Dynamic translucent aerodynamic speed-distortion VFX (curved shock arcs + slipstream ribbons; zero fake discs!)
-        if (showNitro) {
-            drawNitroDistortionVfx()
-        }
-
-        // 3b. Bare-metal scraped corner scuffs revealed cleanly after brushing guardrails
-        if (showScratches) {
-            drawCornerScratches(carId)
-        }
-
-        // 4. Four wheels + calipers: planted flat on road normally, OR attached to tumbling chassis during flip/rollover!
+        // 4. Four wheels + calipers (opaque, blend off!)
         val wheelRootMatrix = if (tumbleWheelsWithBody) baseCarMatrix else roadCarMatrix
         for (wIdx in 0 until 4) {
             val isLeft = wIdx == 1 || wIdx == 3
@@ -1576,6 +1586,17 @@ class RaceRenderer(
                 uploadMatrices(modelMatrix)
                 bundle.caliper.draw(shader)
             }
+        }
+        GLES20.glEnable(GLES20.GL_BLEND)
+
+        // 3. Dynamic translucent aerodynamic speed-distortion VFX (curved shock arcs + slipstream ribbons; zero fake discs!)
+        if (showNitro) {
+            drawNitroDistortionVfx()
+        }
+
+        // 3b. Bare-metal scraped corner scuffs revealed cleanly after brushing guardrails
+        if (showScratches) {
+            drawCornerScratches(carId)
         }
     }
 

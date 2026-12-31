@@ -190,33 +190,36 @@ object CarDetailAssembly {
 
         val cRings = smooth.map { (st, uGlobal) ->
             val (z, yTop, hw) = st
-            // Taper end bases smoothly to meet hood cowl and rear deck cleanly
-            val endBlend = sin(uGlobal * PI).toFloat().coerceIn(0f, 1f)
-            val yBase = (yTop - (0.02f + 0.34f * endBlend)).coerceAtLeast(beltFloorY)
-            val bw = hw + endPad + (sideOutPad - endPad) * endBlend
-            val raw = listOf(
-                Vec3(bw, yBase, z),
-                Vec3(bw * 0.94f, yBase + (yTop - yBase) * 0.50f, z),
-                Vec3(hw * 0.91f, yTop - 0.044f, z),
-                Vec3(hw * 0.56f, yTop - 0.004f, z),
-                Vec3(0f, yTop + 0.003f, z),
-                Vec3(-hw * 0.56f, yTop - 0.004f, z),
-                Vec3(-hw * 0.91f, yTop - 0.044f, z),
-                Vec3(-bw * 0.94f, yBase + (yTop - yBase) * 0.50f, z),
-                Vec3(-bw, yBase, z)
+            // Fuller envelope keeps lower side windows seated firmly into the door beltline
+            val endSine = sin(uGlobal * PI).toFloat().coerceIn(0f, 1f)
+            val endDrop = kotlin.math.sqrt(endSine)
+            val yBase = (yTop - (0.04f + 0.56f * endDrop)).coerceAtLeast(beltFloorY)
+            val bw = hw + endPad + (sideOutPad - endPad) * endDrop
+            val h = (yTop - yBase).coerceAtLeast(0.02f)
+            // Continuous rounded tumblehome arch (13 verts — same GPU budget, zero boxy facets)
+            val samples = listOf(
+                1.00f to 0.00f,
+                0.985f to 0.22f,
+                0.955f to 0.44f,
+                0.910f to 0.65f,
+                0.840f to 0.82f,
+                0.680f to 0.94f,
+                0.420f to 0.992f
             )
-            // Gentle 1-pass corner smoothing across transverse glass arch (9 -> 13 silky-smooth verts)
-            val rounded = ArrayList<Vec3>(13)
-            rounded.add(raw.first())
-            for (j in 1 until raw.lastIndex) {
-                val p0 = raw[j - 1]; val p1 = raw[j]; val p2 = raw[j + 1]
-                rounded.add(Vec3(p0.x * 0.22f + p1.x * 0.56f + p2.x * 0.22f, p0.y * 0.22f + p1.y * 0.56f + p2.y * 0.22f, z))
-                if (j == 2 || j == 3 || j == 4 || j == 5) {
-                    rounded.add(Vec3((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f, z))
-                }
+            val ring = ArrayList<Vec3>(13)
+            for ((wf, hf) in samples) {
+                val x = (if (hf < 0.78f) bw * wf else hw * (wf / 0.84f).coerceAtMost(0.96f))
+                val y = yBase + h * hf + if (hf > 0.95f) 0.003f else 0f
+                ring.add(Vec3(x, y, z))
             }
-            rounded.add(raw.last())
-            rounded
+            ring.add(Vec3(0f, yTop + 0.004f, z))
+            for (k in samples.lastIndex downTo 0) {
+                val (wf, hf) = samples[k]
+                val x = -(if (hf < 0.78f) bw * wf else hw * (wf / 0.84f).coerceAtMost(0.96f))
+                val y = yBase + h * hf + if (hf > 0.95f) 0.003f else 0f
+                ring.add(Vec3(x, y, z))
+            }
+            ring
         }
         mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
 
@@ -225,9 +228,9 @@ object CarDetailAssembly {
             val targetIdx = (smooth.lastIndex * bPillarFraction.coerceIn(0.35f, 0.72f)).toInt().coerceIn(2, smooth.lastIndex - 2)
             val (stB, uB) = smooth[targetIdx]
             val (zB, yTopB, hwB) = stB
-            val endBlendB = sin(uB * PI).toFloat().coerceIn(0f, 1f)
-            val yBaseB = (yTopB - (0.02f + 0.34f * endBlendB)).coerceAtLeast(beltFloorY)
-            val bwB = hwB + endPad + (sideOutPad - endPad) * endBlendB
+            val endDropB = kotlin.math.sqrt(sin(uB * PI).toFloat().coerceIn(0f, 1f))
+            val yBaseB = (yTopB - (0.04f + 0.56f * endDropB)).coerceAtLeast(beltFloorY)
+            val bwB = hwB + endPad + (sideOutPad - endPad) * endDropB
             for (sign in listOf(-1f, 1f)) {
                 buildFlushPillar(
                     mb = mb,
@@ -237,8 +240,8 @@ object CarDetailAssembly {
                         Vec3(sign * (bwB * 0.945f + 0.006f), (yBaseB + yTopB) * 0.52f, zB - 0.010f),
                         Vec3(sign * (hwB * 0.915f + 0.004f), yTopB - 0.016f, zB + 0.010f)
                     ),
-                    widths = listOf(0.048f, 0.044f, 0.040f),
-                    thicknesses = listOf(0.030f, 0.028f, 0.028f),
+                    widths = listOf(0.044f, 0.040f, 0.036f),
+                    thicknesses = listOf(0.028f, 0.026f, 0.026f),
                     color = dividerCol,
                     material = dividerMat
                 )
@@ -251,13 +254,13 @@ object CarDetailAssembly {
                 for (i in 1 until smooth.size - 2) {
                     val (st0, u0) = smooth[i]
                     val (st1, u1) = smooth[i + 1]
-                    val e0 = sin(u0 * PI).toFloat().coerceIn(0f, 1f)
-                    val e1 = sin(u1 * PI).toFloat().coerceIn(0f, 1f)
-                    val y0 = (st0.second - (0.02f + 0.34f * e0)).coerceAtLeast(beltFloorY) + 0.009f
-                    val y1 = (st1.second - (0.02f + 0.34f * e1)).coerceAtLeast(beltFloorY) + 0.009f
+                    val e0 = kotlin.math.sqrt(sin(u0 * PI).toFloat().coerceIn(0f, 1f))
+                    val e1 = kotlin.math.sqrt(sin(u1 * PI).toFloat().coerceIn(0f, 1f))
+                    val y0 = (st0.second - (0.04f + 0.56f * e0)).coerceAtLeast(beltFloorY) + 0.009f
+                    val y1 = (st1.second - (0.04f + 0.56f * e1)).coerceAtLeast(beltFloorY) + 0.009f
                     val x0 = sign * (st0.third + endPad + (sideOutPad - endPad) * e0 + 0.008f)
                     val x1 = sign * (st1.third + endPad + (sideOutPad - endPad) * e1 + 0.008f)
-                    mb.addStrut(Vec3(x0, y0, st0.first), Vec3(x1, y1, st1.first), 0.0095f, 5, trimCol, trimMat)
+                    mb.addStrut(Vec3(x0, y0, st0.first), Vec3(x1, y1, st1.first), 0.0090f, 5, trimCol, trimMat)
                 }
             }
         }
@@ -405,27 +408,29 @@ object CarDetailAssembly {
         handleCol: Color4 = carbon,
         handleMat: VertexMaterial = VertexMaterial.CARBON_FIBER
     ) {
-        val seamCol = Color4.fromHex(0x040609)
-        val seamMat = VertexMaterial.DARK_PLASTIC
+        // Soft slate-graphite satin shut-lines so door/hood gaps look subtle and natural instead of ink outlines
+        val seamCol = Color4.fromHex(0x2E3642)
+        val seamMat = VertexMaterial(metallic = 0.24f, roughness = 0.56f, emissive = 0f, clearCoat = 0.25f)
+        val pocketCol = Color4.fromHex(0x151A22)
 
         for (sign in listOf(-1f, 1f)) {
-            val sx = sign * (doorHalfW + 0.018f)
-            // 1. Crisp vertical front & rear door opening shut-lines (clearly visible past B-spline rounding!)
+            val sx = sign * (doorHalfW + 0.016f)
+            // 1. Subtle narrow front & rear door opening shut-lines
             val fMidX = sx - sign * 0.010f
             val fTopX = sx - sign * 0.022f
-            mb.addStrut(Vec3(sx, sillY, doorFrontZ), Vec3(fMidX, midY, doorFrontZ - 0.02f), 0.0085f, 4, seamCol, seamMat)
-            mb.addStrut(Vec3(fMidX, midY, doorFrontZ - 0.02f), Vec3(fTopX, beltY, doorFrontZ - 0.08f), 0.0085f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(sx, sillY, doorFrontZ), Vec3(fMidX, midY, doorFrontZ - 0.02f), 0.0046f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(fMidX, midY, doorFrontZ - 0.02f), Vec3(fTopX, beltY, doorFrontZ - 0.08f), 0.0046f, 4, seamCol, seamMat)
 
             val rMidX = sx - sign * 0.008f
             val rTopX = sx - sign * 0.020f
-            mb.addStrut(Vec3(sx, sillY, doorRearZ), Vec3(rMidX, midY, doorRearZ - 0.05f), 0.0085f, 4, seamCol, seamMat)
-            mb.addStrut(Vec3(rMidX, midY, doorRearZ - 0.05f), Vec3(rTopX, beltY, doorRearZ - 0.02f), 0.0085f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(sx, sillY, doorRearZ), Vec3(rMidX, midY, doorRearZ - 0.05f), 0.0046f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(rMidX, midY, doorRearZ - 0.05f), Vec3(rTopX, beltY, doorRearZ - 0.02f), 0.0046f, 4, seamCol, seamMat)
 
             // Bottom door seam & rocker crease line + subtle upper beltline character crease
-            mb.addStrut(Vec3(sx + sign * 0.003f, sillY + 0.020f, doorFrontZ), Vec3(sx + sign * 0.003f, sillY + 0.020f, doorRearZ), 0.0075f, 4, seamCol, seamMat)
-            mb.addStrut(Vec3(fTopX + sign * 0.004f, beltY - 0.032f, doorFrontZ - 0.07f), Vec3(rTopX + sign * 0.004f, beltY - 0.032f, doorRearZ - 0.02f), 0.0060f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(sx + sign * 0.003f, sillY + 0.020f, doorFrontZ), Vec3(sx + sign * 0.003f, sillY + 0.020f, doorRearZ), 0.0040f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(fTopX + sign * 0.004f, beltY - 0.032f, doorFrontZ - 0.07f), Vec3(rTopX + sign * 0.004f, beltY - 0.032f, doorRearZ - 0.02f), 0.0034f, 4, seamCol, seamMat)
             // Subtle mid-door sculpted flank accent line connecting front & rear seams
-            mb.addStrut(Vec3(fMidX + sign * 0.004f, midY + 0.02f, doorFrontZ - 0.02f), Vec3(rMidX + sign * 0.004f, midY + 0.035f, doorRearZ - 0.04f), 0.0048f, 4, seamCol, seamMat)
+            mb.addStrut(Vec3(fMidX + sign * 0.004f, midY + 0.02f, doorFrontZ - 0.02f), Vec3(rMidX + sign * 0.004f, midY + 0.035f, doorRearZ - 0.04f), 0.0030f, 4, seamCol, seamMat)
 
             // 2. Sculpted proud door handle with recessed dark finger pocket, pull bar & lock cylinder
             val hz = doorRearZ + 0.22f
@@ -433,7 +438,7 @@ object CarDetailAssembly {
             val hx = sx - sign * 0.004f
             mb.addChamferedPrism(
                 Vec3(hx, hy, hz), 0.011f, 0.020f, 0.092f, 0.005f,
-                seamCol, seamMat
+                pocketCol, VertexMaterial.DARK_PLASTIC
             )
             mb.addChamferedPrism(
                 Vec3(hx + sign * 0.012f, hy + 0.002f, hz), 0.009f, 0.012f, 0.076f, 0.004f,
@@ -453,12 +458,12 @@ object CarDetailAssembly {
                 mb.addStrut(
                     Vec3(sx + sign * 0.008f, midY + 0.05f, sz0),
                     Vec3(sx + sign * 0.034f, midY + 0.16f, sz1),
-                    radius = 0.0085f, sides = 4, color = seamCol, material = seamMat
+                    radius = 0.0055f, sides = 4, color = seamCol, material = seamMat
                 )
                 mb.addStrut(
                     Vec3(sx + sign * 0.006f, midY - 0.04f, sz0 + 0.03f),
                     Vec3(sx + sign * 0.030f, midY + 0.06f, sz1 + 0.02f),
-                    radius = 0.0075f, sides = 4, color = seamCol, material = seamMat
+                    radius = 0.0048f, sides = 4, color = seamCol, material = seamMat
                 )
             }
 
@@ -470,13 +475,13 @@ object CarDetailAssembly {
                     mb.addStrut(
                         Vec3(gx, fenderGillY + 0.055f, gz - 0.024f),
                         Vec3(gx + sign * 0.008f, fenderGillY - 0.065f, gz + 0.022f),
-                        radius = 0.0078f, sides = 4, color = seamCol, material = seamMat
+                        radius = 0.0052f, sides = 4, color = seamCol, material = seamMat
                     )
                     // Fine metallic louver edge highlight
                     mb.addStrut(
                         Vec3(gx + sign * 0.008f, fenderGillY + 0.048f, gz - 0.020f),
                         Vec3(gx + sign * 0.014f, fenderGillY - 0.058f, gz + 0.026f),
-                        radius = 0.0036f, sides = 4, color = brushedAlu, material = VertexMaterial.STEEL_STRUCT
+                        radius = 0.0030f, sides = 4, color = brushedAlu, material = VertexMaterial.STEEL_STRUCT
                     )
                 }
             }
@@ -485,7 +490,7 @@ object CarDetailAssembly {
             mb.addStrut(
                 Vec3(sign * (hoodHalfW * 0.78f), hoodTipY + 0.012f, hoodTipZ),
                 Vec3(sign * hoodHalfW, hoodBaseY + 0.012f, hoodBaseZ),
-                radius = 0.0070f, sides = 4, color = seamCol, material = seamMat
+                radius = 0.0038f, sides = 4, color = seamCol, material = seamMat
             )
         }
 
@@ -493,7 +498,7 @@ object CarDetailAssembly {
         mb.addStrut(
             Vec3(-hoodHalfW * 0.78f, hoodTipY + 0.012f, hoodTipZ),
             Vec3(hoodHalfW * 0.78f, hoodTipY + 0.012f, hoodTipZ),
-            radius = 0.0070f, sides = 4, color = seamCol, material = seamMat
+            radius = 0.0038f, sides = 4, color = seamCol, material = seamMat
         )
         mb.addChamferedPrism(
             Vec3(0f, hoodBaseY + 0.007f, hoodBaseZ + 0.02f),
@@ -526,7 +531,7 @@ object CarDetailAssembly {
             mb.addStrut(
                 capC + Vec3(0f, sin(a0) * capR, cos(a0) * capR),
                 capC + Vec3(0f, sin(a1) * capR, cos(a1) * capR),
-                radius = 0.0065f, sides = 4, color = seamCol, material = seamMat
+                radius = 0.0040f, sides = 4, color = seamCol, material = seamMat
             )
         }
         mb.addStrut(capC - Vec3(0.005f, 0f, 0f), capC + Vec3(0.006f, 0f, 0f), capR * 0.80f, 10, brushedAlu, VertexMaterial.STEEL_STRUCT)

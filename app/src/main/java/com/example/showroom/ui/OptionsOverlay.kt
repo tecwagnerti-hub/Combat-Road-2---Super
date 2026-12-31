@@ -84,6 +84,9 @@ enum class OptionsTab(val label: String, val icon: ImageVector) {
 
 const val OPTIONS_ROW_COUNT = 15
 
+/** Row IDs actually rendered inside the Graphics tab (skips row 1 = AI Difficulty). */
+val GRAPHICS_OPTION_ROWS = listOf(0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+
 private val selectablePresets = listOf(
     GraphicsPreset.BAIXO,
     GraphicsPreset.MEDIO,
@@ -214,6 +217,22 @@ fun OptionsOverlay(
     val listState = rememberLazyListState()
     LaunchedEffect(activeTab) {
         listState.scrollToItem(0)
+    }
+    LaunchedEffect(focusedRow, activeTab) {
+        if (activeTab == OptionsTab.GRAPHICS) {
+            val targetIdx = GRAPHICS_OPTION_ROWS.indexOf(focusedRow)
+            if (targetIdx >= 0) {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val alreadyFullyVisible = visible.any {
+                    it.index == targetIdx &&
+                        it.offset >= listState.layoutInfo.viewportStartOffset &&
+                        (it.offset + it.size) <= listState.layoutInfo.viewportEndOffset
+                }
+                if (!alreadyFullyVisible) {
+                    listState.animateScrollToItem((targetIdx - 1).coerceAtLeast(0))
+                }
+            }
+        }
     }
 
     Box(

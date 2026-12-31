@@ -67,15 +67,15 @@ internal object TrackBiomeStructures {
         val paint = VertexMaterial.PAINT_TOOL
         val em = VertexMaterial.EMISSIVE_STRONG
 
-        // Lightweight baked ground AO/shadow apron (1 quad, zero runtime cost!)
-        val shCol = Color4(0.03f, 0.04f, 0.06f, 0.44f)
-        val shMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
-        val shY = 0.08f
+        // Lightweight baked unlit ground AO/shadow apron (1 quad, zero runtime cost!)
+        val shCol = Color4(0.02f, 0.03f, 0.05f, 0.58f)
+        val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+        val shY = 0.14f
         mb.addQuad(
-            p(Vec3(-13.5f, shY, -24.0f)),
-            p(Vec3(5.5f, shY, -24.0f)),
-            p(Vec3(5.5f, shY, 24.0f)),
-            p(Vec3(-13.5f, shY, 24.0f)),
+            p(Vec3(-14.5f, shY, -25.0f)),
+            p(Vec3(7.5f, shY, -25.0f)),
+            p(Vec3(7.5f, shY, 25.0f)),
+            p(Vec3(-14.5f, shY, 25.0f)),
             shCol, shMat
         )
 
@@ -232,6 +232,15 @@ internal object TrackBiomeStructures {
             else -> Color4.fromHex(0x364152)
         }
         val glass = if (biome == TrackBiome.SILVERSTONE_METRO) Color4.fromHex(0x0D3554) else Color4.fromHex(0x1E3A54)
+        val shCol = Color4(0.02f, 0.03f, 0.05f, 0.56f)
+        val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+        mb.addQuad(
+            p(Vec3(-3.2f, 0.12f, -22.5f)),
+            p(Vec3(12.2f, 0.12f, -22.5f)),
+            p(Vec3(12.2f, 0.12f, 22.5f)),
+            p(Vec3(-3.2f, 0.12f, 22.5f)),
+            shCol, shMat
+        )
         mb.addChamferedPrism(p(Vec3(5.0f, -baseH * 0.5f, 0f)), 5.2f, baseH * 0.5f, 19.8f, 0.2f, body, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
         mb.addChamferedPrism(p(Vec3(5.0f, 3.2f, 0f)), 5.0f, 3.2f, 19.5f, 0.25f, body, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
         mb.addChamferedPrism(p(Vec3(5.6f, 7.6f, 0f)), 4.4f, 1.3f, 18.5f, 0.2f, glass, VertexMaterial.GLASS, rotY = rotY)
@@ -284,6 +293,18 @@ internal object TrackBiomeStructures {
             mbEmissives.addChamferedPrism(lp + Vec3(0f, -0.02f, 0f), 0.28f, 0.18f, 0.46f, 0.04f, Color4.fromHex(0xFF2B2B), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
         }
         mbEmissives.addChamferedPrism(gs.position + Vec3(0f, gantryH - 0.55f, 0f), gs.halfWidth + 5.2f, 0.22f, 1.36f, 0.04f, accentCol, VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+        // Cross-track directional shadow band cast across the asphalt & kerbs by the start gantry
+        val shCol = Color4(0.02f, 0.03f, 0.05f, 0.48f)
+        val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+        val shOff = Vec3(1.6f, 0.060f, -1.2f)
+        val shBandW = 2.6f
+        mbProps.addDoubleSidedQuad(
+            gs.position - gs.right * span - gs.forward * shBandW + shOff,
+            gs.position + gs.right * span - gs.forward * shBandW + shOff,
+            gs.position + gs.right * span + gs.forward * shBandW + shOff,
+            gs.position - gs.right * span + gs.forward * shBandW + shOff,
+            shCol, shMat
+        )
     }
 
     fun buildFloodlight(
@@ -315,6 +336,17 @@ internal object TrackBiomeStructures {
         mbProps.addChamferedPrism(top + Vec3(0f, 0.38f, 0f), 2.1f, 0.72f, 0.46f, 0.10f, steel, VertexMaterial.STEEL_STRUCT)
         mbEmissives.addChamferedPrism(top + Vec3(0f, 0.62f, 0f), 1.85f, 0.20f, 0.52f, 0.04f, headCol, VertexMaterial.EMISSIVE_STRONG)
         mbEmissives.addChamferedPrism(top + Vec3(0f, 0.16f, 0f), 1.85f, 0.20f, 0.52f, 0.04f, headCol, VertexMaterial.EMISSIVE_STRONG)
+        // Elongated ground shadow cast by the tall floodlight pole + luminaire head
+        val shCol = Color4(0.02f, 0.03f, 0.05f, 0.46f)
+        val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+        val sy = base.y + 0.14f
+        mbProps.addDoubleSidedQuad(
+            Vec3(base.x - 0.42f, sy, base.z - 0.34f),
+            Vec3(base.x + 0.42f, sy, base.z + 0.34f),
+            Vec3(base.x + 6.4f, sy, base.z - 4.8f),
+            Vec3(base.x + 5.4f, sy, base.z - 5.6f),
+            shCol, shMat
+        )
     }
 
     /**
@@ -349,6 +381,16 @@ internal object TrackBiomeStructures {
                         mbProps.addChamferedPrism(Vec3(rPillar.x, pMidY, rPillar.z), 2.4f, pHalfH, 4.5f, 0.2f, brick, VertexMaterial.CONCRETE_MATTE, rotY = yaw)
                         mbProps.addChamferedPrism(s.position + Vec3(0f, 11.4f, 0f), span + 2.5f, 1.9f, 4.8f, 0.25f, brick, VertexMaterial.CONCRETE_MATTE, rotY = yaw)
                         mbProps.addChamferedPrism(s.position + Vec3(0f, 13.4f, 0f), span + 2.8f, 0.35f, 5.1f, 0.08f, trim, VertexMaterial.CONCRETE_MATTE, rotY = yaw)
+                        val shCol = Color4(0.02f, 0.03f, 0.05f, 0.56f)
+                        val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+                        val shOff = Vec3(2.2f, 0.062f, -1.6f)
+                        mbProps.addDoubleSidedQuad(
+                            s.position - s.right * span - s.forward * 5.6f + shOff,
+                            s.position + s.right * span - s.forward * 5.6f + shOff,
+                            s.position + s.right * span + s.forward * 5.6f + shOff,
+                            s.position - s.right * span + s.forward * 5.6f + shOff,
+                            shCol, shMat
+                        )
                     }
                 }
             }
@@ -372,6 +414,16 @@ internal object TrackBiomeStructures {
                     mbProps.addChamferedPrism(bridgePos, span, 3.8f, 8.2f, 0.9f, Color4.fromHex(0xEDF2F7), VertexMaterial.STEEL_STRUCT, rotY = yaw)
                     mbEmissives.addChamferedPrism(bridgePos + Vec3(0f, -3.5f, 0f), span * 0.92f, 0.50f, 8.5f, 0.08f, Color4.fromHex(0xEF4444), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
                     mbEmissives.addChamferedPrism(bridgePos + Vec3(0f, 3.9f, 0f), span * 0.85f, 0.38f, 8.4f, 0.06f, Color4.fromHex(0xEF4444), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                    val shCol = Color4(0.02f, 0.03f, 0.05f, 0.54f)
+                    val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
+                    val shOff = Vec3(3.0f, 0.062f, -2.2f)
+                    mbProps.addDoubleSidedQuad(
+                        s.position - s.right * span - s.forward * 9.0f + shOff,
+                        s.position + s.right * span - s.forward * 9.0f + shOff,
+                        s.position + s.right * span + s.forward * 9.0f + shOff,
+                        s.position - s.right * span + s.forward * 9.0f + shOff,
+                        shCol, shMat
+                    )
                 }
             }
             else -> Unit

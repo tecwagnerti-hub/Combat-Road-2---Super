@@ -199,8 +199,8 @@ object TrackMeshGenerator {
             }
 
             // Road edge lines oriented along local UP vector (works upside-down in 360° loop!)
-            val off0 = u0 * 0.036f
-            val off1 = u1 * 0.036f
+            val off0 = u0 * 0.016f
+            val off1 = u1 * 0.016f
             val edgeLineCol = if (biome == TrackBiome.SILVERSTONE_METRO) accentCol else asphaltLine
             mbDetails.addDoubleSidedQuad(
                 p0LL + off0, p1LL + off1,
@@ -218,8 +218,8 @@ object TrackMeshGenerator {
             // Dashed centerline markers
             if (i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
                 val dashHW = if (s0.isLoop) 0.24f else 0.16f
-                val dOff0 = u0 * 0.038f
-                val dOff1 = u1 * 0.038f
+                val dOff0 = u0 * 0.017f
+                val dOff1 = u1 * 0.017f
                 val dashCol = if (s0.isLoop) glowSecondary else centerDash
                 mbDetails.addDoubleSidedQuad(
                     s0.position - r0 * dashHW + dOff0,
@@ -237,8 +237,8 @@ object TrackMeshGenerator {
                     val t0 = -1f + (c * 2f / cols)
                     val t1 = -1f + ((c + 1) * 2f / cols)
                     val sqCol = if ((c + i) % 2 == 0) asphaltLine else Color4.fromHex(0x111419)
-                    val yCheck0 = u0 * 0.06f
-                    val yCheck1 = u1 * 0.06f
+                    val yCheck0 = u0 * 0.018f
+                    val yCheck1 = u1 * 0.018f
                     mbDetails.addDoubleSidedQuad(
                         s0.position + r0 * (hw0 * t0) + yCheck0,
                         s1.position + r1 * (hw1 * t0) + yCheck1,
@@ -265,7 +265,7 @@ object TrackMeshGenerator {
 
             // Kerbs tinted per circuit (e.g. Monza green/red/white, Catalunya red/yellow, Silverstone cyan/orange!)
             val kerbW = 1.55f
-            val kerbLift = Vec3(0f, 0.13f, 0f)
+            val kerbLift = Vec3(0f, 0.036f, 0f)
             val kColor = when (i % 3) {
                 0 -> kerbColA
                 1 -> kerbColB
@@ -303,6 +303,27 @@ object TrackMeshGenerator {
 
             mbDetails.addDoubleSidedQuad(rlB0, rlB1, rlT1, rlT0, if ((i / 2) % 2 == 0) barrierTop else barrierDark, railMat)
             mbDetails.addDoubleSidedQuad(rrB0, rrB1, rrT1, rrT0, if ((i / 2) % 2 == 0) barrierTop else barrierDark, railMat)
+
+            // Opaque ground contact AO strip hugging the base of each barrier (zero alpha overdraw!)
+            val aoMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
+            val aoCol = darkenOrLift(barrierDark, 0.34f)
+            val aoLift0 = u0 * 0.012f
+            val aoLift1 = u1 * 0.012f
+            val aoW = 0.95f
+            mbDetails.addDoubleSidedQuad(
+                s0.position - r0 * railDist0 + aoLift0,
+                s1.position - r1 * railDist1 + aoLift1,
+                s1.position - r1 * (railDist1 - aoW) + aoLift1,
+                s0.position - r0 * (railDist0 - aoW) + aoLift0,
+                aoCol, aoMat
+            )
+            mbDetails.addDoubleSidedQuad(
+                s0.position + r0 * (railDist0 - aoW) + aoLift0,
+                s1.position + r1 * (railDist1 - aoW) + aoLift1,
+                s1.position + r1 * railDist1 + aoLift1,
+                s0.position + r0 * railDist0 + aoLift0,
+                aoCol, aoMat
+            )
 
             if (i % 3 == 0) {
                 mbDetails.addStrut(s0.position - r0 * railDist0, rlT0, 0.10f, 4, barrierDark, railMat)
@@ -366,18 +387,25 @@ object TrackMeshGenerator {
                 val rOut0 = Vec3(s0.position.x + r0.x * (hw0 + outerDist), minOf(rightCrestH0 - 4f, VALLEY_Y), s0.position.z + r0.z * (hw0 + outerDist))
                 val rOut1 = Vec3(s1.position.x + r1.x * (hw1 + outerDist), minOf(rightCrestH1 - 4f, VALLEY_Y), s1.position.z + r1.z * (hw1 + outerDist))
 
+                val sunDotRight = r0.x * theme.sunDirX + r0.z * theme.sunDirZ
+                val shadeL = if (sunDotRight > 0.08f) 1.04f else 0.72f
+                val shadeR = if (sunDotRight < -0.08f) 1.04f else 0.72f
                 val steepRockL = (leftMidH0 - s0.position.y) > 4.2f
                 val steepRockR = (rightMidH0 - s0.position.y) > 4.2f
-                val bankColL = if (steepRockL) (if ((i / 3) % 2 == 0) cliffRock else cliffWarm) else grassAlt
-                val bankColR = if (steepRockR) (if ((i / 3) % 2 == 0) cliffWarm else cliffRock) else grassAlt
-                val crestCol = if ((i / 4) % 2 == 0) grassDeep else darkenOrLift(grassDeep, 1.08f)
+                val rawBankL = if (steepRockL) (if ((i / 3) % 2 == 0) cliffRock else cliffWarm) else grassAlt
+                val rawBankR = if (steepRockR) (if ((i / 3) % 2 == 0) cliffWarm else cliffRock) else grassAlt
+                val bankColL = darkenOrLift(rawBankL, shadeL)
+                val bankColR = darkenOrLift(rawBankR, shadeR)
+                val rawCrest = if ((i / 4) % 2 == 0) grassDeep else darkenOrLift(grassDeep, 1.08f)
+                val crestColL = darkenOrLift(rawCrest, (shadeL + 0.18f).coerceAtMost(1.06f))
+                val crestColR = darkenOrLift(rawCrest, (shadeR + 0.18f).coerceAtMost(1.06f))
 
                 mbDetails.addDoubleSidedQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
-                mbDetails.addDoubleSidedQuad(lCrest0, lCrest1, lMid1, lMid0, crestCol, grassMat)
+                mbDetails.addDoubleSidedQuad(lCrest0, lCrest1, lMid1, lMid0, crestColL, grassMat)
                 mbDetails.addDoubleSidedQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
 
                 mbDetails.addDoubleSidedQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
-                mbDetails.addDoubleSidedQuad(rMid0, rMid1, rCrest1, rCrest0, crestCol, grassMat)
+                mbDetails.addDoubleSidedQuad(rMid0, rMid1, rCrest1, rCrest0, crestColR, grassMat)
                 mbDetails.addDoubleSidedQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
 
                 // Seal embankment end-caps whenever terrain transitions into/out of a bridge or tunnel (fixes Suzuka hollow mountain!)
@@ -709,6 +737,9 @@ object TrackMeshGenerator {
                     Color4.fromHex(0x0D1528), VertexMaterial.STEEL_STRUCT, rotY = a
                 )
             } else {
+                val baseHillCol = if (i % 2 == 0) Color4.fromHex(theme.grassFarHex) else Color4.fromHex(theme.cliffHex)
+                val sunFacing = (cos(a) * theme.sunDirX + sin(a) * theme.sunDirZ)
+                val hillCol = darkenOrLift(baseHillCol, if (sunFacing > 0f) 0.80f else 1.04f)
                 mb.addLatheY(
                     center = Vec3(hx, VALLEY_Y - 1f, hz),
                     profileRZ = listOf(rad to 0f, rad * 0.65f to h * 0.56f, rad * 0.18f to h, 0.1f to h + 2f),
@@ -815,8 +846,8 @@ object TrackMeshGenerator {
     private fun buildSkyDome(theme: TrackEnvironmentTheme): MeshData {
         val mb = MeshBuilder()
         val radius = 920f
-        val stacks = 8
-        val slices = 28
+        val stacks = 6
+        val slices = 20
         val mat = VertexMaterial(0f, 1f, emissive = 1.0f, clearCoat = 0f)
 
         val horizon = Color4.fromHex(theme.skyHorizonHex)
@@ -824,17 +855,15 @@ object TrackMeshGenerator {
         val zenith = Color4.fromHex(theme.skyZenithHex)
         val lowerFog = Color4.fromHex(theme.fogColorHex)
 
-        val ringAngles = listOf(-0.42f, -0.08f, 0.04f, 0.18f, 0.40f, 0.68f, 1.02f, 1.34f, (PI * 0.5).toFloat())
+        val ringAngles = listOf(-0.42f, -0.06f, 0.08f, 0.34f, 0.72f, 1.16f, (PI * 0.5).toFloat())
         val ringColors = listOf(
             lowerFog,
-            lerpColor(lowerFog, horizon, 0.65f),
             horizon,
-            lerpColor(horizon, mid, 0.45f),
+            lerpColor(horizon, mid, 0.5f),
             mid,
-            lerpColor(mid, zenith, 0.45f),
-            lerpColor(mid, zenith, 0.78f),
+            lerpColor(mid, zenith, 0.65f),
             zenith,
-            darkenOrLift(zenith, 0.82f)
+            zenith
         )
 
         for (st in 0 until stacks) {

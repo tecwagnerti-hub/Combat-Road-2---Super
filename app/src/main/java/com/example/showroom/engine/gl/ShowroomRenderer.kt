@@ -391,6 +391,7 @@ class ShowroomRenderer(
 
         // 1 & 2. Render floor reflection strictly inside floor stencil mask (skipped on BAIXO/MEDIO for steady 60 FPS)
         if (drawFloorReflection) {
+            GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glEnable(GLES20.GL_STENCIL_TEST)
             GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
             GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
@@ -399,6 +400,7 @@ class ShowroomRenderer(
             setIdentityAndUpload()
             garageFloorBuffer?.draw(shader)
 
+            GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glColorMask(true, true, true, true)
             GLES20.glDepthMask(true)
             GLES20.glStencilFunc(GLES20.GL_EQUAL, 1, 0xFF)
@@ -414,6 +416,7 @@ class ShowroomRenderer(
                 GLES20.glDisable(GLES20.GL_STENCIL_TEST)
             }
         } else if (drawProjectedShadow) {
+            GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glEnable(GLES20.GL_STENCIL_TEST)
             GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
             GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
@@ -423,6 +426,7 @@ class ShowroomRenderer(
             garageFloorBuffer?.draw(shader)
             GLES20.glColorMask(true, true, true, true)
             GLES20.glDepthMask(true)
+            GLES20.glEnable(GLES20.GL_BLEND)
         }
 
         // 3. Draw semi-transparent polished concrete floor
@@ -434,7 +438,7 @@ class ShowroomRenderer(
         GLES20.glUniform1f(shader.uShadowPass, 1f)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.rotateM(modelMatrix, 0, carYawAngle, 0f, 1f, 0f)
-        uploadMatrices(modelMatrix)
+        uploadMatrices(modelMatrix, uploadNormals = false)
         carShadowBuffer?.draw(shader)
 
         if (drawProjectedShadow) {
@@ -485,7 +489,8 @@ class ShowroomRenderer(
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glDepthMask(true)
 
-        // 5. Draw real opaque garage structure & glowing overhead LED strips
+        // 5. Draw real opaque garage structure & glowing overhead LED strips (blending off = peak fill-rate!)
+        GLES20.glDisable(GLES20.GL_BLEND)
         setIdentityAndUpload()
         garageStructureBuffer?.draw(shader)
         garageEmissiveBuffer?.draw(shader)
@@ -493,6 +498,7 @@ class ShowroomRenderer(
         // 6. Draw hero vehicle chassis + spinning wheels + upright calipers
         Matrix.setIdentityM(reflMatrix, 0)
         drawVehicleAssembly(reflMatrix, revLift, revRoll)
+        GLES20.glEnable(GLES20.GL_BLEND)
     }
 
     /**

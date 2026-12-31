@@ -277,9 +277,9 @@ class ShaderProgram {
 
             // --- Fast, tile-free procedural hashes ---
             float hash21(vec2 p) {
-                p = fract(p * vec2(234.34, 435.345));
-                p += dot(p, p + 34.23);
-                return fract(p.x * p.y);
+                vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
             }
 
             vec2 hash22(vec2 p) {
@@ -383,6 +383,8 @@ class ShaderProgram {
             float pow3(float x) { return x * x * x; }
             float pow4(float x) { float x2 = x * x; return x2 * x2; }
             float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
+            float pow8(float x) { float x2 = x * x; float x4 = x2 * x2; return x4 * x4; }
+            float pow16(float x) { float x2 = x * x; float x4 = x2 * x2; float x8 = x4 * x4; return x8 * x8; }
 
             vec3 F_Schlick(float cosTheta, vec3 F0) {
                 float om = clamp(1.0 - cosTheta, 0.0, 1.0);
@@ -435,7 +437,7 @@ class ShaderProgram {
                 float sunDot = max(dot(Rn, sDir), 0.0);
                 float sunTight = mix(190.0, 22.0, rough);
                 float sunCore = pow(max(sunDot, 0.0001), sunTight) * (1.75 - rough * 0.92);
-                float sunWide = pow(max(sunDot, 0.0001), 9.0) * 0.40 * (1.0 - rainAmt * 0.55);
+                float sunWide = (pow8(sunDot) * sunDot) * 0.40 * (1.0 - rainAmt * 0.55);
                 vec3 sunTint = isNight > 0.5
                     ? mix(vec3(0.68, 0.86, 1.0), uKeyColor.rgb, 0.35)
                     : mix(uRimColor.rgb, vec3(1.0, 0.97, 0.88), 0.52);
@@ -462,10 +464,11 @@ class ShaderProgram {
                 float coverage = clamp(uWeatherParams.z, 0.0, 1.0);
                 vec3 sDir = dot(uSunDir, uSunDir) > 0.001 ? normalize(uSunDir) : normalize(vec3(0.38, 0.26, 0.89));
 
-                // Smooth Rayleigh-style atmospheric gradient (vertex color carries mid-sky tint)
+                // Smooth analytic Rayleigh-style atmospheric gradient (zero triangle-ring seams!)
                 float hFactor = smoothstep(-0.08, 0.58, max(dy, -0.08));
-                vec3 baseSky = mix(uHorizonColor, vColor.rgb, smoothstep(-0.02, 0.24, max(dy, -0.02)));
-                baseSky = mix(baseSky, uZenithColor, smoothstep(0.18, 0.82, max(dy, 0.0)));
+                vec3 midSky = mix(uHorizonColor, uZenithColor, 0.42);
+                vec3 baseSky = mix(uHorizonColor, midSky, smoothstep(-0.02, 0.22, max(dy, -0.02)));
+                baseSky = mix(baseSky, uZenithColor, smoothstep(0.16, 0.78, max(dy, 0.0)));
 
                 // Below-horizon soft atmospheric haze so dips/bridges never expose a harsh seam
                 vec3 groundHaze = mix(uHorizonColor * 0.72, uZenithColor * 0.45, smoothstep(-0.02, -0.35, dy));
@@ -474,17 +477,19 @@ class ShaderProgram {
                 // Sun / Moon alignment
                 float cosS = max(dot(d, sDir), 0.0);
                 float horizonGlow = exp(-abs(dy) * 7.5);
+                float cosS16 = pow16(cosS);
+                float cosS32 = cosS16 * cosS16;
 
                 if (isNight < 0.5) {
                     // Warm Mie forward-scattering glow sweeping across the sky around the sun
                     float mieBroad = pow4(cosS) * 0.42 * (1.0 - rainAmt * 0.72);
-                    float mieTight = pow(max(cosS, 0.0001), 28.0) * 0.68 * (1.0 - rainAmt * 0.78);
+                    float mieTight = (cosS16 * pow8(cosS) * pow4(cosS)) * 0.68 * (1.0 - rainAmt * 0.78);
                     vec3 sunTint = mix(vec3(1.0, 0.96, 0.84), uKeyColor.rgb, 0.35);
                     col += sunTint * (mieBroad + mieTight) * smoothstep(-0.08, 0.05, dy);
 
                     // Crisp glowing sun disc + bright corona ring right above the horizon
                     float sunDisc = smoothstep(0.9968, 0.9986, cosS) * (1.0 - rainAmt * 0.88);
-                    float sunHalo = pow(max(cosS, 0.0001), 160.0) * 1.15 * (1.0 - rainAmt * 0.82);
+                    float sunHalo = (pow4(cosS32) * cosS32) * 1.15 * (1.0 - rainAmt * 0.82);
                     col += mix(uRimColor.rgb, vec3(1.0, 0.98, 0.90), 0.55) * sunHalo * smoothstep(-0.04, 0.04, dy);
                     col += vec3(1.35, 1.24, 1.02) * sunDisc * smoothstep(-0.02, 0.02, dy);
 
@@ -515,24 +520,26 @@ class ShaderProgram {
 
                     // Luminous moon disc + soft lunar shading + silver atmospheric halo
                     float moonDisc = smoothstep(0.9974, 0.9986, cosS);
-                    float moonHalo = pow(max(cosS, 0.0001), 42.0) * 0.48 + pow(max(cosS, 0.0001), 160.0) * 0.85;
+                    float moonHalo = (cosS32 * pow8(cosS) * pow2(cosS)) * 0.48 + (pow4(cosS32) * cosS32) * 0.85;
                     float crater = 0.86 + 0.14 * valueNoise2D(d.xy * 65.0 + vec2(3.1, 7.2));
                     col += vec3(0.55, 0.80, 1.0) * moonHalo * smoothstep(-0.04, 0.04, dy) * (1.0 - rainAmt * 0.45);
                     col += vec3(0.95, 0.98, 1.05) * crater * moonDisc * 1.25 * smoothstep(-0.02, 0.02, dy);
                 }
 
-                // Drifting 2-octave volumetric-style cloud deck projected smoothly on sky dome
+                // Drifting 2-octave rotated domain-warped cloud deck (zero grid-patch artifacts!)
                 if (dy > 0.015) {
-                    float projScale = 1.65 / (dy + 0.24);
-                    vec2 cloudUv = d.xz * projScale + vec2(uTime * 0.024, uTime * 0.011);
+                    float projScale = 1.65 / (dy + 0.26);
+                    mat2 cloudRot = mat2(0.80, -0.60, 0.60, 0.80);
+                    vec2 cloudUv = d.xz * projScale + vec2(uTime * 0.022, uTime * 0.010);
                     float c1 = valueNoise2D(cloudUv);
-                    float c2 = valueNoise2D(cloudUv * 2.35 + vec2(-uTime * 0.014, 4.7));
-                    float cloudShape = c1 * 0.68 + c2 * 0.32;
+                    vec2 cloudUv2 = cloudRot * (cloudUv * 2.15 + vec2(c1 * 0.55, -c1 * 0.42)) + vec2(-uTime * 0.012, 4.7);
+                    float c2 = valueNoise2D(cloudUv2);
+                    float cloudShape = c1 * 0.64 + c2 * 0.36;
                     float threshold = mix(0.68, 0.32, coverage);
-                    float cloudAlpha = smoothstep(threshold, threshold + 0.26, cloudShape);
+                    float cloudAlpha = smoothstep(threshold, threshold + 0.28, cloudShape);
 
                     // Fade smoothly near horizon so clouds merge seamlessly with aerial haze
-                    cloudAlpha *= smoothstep(0.015, 0.14, dy);
+                    cloudAlpha *= smoothstep(0.015, 0.16, dy);
                     float lightRim = smoothstep(0.35, 0.82, c2) * 0.45 + 0.55;
                     float sunEdge = pow3(cosS);
 
@@ -931,6 +938,13 @@ class ShaderProgram {
                     fragColor = vec4(0.008, 0.010, 0.016, vColor.a * 0.78);
                     return;
                 }
+                // Baked unlit translucent ground shadows for trees, grandstands, garages, gantries & signs
+                if (vMaterial.z < -0.5) {
+                    float fogArgS = length(uCameraPos - vWorldPos) * uFogDensity;
+                    float fogS = clamp(exp(-(fogArgS * fogArgS)), 0.0, 1.0);
+                    fragColor = vec4(0.010, 0.014, 0.022, vColor.a * 0.74 * fogS);
+                    return;
+                }
 
                 // ------------------------------------------------------------------
                 // 1b. Procedural Volumetric Blur VFX Pass (zero primitive shapes!)
@@ -1146,7 +1160,8 @@ class ShaderProgram {
                         * (1.0 - smoothstep(0.32, 0.52, max(baseColor.g, baseColor.b)));
                     if (isTailRed > 0.05) {
                         float brake = clamp(uBrakeIntensity, 0.0, 1.0);
-                        float viewAlign = pow(max(dot(Ngeom, V), 0.0001), 1.6);
+                        float nvTail = max(dot(Ngeom, V), 0.0);
+                        float viewAlign = nvTail * sqrt(max(nvTail, 0.0001));
                         // Bright vivid scarlet-ruby LED running lamps when cruising (never look dark/unlit!)
                         vec3 runningCore = mix(vec3(1.0, 0.16, 0.12), vec3(1.0, 0.42, 0.28), viewAlign * 0.42);
                         // Intense coral-white laser diode flare when actively braking
@@ -1330,8 +1345,8 @@ class ShaderProgram {
                                 float Fcoat = 0.06 + 0.94 * pow4(omC);
                                 vec3 Hcoat = normalize(Lkey + V);
                                 float ndh = max(dot(N, Hcoat), 0.0001);
-                                float sunGlint = pow(ndh, 68.0) * diffKey * 1.75;
-                                float sunBloom = pow(ndh, 16.0) * diffKey * 0.28;
+                                float sunGlint = (pow4(pow16(ndh)) * pow4(ndh)) * diffKey * 1.75;
+                                float sunBloom = pow16(ndh) * diffKey * 0.28;
                                 clearCoatTerm = envSample * (clearCoat * (0.32 + 1.38 * Fcoat))
                                     + uKeyColor.rgb * uKeyColor.a * (sunGlint + sunBloom) * clearCoat;
                             }

@@ -71,12 +71,12 @@ object Bmv507Builder {
             sillMat = VertexMaterial.CHROME,
             centerCrownBoost = 0.014f,
             extraColorFn = { rIdx, segIdx ->
-                val origSpan = rIdx / 4
+                val origSpan = rIdx / 8
                 // Color the recessed open cockpit interior tub warm saddle tan!
                 if (origSpan in 5..6 && segIdx in 5..8) tanDark else null
             },
             extraMatFn = { rIdx, segIdx ->
-                val origSpan = rIdx / 4
+                val origSpan = rIdx / 8
                 if (origSpan in 5..6 && segIdx in 5..8) VertexMaterial.MATTE_RUBBER else null
             }
         )

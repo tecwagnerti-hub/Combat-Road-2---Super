@@ -68,9 +68,7 @@ object Mercedez300SlBuilder {
             mb.addWheelArchFlare(sign * 0.89f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
             mb.addWheelArchFlare(sign * 0.895f, rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
 
-            // Raised eyebrow horizontal crease above each wheel arch
-            mb.addChamferedPrism(Vec3(sign * 0.895f, 0.765f, zFront - 0.02f), 0.028f, 0.016f, 0.36f, 0.008f, paint.brighten(1.08f), paintMat)
-            mb.addChamferedPrism(Vec3(sign * 0.905f, 0.785f, zRear + 0.02f), 0.026f, 0.015f, 0.34f, 0.008f, paint.brighten(1.08f), paintMat)
+            // Side wheel arches kept clean without protruding horizontal rods
 
             // Signature twin horizontal chrome side cooling gills behind front wheels!
             mb.addChamferedPrism(Vec3(sign * 0.885f, 0.61f, 0.62f), 0.010f, 0.072f, 0.145f, 0.006f, darkTrim, VertexMaterial.DARK_PLASTIC)
