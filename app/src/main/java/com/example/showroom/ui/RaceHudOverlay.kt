@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -142,6 +143,14 @@ fun RaceHudOverlay(
     onCycleBagSlot: (Int) -> Unit = {},
     onFirePowerUp: (Boolean) -> Unit = {},
     onNitroHeldChanged: ((Boolean) -> Unit)? = null,
+    onOpenOptions: () -> Unit = {},
+    motionBlurEnabled: Boolean = true,
+    motionBlurStrength: Float = 0.75f,
+    rearViewMirrorEnabled: Boolean = true,
+    showFpsCounter: Boolean = false,
+    fpsValue: Int = 60,
+    pauseFocusedIndex: Int = 0, // 0=resume, 1=options, 2=restart, 3=garage
+    finishFocusedIndex: Int = 0, // 0=restart, 1=garage
     modifier: Modifier = Modifier
 ) {
     val animNitro by animateFloatAsState(
@@ -178,12 +187,14 @@ fun RaceHudOverlay(
         val mirrorHeightPx = screenHpx * RaceRenderer.MIRROR_HEIGHT_FRAC
         val mirrorBottomDp = with(density) { (mirrorTopPx + mirrorHeightPx).toDp() }
 
-        // 1. Peripheral speed vignette + road-edge motion streaks
-        SpeedMotionBlurOverlay(
-            speedKmh = hud.speedKmh,
-            nitroActive = hud.nitroActive,
-            modifier = Modifier.fillMaxSize()
-        )
+        // 1. Peripheral speed vignette + road-edge motion streaks (respects graphics settings)
+        if (motionBlurEnabled && motionBlurStrength > 0.05f) {
+            SpeedMotionBlurOverlay(
+                speedKmh = (hud.speedKmh * motionBlurStrength).roundToInt(),
+                nitroActive = hud.nitroActive,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // 1b. Impact flash vignette on hard collision / explosion
         if (hud.damageFlash > 0.04f) {
@@ -311,16 +322,18 @@ fun RaceHudOverlay(
             }
 
             // Center Trapezoid Mirror Frame (around stencil-masked live 3D GL rear view!)
-            TrapezoidMirrorFrame(
-                health = hud.playerHealth,
-                repairAuraActive = hud.repairAuraActive,
-                showIntegrityBar = true,
-                modifier = Modifier
-                    .offset(x = mirrorLeftDp, y = mirrorTopDp)
-                    .width(mirrorWidthDp),
-                mirrorWidthDp = mirrorWidthDp,
-                mirrorHeightDp = mirrorHeightDp
-            )
+            if (rearViewMirrorEnabled) {
+                TrapezoidMirrorFrame(
+                    health = hud.playerHealth,
+                    repairAuraActive = hud.repairAuraActive,
+                    showIntegrityBar = true,
+                    modifier = Modifier
+                        .offset(x = mirrorLeftDp, y = mirrorTopDp)
+                        .width(mirrorWidthDp),
+                    mirrorWidthDp = mirrorWidthDp,
+                    mirrorHeightDp = mirrorHeightDp
+                )
+            }
 
             // Flanking Camera circle button (right of mirror)
             IconButton(
@@ -586,10 +599,17 @@ fun RaceHudOverlay(
                         .size(width = 58.dp, height = 74.dp)
                 )
 
-                // Exact vertical smoked-bar leaderboard with colored rank badge + racer name + checkered flag!
+                // Exact vertical smoked-bar leaderboard (compact window for 12-racer grid!)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val board = hud.leaderboard
-                    board.forEach { entry ->
+                    val visibleBoard = if (board.size <= 6) {
+                        board
+                    } else {
+                        val playerIdx = board.indexOfFirst { it.isPlayer }.coerceAtLeast(0)
+                        val start = (playerIdx - 2).coerceIn(0, board.size - 6)
+                        board.subList(start, start + 6)
+                    }
+                    visibleBoard.forEach { entry ->
                         LeaderboardStripRow(entry = entry)
                     }
                     // Subtle compact lap indicator right under leaderboard
@@ -606,6 +626,20 @@ fun RaceHudOverlay(
                             .align(Alignment.End)
                             .padding(top = 2.dp, end = 2.dp)
                     )
+                    if (showFpsCounter) {
+                        Text(
+                            text = "$fpsValue FPS",
+                            fontFamily = JetBrainsMonoFont,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (fpsValue >= 50) TrackGreen else if (fpsValue >= 30) RaceAmber else CrimsonAlert,
+                            style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow),
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(top = 2.dp, end = 2.dp)
+                                .testTag("hud_fps_counter")
+                        )
+                    }
                 }
             }
         }
@@ -755,6 +789,15 @@ fun RaceHudOverlay(
                         icon = Icons.Filled.PlayArrow,
                         onClick = onTogglePause,
                         testTag = "pause_resume_button",
+                        isFocused = pauseFocusedIndex == 0,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    MotorsportSecondaryButton(
+                        text = "OPÇÕES / GRÁFICOS",
+                        icon = Icons.Filled.Tune,
+                        onClick = onOpenOptions,
+                        testTag = "pause_options_button",
+                        isFocused = pauseFocusedIndex == 1,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -766,6 +809,7 @@ fun RaceHudOverlay(
                             icon = Icons.Filled.Replay,
                             onClick = onRestart,
                             testTag = "pause_restart_button",
+                            isFocused = pauseFocusedIndex == 2,
                             modifier = Modifier.weight(1f)
                         )
                         MotorsportSecondaryButton(
@@ -773,6 +817,7 @@ fun RaceHudOverlay(
                             icon = Icons.Filled.Garage,
                             onClick = onReturnGarage,
                             testTag = "pause_garage_button",
+                            isFocused = pauseFocusedIndex == 3,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -843,6 +888,7 @@ fun RaceHudOverlay(
                             icon = Icons.Filled.Replay,
                             onClick = onRestart,
                             testTag = "finish_restart_button",
+                            isFocused = finishFocusedIndex == 0,
                             modifier = Modifier.weight(1f)
                         )
                         MotorsportSecondaryButton(
@@ -850,6 +896,7 @@ fun RaceHudOverlay(
                             icon = Icons.Filled.Garage,
                             onClick = onReturnGarage,
                             testTag = "finish_garage_button",
+                            isFocused = finishFocusedIndex == 1,
                             modifier = Modifier.weight(1f)
                         )
                     }

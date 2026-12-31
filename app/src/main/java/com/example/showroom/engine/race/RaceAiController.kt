@@ -1,6 +1,7 @@
 package com.example.showroom.engine.race
 
 import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.model.AiDifficulty
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -13,29 +14,26 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Built-from-scratch autonomous racing pilot AI using:
- *  - Precomputed smoothed circuit curvature (signed arc-rate over a 40m baseline)
- *  - Multi-pass Gaussian Out -> Apex -> Out racing line clamped strictly inside asphalt
- *  - Forward/backward propagated physics speed profile (brakes at the exact right meter!)
- *  - Curvature Feedforward + Stanley Cross-Track + Pure-Pursuit heading control
- *    (zero weaving at 300+ km/h, nails every apex cleanly)
- *  - Relative-closing-speed overtaking, side-by-side courtesy, hazard dodging, and solid rival separation
- *
- * Uses the EXACT same right-handed coordinate frame as the player car & InterlagosTrack:
- *  - fwd   = (sin(yaw), 0, cos(yaw))
- *  - right = (-cos(yaw), 0, sin(yaw))  (+ = right side of track)
- *  - curvature > 0 = LEFT curve (inside apex is -right)
- *  - curvature < 0 = RIGHT curve (inside apex is +right)
- *  - omegaRad > 0 turns RIGHT (headingYawDeg decreases!)
+ * Autonomous racing pilot AI with:
+ *  - Per-car physics limits derived from each ShowroomCarId (real speed, power, weight, grip!)
+ *  - Precomputed Out -> Apex -> Out line & braking profile scaled by AiDifficulty (5 tiers)
+ *  - Committed overtake hysteresis (eliminates left/right jitter & laggy corner-hugging)
+ *  - Racecraft ("malandragem"): slipstream drafting + slingshot, defensive inside-line blocking,
+ *    corner-entry late braking / dive-bombs, smart nitro usage, and boost-pad hunting
+ *  - Full 3D orthonormal frame support for Suzuka crossover bridge & Silverstone 360° loop!
+ *  - Smooth frame-to-frame interpolation snapshot (`prev*`) updated before every fixed tick
  */
-class RaceAiController(private val track: InterlagosTrack) {
+class RaceAiController(
+    private val track: InterlagosTrack,
+    private val aiDifficulty: AiDifficulty = AiDifficulty.PROFISSIONAL
+) {
 
     private val count: Int = track.samples.size
     private val invTrackLen: Float = 1f / track.totalLength.coerceAtLeast(100f)
     private val segDist = FloatArray(count)
     private val kappa = FloatArray(count)          // signed curvature (1/m): + = LEFT, - = RIGHT
-    private val idealLane = FloatArray(count)      // meters along sample.right (strictly inside asphalt)
-    private val profileSpeed = FloatArray(count)   // physics-feasible target speed (m/s)
+    private val idealLane = FloatArray(count)      // meters along sample.right
+    private val baseProfileCurv = FloatArray(count) // peak local curvature for per-car speed limit calc
 
     private val lookSample = MutableTrackSample()
     private val proj = MutableTrackProjection()
@@ -50,14 +48,19 @@ class RaceAiController(private val track: InterlagosTrack) {
             val a = samples[i].position
             val b = samples[(i + 1) % count].position
             val dx = b.x - a.x
+            val dy = b.y - a.y
             val dz = b.z - a.z
-            segDist[i] = sqrt(dx * dx + dz * dz).coerceAtLeast(0.5f)
+            segDist[i] = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.5f)
         }
 
-        // 1. Exact signed geometric curvature over a +/-4-segment baseline (~54m) for zero spline noise
         val span = 4
         val rawK = FloatArray(count)
         for (i in 0 until count) {
+            val s = samples[i]
+            if (s.isLoop) {
+                rawK[i] = 0f
+                continue
+            }
             val iPrev = (i - span + count) % count
             val iNext = (i + span) % count
             val f0 = samples[iPrev].forward
@@ -66,7 +69,7 @@ class RaceAiController(private val track: InterlagosTrack) {
             val l1 = sqrt(f1.x * f1.x + f1.z * f1.z).coerceAtLeast(1e-5f)
             val p0x = f0.x / l0; val p0z = f0.z / l0
             val p1x = f1.x / l1; val p1z = f1.z / l1
-            val cross = p0z * p1x - p0x * p1z // + = LEFT curve, - = RIGHT curve
+            val cross = p0z * p1x - p0x * p1z
             val dot = p0x * p1x + p0z * p1z
             val dTheta = atan2(cross, dot)
             var ds = 0f
@@ -78,7 +81,6 @@ class RaceAiController(private val track: InterlagosTrack) {
             rawK[i] = (dTheta / ds.coerceAtLeast(1f)).coerceIn(-0.045f, 0.045f)
         }
 
-        // Smooth curvature slightly to keep steering feedforward silky
         val tmp = FloatArray(count)
         rawK.copyInto(kappa)
         repeat(4) {
@@ -91,17 +93,20 @@ class RaceAiController(private val track: InterlagosTrack) {
             tmp.copyInto(kappa)
         }
 
-        // 2. Build optimal Out -> Apex -> Out racing line clamped strictly INSIDE painted track edge
+        // Precompute Out -> Apex -> Out line clamped safely inside asphalt (leaves corner room, never hugs edge!)
         for (i in 0 until count) {
             val s = samples[i]
-            val usable = (s.halfWidth - 3.8f).coerceAtLeast(4.2f)
-            val k = kappa[i]
-            // Shift inside apex: LEFT curve (k > 0) -> negative right; RIGHT curve (k < 0) -> positive right
-            val bendStrength = (abs(k) / 0.0115f).coerceIn(0f, 1f)
-            idealLane[i] = -sign(k) * usable * 0.64f * bendStrength
+            if (s.isLoop) {
+                idealLane[i] = 0f
+            } else {
+                val usable = (s.halfWidth - 4.4f).coerceAtLeast(3.8f)
+                val k = kappa[i]
+                val bendStrength = (abs(k) / 0.011f).coerceIn(0f, 1f)
+                idealLane[i] = -sign(k) * usable * 0.58f * bendStrength
+            }
+            baseProfileCurv[i] = maxOf(abs(kappa[i]), abs(rawK[i]) * 0.85f)
         }
-        // Broad Gaussian smoothing creates natural wide entry -> tight apex -> wide exit!
-        repeat(24) {
+        repeat(22) {
             for (i in 0 until count) {
                 val p = idealLane[(i - 1 + count) % count]
                 val c = idealLane[i]
@@ -109,54 +114,47 @@ class RaceAiController(private val track: InterlagosTrack) {
                 tmp[i] = p * 0.25f + c * 0.5f + n * 0.25f
             }
             for (i in 0 until count) {
-                val usable = (samples[i].halfWidth - 3.8f).coerceAtLeast(4.2f)
+                val usable = (samples[i].halfWidth - 4.4f).coerceAtLeast(3.8f)
                 idealLane[i] = tmp[i].coerceIn(-usable, usable)
             }
         }
+    }
 
-        // 3. Three-pass physics speed profile around the closed loop
-        val maxStraightSpeed = 84f   // ~302 km/h top pace for skilled pilots
-        val aLatMax = 24.5f          // confident arcade-simcade corner grip
-        val aBrake = 13.0f           // conservative brake decel so AI NEVER overshoots hairpins!
-        val aAccel = 14.5f
+    /**
+     * Computes a realistic speed limit for a specific car & difficulty by propagating
+     * braking and acceleration ahead along the spline (~220m horizon) — fast & zero allocations!
+     */
+    private fun computeLookaheadTargetSpeed(
+        startIdx: Int,
+        maxStraightSpeed: Float,
+        aLatMax: Float,
+        aBrake: Float,
+        diveBombBonus: Float
+    ): Float {
+        var bestAllowed = maxStraightSpeed
+        var distAccum = 0f
+        var idx = startIdx
+        val maxHorizon = 240f
+        val effectiveBrake = aBrake * (1f + diveBombBonus * 0.22f)
 
-        for (i in 0 until count) {
-            // Use peak curvature in a tight local neighborhood so apex braking settles cleanly
-            val kAbs = maxOf(
-                abs(kappa[i]),
-                abs(rawK[i]) * 0.90f
-            )
-            profileSpeed[i] = if (kAbs < 0.0014f) {
+        var step = 0
+        while (distAccum < maxHorizon && step < 48) {
+            val s = track.samples[idx]
+            val k = baseProfileCurv[idx]
+            val cornerSpeed = if (s.isLoop) {
+                maxStraightSpeed // Stay FLAT-OUT through the 360° vertical loop!
+            } else if (k < 0.0012f) {
                 maxStraightSpeed
             } else {
-                sqrt(aLatMax / kAbs).coerceIn(22f, maxStraightSpeed)
+                sqrt(aLatMax / k).coerceIn(19f, maxStraightSpeed)
             }
+            val reachable = sqrt(cornerSpeed * cornerSpeed + 2f * effectiveBrake * distAccum)
+            if (reachable < bestAllowed) bestAllowed = reachable
+            distAccum += segDist[idx]
+            idx = (idx + 1) % count
+            step++
         }
-        // Backward braking propagation around closed loop
-        repeat(3) {
-            for (i in count - 1 downTo 0) {
-                val next = (i + 1) % count
-                val allowed = sqrt(profileSpeed[next] * profileSpeed[next] + 2f * aBrake * segDist[i])
-                if (allowed < profileSpeed[i]) profileSpeed[i] = allowed
-            }
-        }
-        // Forward acceleration propagation around closed loop
-        repeat(3) {
-            for (i in 0 until count) {
-                val prev = (i - 1 + count) % count
-                val allowed = sqrt(profileSpeed[prev] * profileSpeed[prev] + 2f * aAccel * segDist[prev])
-                if (allowed < profileSpeed[i]) profileSpeed[i] = allowed
-            }
-        }
-        repeat(4) {
-            for (i in 0 until count) {
-                val p = profileSpeed[(i - 1 + count) % count]
-                val c = profileSpeed[i]
-                val n = profileSpeed[(i + 1) % count]
-                tmp[i] = p * 0.25f + c * 0.5f + n * 0.25f
-            }
-            tmp.copyInto(profileSpeed)
-        }
+        return bestAllowed
     }
 
     fun stepRivals(
@@ -172,11 +170,48 @@ class RaceAiController(private val track: InterlagosTrack) {
         playerTotalProgress: Float,
         isPlayerCrashing: Boolean
     ) {
-        val suspDamp = (1f - exp(-dt * 9.5)).toFloat()
+        val suspDamp = (1f - exp(-dt * 10.0)).toFloat()
+        val trackGrip = track.theme.gripMultiplier
 
         for (rIdx in rivals.indices) {
             val rival = rivals[rIdx]
-            val diff = rival.difficulty.coerceIn(0.70f, 0.98f)
+
+            // Snapshot previous transform for silky frame interpolation in RaceRenderer!
+            rival.prevPosition = rival.position
+            rival.prevYawDeg = rival.yawDeg
+            rival.prevPitchDeg = rival.pitchDeg
+            rival.prevRollDeg = rival.rollDeg
+
+            // Individual car & national-style pilot personality derived from rival.carId + pilotProfile + AiDifficulty!
+            val car = rival.carId
+            val p = rival.pilotProfile
+            val personalSkill = (p?.paceOffset ?: rival.difficulty).coerceIn(0.90f, 1.06f)
+            val brakeAgg = p?.brakingAggression ?: 1.0f
+            val apexCut = p?.apexCut ?: 1.0f
+            val driftStyle = p?.driftTendency ?: 0.35f
+            val nitroThresh = p?.nitroThreshold ?: 30f
+            val nitroCdBias = p?.nitroCooldownBias ?: 1.0f
+            val defAgg = p?.defenseAggression ?: 0.65f
+            val ovBold = p?.overtakeBoldness ?: 0.70f
+            val mSeed = p?.mistakePatternSeed ?: (rIdx * 31 + 17)
+
+            val myTotalProgPre = (rival.lap - 1) + rival.progress
+            val playerGapM = (playerTotalProgress - myTotalProgPre) * track.totalLength
+            // FACIL empathy: when the player is losing/falling behind (playerGapM < -20m), AI notices & commits more errors!
+            val easyEmpathy = if (aiDifficulty == AiDifficulty.FACIL && isRaceStarted && playerGapM < -18f) {
+                ((-playerGapM - 18f) / 140f).coerceIn(0f, 1f)
+            } else 0f
+            // PROFISSIONAL adaptive rival: lifts pace subtly when player is pulling away to fight for the win!
+            val proAdapt = if (aiDifficulty == AiDifficulty.PROFISSIONAL && isRaceStarted && playerGapM > 22f) {
+                ((playerGapM - 22f) / 220f).coerceIn(0f, 0.08f)
+            } else 0f
+
+            val effectivePace = (aiDifficulty.paceFactor * (1f + proAdapt) - easyEmpathy * 0.14f).coerceIn(0.66f, 1.12f)
+            val carTopSpeedMs = (car.topSpeedKmh / 3.6f) * (0.94f + effectivePace * 0.10f) * (0.96f + (personalSkill - 0.94f) * 0.45f)
+            val powerToWeight = (car.horsepower.toFloat() / car.weightKg.toFloat()).coerceIn(0.11f, 0.65f)
+            val carAccelMs2 = (7.2f + powerToWeight * 24.5f) * aiDifficulty.accelUsage * (0.94f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
+            val carBrakeMs2 = (11.5f + car.gripScore * 6.5f) * aiDifficulty.brakePrecision * brakeAgg
+            val carLatMax = (15.5f + car.gripScore * 14.5f) * trackGrip * aiDifficulty.gripUsage
 
             if (rival.respawnTimer > 0f) {
                 rival.respawnTimer = (rival.respawnTimer - dt).coerceAtLeast(0f)
@@ -189,17 +224,22 @@ class RaceAiController(private val track: InterlagosTrack) {
             if (rival.oilSlipTimer > 0f) rival.oilSlipTimer = (rival.oilSlipTimer - dt).coerceAtLeast(0f)
             if (rival.wobbleTimer > 0f) {
                 rival.wobbleTimer = (rival.wobbleTimer - dt).coerceAtLeast(0f)
-                rival.wobblePhase += dt * 12.0f
+                rival.wobblePhase += dt * 11.0f
             }
             if (rival.spinTimer > 0f) {
                 rival.spinTimer = (rival.spinTimer - dt).coerceAtLeast(0f)
-                rival.spinAngleDeg = (rival.spinAngleDeg + dt * 260f) % 360f
+                rival.spinAngleDeg = (rival.spinAngleDeg + dt * 250f) % 360f
             } else {
                 rival.spinAngleDeg *= exp(-dt * 6.5).toFloat()
             }
+            if (rival.laneCommitTimer > 0f) rival.laneCommitTimer = (rival.laneCommitTimer - dt).coerceAtLeast(0f)
+            if (rival.defenseTimer > 0f) rival.defenseTimer = (rival.defenseTimer - dt).coerceAtLeast(0f)
+            if (rival.boostPadCooldown > 0f) rival.boostPadCooldown = (rival.boostPadCooldown - dt).coerceAtLeast(0f)
+            if (rival.loopExitGraceTimer > 0f) rival.loopExitGraceTimer = (rival.loopExitGraceTimer - dt).coerceAtLeast(0f)
+            if (rival.nitroCooldownTimer > 0f) rival.nitroCooldownTimer = (rival.nitroCooldownTimer - dt).coerceAtLeast(0f)
 
-            // 1. Project current position onto track spline
-            track.projectInto(rival.position.x, rival.position.z, rival.hintSampleIdx, proj)
+            // 1. 3D Local spline projection (handles Suzuka bridge & Silverstone 360° loop cleanly!)
+            track.projectInto(rival.position.x, rival.position.y, rival.position.z, rival.hintSampleIdx, proj)
             rival.hintSampleIdx = proj.sampleIndex
             val ms = proj.sample
             val prevProg = rival.progress
@@ -208,16 +248,38 @@ class RaceAiController(private val track: InterlagosTrack) {
             rival.lateralOffset = proj.lateralOffset
             rival.groundY = proj.groundY
 
+            // Store track 3D orthonormal frame for upside-down rendering in 360° loop!
+            rival.trackFwdX = ms.fwdX; rival.trackFwdY = ms.fwdY; rival.trackFwdZ = ms.fwdZ
+            rival.trackRightX = ms.rightX; rival.trackRightY = ms.rightY; rival.trackRightZ = ms.rightZ
+            rival.trackUpX = ms.upX; rival.trackUpY = ms.upY; rival.trackUpZ = ms.upZ
+            rival.isOnLoop = ms.isLoop
+
             val idx = proj.sampleIndex
             val speedNow = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
-            val usableHalfW = (ms.halfWidth - 3.0f).coerceAtLeast(4.5f)
+            val usableHalfW = (ms.halfWidth - 3.4f).coerceAtLeast(4.2f)
             val myTotalProg = (rival.lap - 1) + rival.progress
 
-            // 2. Base desired lane = precomputed smooth racing line + slight driver offset on straights
-            val cornerTightness = (abs(kappa[idx]) / 0.0085f).coerceIn(0f, 1f)
-            var desiredLane = idealLane[idx] + rival.targetLane * (1f - cornerTightness) * 0.45f
+            // Check Silverstone Nitro Boost Pads!
+            if (track.boostPads.isNotEmpty() && rival.boostPadCooldown <= 0f) {
+                for (pad in track.boostPads) {
+                    val dp = abs(wrapProgressDelta(rival.progress - pad.progress)) * track.totalLength
+                    if (dp <= pad.halfLength + 1.5f && abs(rival.lateralOffset - pad.lateralOffset) <= pad.halfWidth + 1.6f) {
+                        rival.nitroCharge = (rival.nitroCharge + 48f).coerceAtMost(100f)
+                        rival.nitroActiveTimer = 1.65f
+                        rival.boostPadCooldown = 1.0f
+                        break
+                    }
+                }
+            }
 
-            // Subtle human variation on lower difficulties (never leaves road!)
+            // 2. Personalized racing line per pilot & difficulty (distinct apex cut, straight bias & mistakes!)
+            val cornerTightness = (abs(kappa[idx]) / 0.0085f).coerceIn(0f, 1f)
+            val baseLine = idealLane[idx] * ((0.42f + aiDifficulty.cornerLineSkill * 0.58f) * apexCut).coerceIn(0.25f, 1.15f)
+            val personalStraightBias = (p?.lineOffsetBias ?: 0f) * usableHalfW * 0.45f
+            var desiredLane = baseLine + (personalStraightBias + rival.targetLane * 0.35f) * (1f - cornerTightness * 0.80f)
+
+            // Desynchronized human mistakes — amplified dynamically on FACIL when the player is losing!
+            val effectiveMistakeRate = (aiDifficulty.mistakeRate + easyEmpathy * 0.38f).coerceIn(0.01f, 0.78f)
             if (rival.mistakeTimer > 0f) {
                 rival.mistakeTimer = (rival.mistakeTimer - dt).coerceAtLeast(0f)
                 desiredLane += rival.mistakeLatBias
@@ -228,53 +290,115 @@ class RaceAiController(private val track: InterlagosTrack) {
             } else {
                 rival.mistakeCooldown -= dt
                 if (rival.mistakeCooldown <= 0f) {
-                    rival.mistakeCooldown = 8.0f + rIdx * 2.7f
-                    val chance = (1f - diff) * 0.65f
-                    if ((((rival.progress * 997f).toInt() + rIdx * 31) % 100) < (chance * 100f).toInt()) {
-                        val sgn = if (((rival.lap + rIdx) and 1) == 0) 1f else -1f
-                        rival.mistakeLatBias = sgn * (0.65f + (1f - diff) * 0.9f)
-                        rival.mistakeThrottleScale = 0.91f + diff * 0.08f
-                        rival.mistakeTimer = 0.75f + (1f - diff) * 0.7f
+                    val baseCd = if (aiDifficulty == AiDifficulty.FACIL) 4.2f else 6.8f
+                    rival.mistakeCooldown = baseCd + (mSeed % 7) * 1.1f + (1f - easyEmpathy) * 1.8f
+                    val roll = ((rival.progress * 997f).toInt() + mSeed * 17 + rival.lap * 29) % 100
+                    if (roll < (effectiveMistakeRate * 100f).toInt()) {
+                        val sgn = if (((rival.lap + mSeed) and 1) == 0) 1f else -1f
+                        rival.mistakeLatBias = sgn * (0.9f + effectiveMistakeRate * 2.8f)
+                        rival.mistakeThrottleScale = (0.88f - effectiveMistakeRate * 0.14f).coerceIn(0.70f, 0.96f)
+                        rival.mistakeTimer = 0.75f + effectiveMistakeRate * 1.15f
                     }
                 }
             }
 
-            // 3. Smart traffic awareness: overtake slower cars cleanly, yield when side-by-side!
-            var trafficSpeedCap = 999f
-            val carPassWidth = 3.65f
+            // Aim for nearby nitro boost pads on Silverstone Metro!
+            if (track.boostPads.isNotEmpty() && !ms.isLoop && rival.laneCommitTimer <= 0f) {
+                for (pad in track.boostPads) {
+                    val dAhead = wrapProgressDelta(pad.progress - rival.progress) * track.totalLength
+                    if (dAhead in 8f..68f) {
+                        desiredLane = pad.lateralOffset.coerceIn(-usableHalfW, usableHalfW)
+                        break
+                    }
+                }
+            }
 
-            fun considerObstacleCar(otherProg: Float, otherLat: Float, otherSpeed: Float) {
+            // 3. "Malandragem": Slipstream / Drafting, Committed Overtakes, Dive-Bombs & Defensive Blocking!
+            var trafficSpeedCap = 999f
+            var draftingActive = false
+            var diveBombBonus = 0f
+            val carPassWidth = 3.9f
+
+            // Defensive blocking when player is rapidly closing from behind (committed once — no illegal weaving!)
+            if (!isPlayerCrashing && isRaceStarted && !ms.isLoop && aiDifficulty.defenseSkill > 0.15f) {
+                val playerGapBehind = wrapProgressDelta(rival.progress - playerProgress) * track.totalLength
+                if (playerGapBehind in 4.0f..26.0f && playerSpeedMs > speedNow - 3.5f) {
+                    if (rival.defenseTimer <= 0f) {
+                        // Look ahead for upcoming turn inside line — defend it like a seasoned pro!
+                        val nextTurnIdx = (idx + 14) % count
+                        val kAhead = kappa[nextTurnIdx]
+                        rival.defenseLane = if (abs(kAhead) > 0.004f) {
+                            (-sign(kAhead) * (usableHalfW * 0.55f)).coerceIn(-usableHalfW, usableHalfW)
+                        } else {
+                            // Mirror player's lane on straightaway smoothly
+                            playerLateralOffset.coerceIn(-usableHalfW * 0.75f, usableHalfW * 0.75f)
+                        }
+                        rival.defenseTimer = 1.6f + aiDifficulty.defenseSkill * 1.1f
+                    }
+                    val blendDef = (aiDifficulty.defenseSkill * defAgg * 0.85f).coerceIn(0f, 0.92f)
+                    desiredLane = desiredLane * (1f - blendDef) + rival.defenseLane * blendDef
+                }
+            }
+
+            fun evaluateTrafficCar(otherProg: Float, otherLat: Float, otherSpeed: Float, isPlayer: Boolean) {
                 val dAlong = wrapProgressDelta(otherProg - rival.progress) * track.totalLength
-                if (dAlong in -4.2f..46f) {
-                    val latSep = rival.lateralOffset - otherLat
-                    if (dAlong < 5.0f) {
-                        // Side-by-side: hold respectful lateral room, never turn into another car's door!
-                        if (abs(latSep) < carPassWidth) {
-                            val side = if (latSep >= 0f) 1f else -1f
-                            desiredLane = (otherLat + side * carPassWidth).coerceIn(-usableHalfW, usableHalfW)
-                        }
+                if (dAlong !in -4.8f..48f) return
+                val latSep = rival.lateralOffset - otherLat
+
+                if (dAlong < 5.5f) {
+                    // Side-by-side courtesy: hold firm line with clean door-to-door space
+                    if (abs(latSep) < carPassWidth) {
+                        val side = if (latSep >= 0f) 1f else -1f
+                        desiredLane = (otherLat + side * carPassWidth).coerceIn(-usableHalfW, usableHalfW)
+                    }
+                    return
+                }
+
+                // Slipstream drafting behind a car on fast stretches!
+                val onFastStretch = abs(kappa[idx]) < 0.0048f
+                if (onFastStretch && dAlong in 7.0f..36.0f && abs(latSep) < 3.6f && aiDifficulty.slipstreamSkill > 0.1f) {
+                    draftingActive = true
+                    if (dAlong > 15.5f && speedNow <= otherSpeed + 9f) {
+                        // Tuck right behind in the tow to gather massive slingshot speed!
+                        desiredLane = otherLat.coerceIn(-usableHalfW, usableHalfW)
+                        return
+                    }
+                }
+
+                // Time to slingshot / overtake cleanly with HYSTERESIS (zero left-right flickering!)
+                val closing = speedNow - otherSpeed
+                val latToDesired = abs(otherLat - desiredLane)
+                if (latToDesired < carPassWidth + 0.4f && (closing > -5f || dAlong < 20f)) {
+                    val chosenSide = if (rival.laneCommitTimer > 0f && rival.committedPassSide != 0) {
+                        rival.committedPassSide
                     } else {
-                        // Ahead: check if we're closing or blocking our chosen lane
-                        val closing = speedNow - otherSpeed
-                        val latToDesired = abs(otherLat - desiredLane)
-                        if (latToDesired < carPassWidth && (closing > -4f || dAlong < 20f)) {
-                            val leftTarget = (otherLat - carPassWidth - 0.65f)
-                            val rightTarget = (otherLat + carPassWidth + 0.65f)
-                            val leftClear = leftTarget >= -usableHalfW
-                            val rightClear = rightTarget <= usableHalfW
-                            val leftSpace = otherLat - (-usableHalfW)
-                            val rightSpace = usableHalfW - otherLat
-                            desiredLane = when {
-                                leftClear && !rightClear -> leftTarget
-                                rightClear && !leftClear -> rightTarget
-                                leftClear && rightClear -> if (leftSpace >= rightSpace) leftTarget else rightTarget
-                                else -> if (leftSpace >= rightSpace) -usableHalfW else usableHalfW
-                            }
-                            // Only lift/brake if VERY close directly behind and still aligned
-                            if (dAlong < 13.5f && abs(rival.lateralOffset - otherLat) < 2.65f && otherSpeed < speedNow) {
-                                trafficSpeedCap = min(trafficSpeedCap, otherSpeed + (dAlong - 4f).coerceAtLeast(0f) * 0.65f)
-                            }
+                        val leftOpt = otherLat - carPassWidth - 0.8f
+                        val rightOpt = otherLat + carPassWidth + 0.8f
+                        val leftClear = leftOpt >= -usableHalfW
+                        val rightClear = rightOpt <= usableHalfW
+                        val nextK = kappa[(idx + 12) % count]
+                        // Prefer INSIDE line of upcoming corner when overtaking (dive-bomb!)
+                        val insidePref = if (abs(nextK) > 0.0035f) -sign(nextK).toInt() else 0
+                        val s = when {
+                            leftClear && !rightClear -> -1
+                            rightClear && !leftClear -> 1
+                            insidePref != 0 && (aiDifficulty.diveBombSkill * ovBold) > 0.25f -> insidePref
+                            abs(leftOpt - idealLane[idx]) <= abs(rightOpt - idealLane[idx]) -> -1
+                            else -> 1
                         }
+                        rival.committedPassSide = s
+                        rival.laneCommitTimer = 1.35f // commit smoothly — eliminates jitter!
+                        s
+                    }
+                    desiredLane = (otherLat + chosenSide * (carPassWidth + 0.8f)).coerceIn(-usableHalfW, usableHalfW)
+
+                    if (isPlayer && abs(kappa[(idx + 12) % count]) > 0.0045f && dAlong < 24f) {
+                        diveBombBonus = maxOf(diveBombBonus, aiDifficulty.diveBombSkill * ovBold)
+                    }
+
+                    // Gentle throttle lift only if directly bumper-to-bumper behind and still blocked
+                    if (dAlong < 12.5f && abs(latSep) < 2.5f && otherSpeed < speedNow) {
+                        trafficSpeedCap = min(trafficSpeedCap, otherSpeed + (dAlong - 4f).coerceAtLeast(0f) * 0.8f)
                     }
                 }
             }
@@ -283,13 +407,13 @@ class RaceAiController(private val track: InterlagosTrack) {
                 if (oIdx == rIdx) continue
                 val other = rivals[oIdx]
                 if (other.respawnTimer > 0f) continue
-                considerObstacleCar(other.progress, other.lateralOffset, other.speedMs)
+                evaluateTrafficCar(other.progress, other.lateralOffset, other.speedMs, isPlayer = false)
             }
             if (!isPlayerCrashing) {
-                considerObstacleCar(playerProgress, playerLateralOffset, playerSpeedMs)
+                evaluateTrafficCar(playerProgress, playerLateralOffset, playerSpeedMs, isPlayer = true)
             }
 
-            // 4. Smart hazard avoidance (mines & oil slicks ahead in Combat Road)
+            // 4. Smart hazard avoidance (mines & oil slicks in Combat Road)
             if (isCombatMode) {
                 for (h in combat.hazards) {
                     if (!h.active) continue
@@ -298,7 +422,7 @@ class RaceAiController(private val track: InterlagosTrack) {
                     val fwdDist = dxH * ms.fwdX + dzH * ms.fwdZ
                     if (fwdDist in 3.0f..56f) {
                         val hLat = (h.position.x - ms.posX) * ms.rightX + (h.position.z - ms.posZ) * ms.rightZ
-                        val dodgeMargin = 3.9f + (diff - 0.7f) * 2.2f
+                        val dodgeMargin = 4.1f + aiDifficulty.cornerLineSkill * 1.4f
                         if (abs(hLat - desiredLane) < dodgeMargin) {
                             val leftOpt = hLat - dodgeMargin
                             val rightOpt = hLat + dodgeMargin
@@ -316,17 +440,63 @@ class RaceAiController(private val track: InterlagosTrack) {
 
             desiredLane = desiredLane.coerceIn(-usableHalfW, usableHalfW)
 
-            // Smoothly slew rival's planned lane so lane changes are silky and deliberate (never jerky!)
-            val maxLaneRate = if (cornerTightness > 0.55f) 3.2f else 4.8f
-            val laneDelta = (desiredLane - rival.plannedLane).coerceIn(-maxLaneRate * dt, maxLaneRate * dt)
-            rival.plannedLane = (rival.plannedLane + laneDelta).coerceIn(-usableHalfW, usableHalfW)
+            // Smooth, confident lane slew rate (fast enough to pass cleanly, smooth enough to never twitch!)
+            val maxLaneRate = if (cornerTightness > 0.55f) 3.4f else 5.2f
+            val laneError = desiredLane - rival.plannedLane
+            val laneStep = laneError.coerceIn(-maxLaneRate * dt, maxLaneRate * dt)
+            rival.plannedLane = (rival.plannedLane + laneStep).coerceIn(-usableHalfW, usableHalfW)
 
-            // 5. Look-ahead Pure Pursuit + Curvature Feedforward + Stanley Cross-Track Damping
-            val lookAheadM = (16f + speedNow * 0.40f).coerceIn(16f, 44f)
+            // 5. Steering control (loop-safe! inside 360° loop track follows pure loop centerline tangent)
+            val steerTargetSpeed: Float
+            val accelCmd: Float
+            val brakeCmd: Float
+
+            if (ms.isLoop && rival.loopExitGraceTimer <= 0f) {
+                // Analytical lock inside the giant 360° vertical loop — cars rocket smoothly upside-down & EXIT cleanly!
+                val targetLat = rival.plannedLane.coerceIn(-ms.halfWidth + 2.8f, ms.halfWidth - 2.8f)
+                val latDiff = targetLat - rival.lateralOffset
+                val newLat = rival.lateralOffset + latDiff * (1f - exp(-dt * 4.0).toFloat())
+                val loopSpeed = (speedNow + (carAccelMs2 * 1.55f) * dt).coerceIn(64f, maxOf(carTopSpeedMs * 1.28f, 94f))
+                val ds = loopSpeed * dt
+                val nextProg = (rival.progress + ds * invTrackLen) % 1f
+                if (rival.progress > 0.85f && nextProg < 0.15f) rival.lap += 1
+                rival.progress = nextProg
+                // CRITICAL: update hintSampleIdx so next tick NEVER snaps back to loop entry!
+                rival.hintSampleIdx = ((nextProg * count).toInt()) % count
+                track.sampleInto(nextProg, lookSample)
+                rival.position = Vec3(
+                    lookSample.posX + lookSample.rightX * newLat,
+                    lookSample.posY + lookSample.rightY * newLat,
+                    lookSample.posZ + lookSample.rightZ * newLat
+                )
+                rival.velX = lookSample.fwdX * loopSpeed
+                rival.velZ = lookSample.fwdZ * loopSpeed
+                rival.speedMs = loopSpeed
+                rival.headingYawDeg = atan2(lookSample.fwdX, lookSample.fwdZ) * RAD_TO_DEG
+                rival.yawDeg = rival.headingYawDeg
+                rival.trackFwdX = lookSample.fwdX; rival.trackFwdY = lookSample.fwdY; rival.trackFwdZ = lookSample.fwdZ
+                rival.trackRightX = lookSample.rightX; rival.trackRightY = lookSample.rightY; rival.trackRightZ = lookSample.rightZ
+                rival.trackUpX = lookSample.upX; rival.trackUpY = lookSample.upY; rival.trackUpZ = lookSample.upZ
+                if (!lookSample.isLoop) {
+                    rival.isOnLoop = false
+                    rival.loopExitGraceTimer = 0.85f
+                    rival.groundY = lookSample.posY
+                    rival.omegaRad = 0f
+                } else {
+                    rival.isOnLoop = true
+                }
+                rival.isBraking = false
+                rival.steerVisualDeg *= exp(-dt * 8.0).toFloat()
+                val circ = (2.0 * PI * car.wheelRadius).toFloat()
+                rival.wheelSpinDeg = (rival.wheelSpinDeg + (loopSpeed / circ) * 360f * dt) % 360f
+                continue
+            }
+
+            val lookAheadM = (17f + speedNow * 0.42f).coerceIn(17f, 46f)
             val lookProg = (proj.progress + lookAheadM * invTrackLen) % 1f
             val lookIdx = ((lookProg * count).toInt()) % count
             track.sampleInto(lookProg, lookSample)
-            val aimLane = rival.plannedLane.coerceIn(-(lookSample.halfWidth - 3.0f), lookSample.halfWidth - 3.0f)
+            val aimLane = rival.plannedLane.coerceIn(-(lookSample.halfWidth - 3.2f), lookSample.halfWidth - 3.2f)
             val aimX = lookSample.posX + lookSample.rightX * aimLane
             val aimZ = lookSample.posZ + lookSample.rightZ * aimLane
 
@@ -341,77 +511,103 @@ class RaceAiController(private val track: InterlagosTrack) {
             val toAimLen = sqrt(toAimX * toAimX + toAimZ * toAimZ).coerceAtLeast(0.1f)
             val aimDotRight = (toAimX * rightX + toAimZ * rightZ) / toAimLen
             val aimDotFwd = (toAimX * fwdX + toAimZ * fwdZ) / toAimLen
-            // Full -pi..+pi signed angle error (+ = target RIGHT, - = target LEFT)
             val aimErrRad = atan2(aimDotRight, aimDotFwd)
 
-            // Stanley cross-track damping pulls car smoothly onto plannedLane with ZERO weaving
-            val cte = rival.lateralOffset - rival.plannedLane // + = right of lane -> steer left (-)
-            val stanleyRad = -atan2(cte * 1.10f, speedNow + 15f)
+            val cte = rival.lateralOffset - rival.plannedLane
+            val stanleyRad = -atan2(cte * 1.15f, speedNow + 16f)
 
-            // Curvature feedforward predicts exact turn rate needed for upcoming bend!
-            val kNow = kappa[idx]
-            val kAhead = kappa[lookIdx]
-            val kBlend = kNow * 0.55f + kAhead * 0.45f
-
-            val maxYawRate = (2.35f / (1f + speedNow * 0.022f)).coerceIn(0.75f, 2.20f)
+            val kBlend = kappa[idx] * 0.52f + kappa[lookIdx] * 0.48f
+            val maxYawRate = (2.45f / (1f + speedNow * 0.020f)).coerceIn(0.80f, 2.30f)
             val ffOmega = -kBlend * speedNow
             val wobbleOmega = if (rival.wobbleTimer > 0f) sin(rival.wobblePhase) * 0.85f else 0f
-            val fbOmega = (aimErrRad * 2.55f + stanleyRad * 1.95f) * (1.15f + (speedNow / 45f).coerceIn(0f, 0.55f))
+            val fbOmega = (aimErrRad * 2.45f + stanleyRad * 1.90f) * (1.12f + (speedNow / 46f).coerceIn(0f, 0.52f))
             val targetOmega = (ffOmega + fbOmega + wobbleOmega).coerceIn(-maxYawRate, maxYawRate)
 
-            // Visual front wheel steer command aligned with heading error
             val rawSteerVisual = (targetOmega / maxYawRate.coerceAtLeast(0.2f)).coerceIn(-1f, 1f)
-            rival.steerSmoothed += (rawSteerVisual - rival.steerSmoothed) * (1f - exp(-dt * 12.0).toFloat())
+            rival.steerSmoothed += (rawSteerVisual - rival.steerSmoothed) * (1f - exp(-dt * 11.5).toFloat())
 
-            // 6. Physics-profile speed target + fair rubber-banding (close, exciting packs!)
+            // 6. Independent per-pilot nitro usage!
+            // - FACIL: rarely uses nitro when player is trailing
+            // - PROFISSIONAL: uses nitro on EVERY straight!
+            // - IMPLACAVEL: +1.0s extra nitro duration on every activation!
+            val onStraight = abs(kBlend) < (if (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL) 0.0052f else 0.0038f)
+            val eagerStraight = aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL
+            if (isRaceStarted && onStraight && speedNow > 26f && rival.nitroCharge >= nitroThresh &&
+                rival.nitroActiveTimer <= 0f && rival.nitroCooldownTimer <= 0f
+            ) {
+                val allowedByEmpathy = easyEmpathy < 0.35f || ((mSeed + rival.lap) % 3 == 0)
+                val gapToLeader = (playerTotalProgress - myTotalProg) * track.totalLength
+                val shouldFire = eagerStraight || gapToLeader > -30f || draftingActive || track.hasLoop360
+                if (allowedByEmpathy && shouldFire && aiDifficulty.nitroUsage > 0.2f) {
+                    val baseDur = 1.15f + aiDifficulty.nitroUsage * 1.10f + (1f - nitroCdBias) * 0.25f
+                    rival.nitroActiveTimer = (baseDur + aiDifficulty.extraNitroSec).coerceAtLeast(1.0f)
+                    rival.nitroCharge = (rival.nitroCharge - (if (eagerStraight) 26f else 32f)).coerceAtLeast(0f)
+                    rival.nitroCooldownTimer = (if (eagerStraight) 0.8f else 2.2f) * nitroCdBias + (mSeed % 4) * 0.22f
+                }
+            }
+            if (rival.nitroActiveTimer > 0f) {
+                rival.nitroActiveTimer = (rival.nitroActiveTimer - dt).coerceAtLeast(0f)
+            } else {
+                val regenRate = if (eagerStraight) 5.2f else (1.8f + aiDifficulty.nitroUsage * 2.2f)
+                rival.nitroCharge = (rival.nitroCharge + dt * regenRate).coerceAtMost(100f)
+            }
+
+            // 7. Per-car lookahead target speed + subtle fair rubber-banding
             val gapToPlayerM = (playerTotalProgress - myTotalProg) * track.totalLength
+            val rbStr = aiDifficulty.rubberBandStrength
             val rubberBand = when {
                 !isRaceStarted -> 1.0f
-                gapToPlayerM > 70f -> (1.0f + ((gapToPlayerM - 70f) / 300f).coerceAtMost(0.14f))
-                gapToPlayerM < -95f -> (1.0f - ((-gapToPlayerM - 95f) / 360f).coerceAtMost(0.11f))
+                gapToPlayerM > 85f -> (1.0f + ((gapToPlayerM - 85f) / 340f).coerceAtMost(0.14f) * (rbStr / 0.25f).coerceIn(0.2f, 1.2f))
+                gapToPlayerM < -110f -> (1.0f - ((-gapToPlayerM - 110f) / 420f).coerceAtMost(0.10f) * (rbStr / 0.25f).coerceIn(0.2f, 1.2f))
                 else -> 1.0f
             }
-            val skillPace = rival.baseSpeedFactor * (0.94f + diff * 0.08f)
+
+            val draftBoost = if (draftingActive) (1f + 0.075f * aiDifficulty.slipstreamSkill) else 1f
+            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.18f else 1f
+            val effTopSpeed = carTopSpeedMs * rubberBand * draftBoost * nitroSpeedBoost * rival.mistakeThrottleScale
+
+            val lookTargetSpeed = computeLookaheadTargetSpeed(
+                startIdx = idx,
+                maxStraightSpeed = effTopSpeed,
+                aLatMax = carLatMax * (if (draftingActive) 1.02f else 1.0f),
+                aBrake = carBrakeMs2,
+                diveBombBonus = diveBombBonus
+            )
             val offTrackFactor = if (abs(rival.lateralOffset) > ms.halfWidth) 0.78f else 1.0f
             val oilFactor = if (rival.oilSlipTimer > 0f) 0.58f else 1.0f
-            val targetSpeed = min(
-                profileSpeed[idx] * skillPace * rubberBand * rival.mistakeThrottleScale,
-                trafficSpeedCap
-            ) * offTrackFactor * oilFactor
-            val clampedTargetSpeed = targetSpeed.coerceIn(18f, 88f)
+            steerTargetSpeed = min(lookTargetSpeed, trafficSpeedCap) * offTrackFactor * oilFactor
 
-            val speedDiff = clampedTargetSpeed - speedNow
-            val accelCmd = if (speedDiff > 0.35f) (speedDiff / 7.5f).coerceIn(0f, 1f) else 0f
-            val brakeCmd = if (speedDiff < -1.8f) ((-speedDiff - 1.8f) / 10.0f).coerceIn(0f, 1f) else 0f
+            val speedDiff = steerTargetSpeed - speedNow
+            accelCmd = if (speedDiff > 0.3f) (speedDiff / 7.0f).coerceIn(0f, 1f) else 0f
+            brakeCmd = if (speedDiff < -1.6f) ((-speedDiff - 1.6f) / 9.5f).coerceIn(0f, 1f) else 0f
             rival.isBraking = brakeCmd > 0.16f
 
             var fwdSpeed = rival.velX * fwdX + rival.velZ * fwdZ
             var latSpeed = rival.velX * rightX + rival.velZ * rightZ
 
-            // Engine thrust, braking, slope & drag
-            val accelMs2 = (14.5f + diff * 4.5f) * (if (fwdSpeed < 24f) 1.22f else 1.0f)
-            fwdSpeed += (accelCmd * accelMs2 - brakeCmd * 18.0f) * dt
+            val nitroAccelBonus = if (rival.nitroActiveTimer > 0f) 1.45f else 1.0f
+            val accelEff = carAccelMs2 * nitroAccelBonus * (if (draftingActive) 1.14f else 1.0f) * (if (fwdSpeed < 24f) 1.24f else 1.0f)
+            fwdSpeed += (accelCmd * accelEff - brakeCmd * carBrakeMs2 * 1.15f) * dt
             fwdSpeed += -ms.fwdY * 9.5f * dt
-            fwdSpeed -= 0.0011f * fwdSpeed * abs(fwdSpeed) * dt
-            if (isRaceStarted && fwdSpeed < 6.0f) {
-                // Guaranteed launch & anti-stall push
-                fwdSpeed += 12.0f * dt
-            }
-            fwdSpeed = fwdSpeed.coerceIn(0f, 89f)
+            fwdSpeed -= 0.00105f * fwdSpeed * abs(fwdSpeed) * dt
+            if (isRaceStarted && fwdSpeed < 6.0f) fwdSpeed += 12.0f * dt
+            fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed, 25f))
 
-            // Crisp lateral grip (slight controlled slip on hairpins, loose slide on oil)
+            // Controlled hairpin drift styling for aggressive/Japanese/Australian/PRO pilots!
+            val inHairpinDrift = abs(kBlend) > 0.0085f && speedNow > 24f &&
+                (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL || driftStyle > 0.62f)
             val latGrip = when {
-                rival.oilSlipTimer > 0f -> 1.6f
-                rival.wobbleTimer > 0f -> 3.8f
-                abs(kBlend) > 0.009f && speedNow > 28f -> 8.5f + diff * 1.8f
-                else -> 16.0f + diff * 2.5f
+                rival.oilSlipTimer > 0f -> 1.8f
+                rival.wobbleTimer > 0f -> 4.0f
+                inHairpinDrift -> (5.2f + (1f - driftStyle) * 3.8f)
+                abs(kBlend) > 0.009f && speedNow > 28f -> 9.0f + car.gripScore * 3.0f
+                else -> 16.5f + car.gripScore * 3.2f
             }
             latSpeed *= exp(-dt * latGrip).toFloat()
 
-            // Integrate yaw smoothly using the exact same right-handed sign (+omega = RIGHT = -dYaw)
-            rival.omegaRad += (targetOmega - rival.omegaRad) * (1f - exp(-dt * 12.0).toFloat())
-            val dYawRad = -rival.omegaRad * dt
-            rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg + dYawRad * RAD_TO_DEG)
+            rival.omegaRad += (targetOmega - rival.omegaRad) * (1f - exp(-dt * 11.5).toFloat())
+            val driftYawLead = if (inHairpinDrift) -sign(kBlend) * driftStyle * 0.28f else 0f
+            rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg - (rival.omegaRad + driftYawLead) * dt * RAD_TO_DEG)
 
             val newYawRad = rival.headingYawDeg * DEG_TO_RAD
             val nfX = sin(newYawRad)
@@ -422,15 +618,14 @@ class RaceAiController(private val track: InterlagosTrack) {
             rival.velZ = nfZ * fwdSpeed + nrZ * latSpeed
             rival.speedMs = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
 
-            // Integrate world position
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
 
-            // Strict track asphalt containment (never leaves road unless airborne from explosion!)
+            // Smooth barrier containment (no abrupt yaw snapping!)
             val maxAllowedLat = if (rival.airY > 0.4f || rival.wobbleTimer > 0.4f) {
                 ms.halfWidth + 2.2f
             } else {
-                ms.halfWidth - 1.35f
+                ms.halfWidth - 1.45f
             }
             val nextLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
             if (abs(nextLat) > maxAllowedLat) {
@@ -440,17 +635,16 @@ class RaceAiController(private val track: InterlagosTrack) {
                 nextZ -= ms.rightZ * side * pen
                 val vn = rival.velX * (-ms.rightX * side) + rival.velZ * (-ms.rightZ * side)
                 if (vn < 0f) {
-                    rival.velX -= 1.02f * vn * (-ms.rightX * side)
-                    rival.velZ -= 1.02f * vn * (-ms.rightZ * side)
+                    rival.velX -= 1.05f * vn * (-ms.rightX * side)
+                    rival.velZ -= 1.05f * vn * (-ms.rightZ * side)
                 }
                 val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
-                rival.headingYawDeg += wrapAngleDeg(trackYaw - rival.headingYawDeg) * (dt * 7.5f).coerceAtMost(0.42f)
-                rival.omegaRad *= 0.45f
-                rival.plannedLane = rival.plannedLane.coerceIn(-usableHalfW + 0.8f, usableHalfW - 0.8f)
-                rival.speedMs = maxOf(rival.speedMs, 15f)
+                rival.headingYawDeg += wrapAngleDeg(trackYaw - rival.headingYawDeg) * (dt * 4.5f).coerceAtMost(0.25f)
+                rival.omegaRad *= 0.65f
+                rival.plannedLane = rival.plannedLane.coerceIn(-usableHalfW + 1.2f, usableHalfW - 1.2f)
             }
 
-            // Airborne & flip decay from blasts
+            // Airborne & flip decay from combat blasts
             if (rival.airY > 0.001f || rival.airVelY > 0.05f) {
                 rival.airVelY -= 19.5f * dt
                 rival.airY += rival.airVelY * dt
@@ -467,7 +661,7 @@ class RaceAiController(private val track: InterlagosTrack) {
 
             rival.position = Vec3(nextX, proj.groundY + 0.03f + rival.airY, nextZ)
             rival.yawDeg = rival.headingYawDeg + rival.spinAngleDeg
-            rival.roadPitchDeg = -asin(ms.fwdY.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
+            rival.roadPitchDeg = -asin(ms.fwdY.coerceIn(-0.45f, 0.45f)) * RAD_TO_DEG
             rival.roadBankDeg = -ms.bankingRad * RAD_TO_DEG
             val bodyPitch = (if (rival.isBraking) 1.6f else if (accelCmd > 0.4f) -1.0f else 0f)
             val bodyRoll = -rival.omegaRad * (speedNow / 55f).coerceIn(0f, 1.3f) * 2.1f
@@ -476,19 +670,19 @@ class RaceAiController(private val track: InterlagosTrack) {
 
             val targetSteerDeg = (-rival.steerSmoothed * 24f).coerceIn(-24f, 24f)
             rival.steerVisualDeg += (targetSteerDeg - rival.steerVisualDeg) * suspDamp
-            val circ = (2.0 * PI * rival.carId.wheelRadius).toFloat()
+            val circ = (2.0 * PI * car.wheelRadius).toFloat()
             rival.wheelSpinDeg = (rival.wheelSpinDeg + (fwdSpeed / circ) * 360f * dt) % 360f
         }
 
-        // 7. Solid soft separation between AI rivals so cars race door-to-door without clipping!
-        val minSep = 2.48f
+        // 8. Smooth spring-based lateral separation between rivals (prevents teleport popping!)
+        val minSep = 2.55f
         val minSepSq = minSep * minSep
         for (i in 0 until rivals.size) {
             val a = rivals[i]
-            if (a.respawnTimer > 0f) continue
+            if (a.respawnTimer > 0f || a.isOnLoop) continue
             for (j in i + 1 until rivals.size) {
                 val b = rivals[j]
-                if (b.respawnTimer > 0f) continue
+                if (b.respawnTimer > 0f || b.isOnLoop) continue
                 val dx = b.position.x - a.position.x
                 val dz = b.position.z - a.position.z
                 val d2 = dx * dx + dz * dz
@@ -496,9 +690,14 @@ class RaceAiController(private val track: InterlagosTrack) {
                     val d = sqrt(d2)
                     val nx = dx / d
                     val nz = dz / d
-                    val push = (minSep - d) * 0.5f
+                    val pen = minSep - d
+                    val push = pen * 0.28f
                     a.position = Vec3(a.position.x - nx * push, a.position.y, a.position.z - nz * push)
                     b.position = Vec3(b.position.x + nx * push, b.position.y, b.position.z + nz * push)
+                    // Bias lateral velocity gently apart so they separate organically instead of vibrating!
+                    val impulse = pen * 2.2f
+                    a.velX -= nx * impulse; a.velZ -= nz * impulse
+                    b.velX += nx * impulse; b.velZ += nz * impulse
                 }
             }
         }
@@ -515,14 +714,19 @@ class RaceAiController(private val track: InterlagosTrack) {
             lookSample.posY + 0.03f,
             lookSample.posZ + lookSample.rightZ * recLane
         )
+        rival.prevPosition = rival.position
         rival.plannedLane = recLane
         rival.headingYawDeg = recYaw
         rival.yawDeg = recYaw
+        rival.prevYawDeg = recYaw
         rival.velX = lookSample.fwdX * recSpeed
         rival.velZ = lookSample.fwdZ * recSpeed
         rival.speedMs = recSpeed
         rival.omegaRad = 0f
         rival.steerSmoothed = 0f
+        rival.laneCommitTimer = 0f
+        rival.committedPassSide = 0
+        rival.defenseTimer = 0f
         rival.health = 100f
         rival.airY = 0f
         rival.airVelY = 0f
@@ -532,6 +736,7 @@ class RaceAiController(private val track: InterlagosTrack) {
         rival.wobbleTimer = 0f
         rival.oilSlipTimer = 0f
         rival.spinTimer = 0f
+        rival.isOnLoop = lookSample.isLoop
     }
 
     private fun wrapProgressDelta(delta: Float): Float {

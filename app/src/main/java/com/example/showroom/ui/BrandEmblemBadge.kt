@@ -306,6 +306,22 @@ fun BrandEmblemBadge(
                 drawArc(color = Color(0xFFF0EDE5), startAngle = 135f, sweepAngle = 90f, useCenter = true, topLeft = tl, size = sz)
                 drawCircle(color = Color(0xFFDCE3EB), radius = ir, center = Offset(cx, cy), style = Stroke(strokeW * 0.65f))
             }
+
+            ShowroomCarId.KORSEN_V10_LM -> {
+                val poly = Path().apply {
+                    moveTo(cx, h * 0.08f)
+                    lineTo(w * 0.88f, h * 0.30f)
+                    lineTo(w * 0.74f, h * 0.88f)
+                    lineTo(cx, h * 0.96f)
+                    lineTo(w * 0.26f, h * 0.88f)
+                    lineTo(w * 0.12f, h * 0.30f)
+                    close()
+                }
+                drawPath(poly, color = Color(0xFF0E1B33))
+                drawPath(poly, color = Color(0xFF38BDF8), style = Stroke(strokeW * 1.1f))
+                drawLine(color = Color(0xFFFF5E1A), start = Offset(w * 0.28f, h * 0.68f), end = Offset(cx, h * 0.28f), strokeWidth = strokeW * 1.8f)
+                drawLine(color = Color(0xFF38BDF8), start = Offset(w * 0.72f, h * 0.68f), end = Offset(cx, h * 0.28f), strokeWidth = strokeW * 1.8f)
+            }
         }
     }
 }

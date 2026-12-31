@@ -77,7 +77,8 @@ fun MotorsportPrimaryButton(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
-    height: Dp = 52.dp
+    height: Dp = 52.dp,
+    isFocused: Boolean = false
 ) {
     val shape = slantButtonShape(24f)
     Box(
@@ -89,7 +90,7 @@ fun MotorsportPrimaryButton(
                     colors = listOf(RaceOrange, Color(0xFFD93F0B))
                 )
             )
-            .border(1.dp, RaceAmber.copy(alpha = 0.7f), shape)
+            .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TelemetryWhite else RaceAmber.copy(alpha = 0.7f), shape)
             .clickable(onClick = onClick)
             .testTag(testTag)
             .padding(horizontal = 24.dp),
@@ -128,19 +129,28 @@ fun MotorsportSecondaryButton(
     testTag: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    height: Dp = 48.dp
+    height: Dp = 48.dp,
+    isFocused: Boolean = false
 ) {
     val shape = chamferShape(16f)
-    val bg = if (selected) RaceOrange.copy(alpha = 0.22f) else CarbonPanelGlass
-    val border = if (selected) RaceOrange else SteelBorder
-    val fg = if (selected) RaceAmber else TelemetryWhite
+    val bg = when {
+        isFocused -> RaceOrange.copy(alpha = 0.28f)
+        selected -> RaceOrange.copy(alpha = 0.22f)
+        else -> CarbonPanelGlass
+    }
+    val border = when {
+        isFocused -> RaceAmber
+        selected -> RaceOrange
+        else -> SteelBorder
+    }
+    val fg = if (selected || isFocused) RaceAmber else TelemetryWhite
 
     Box(
         modifier = modifier
             .height(height)
             .clip(shape)
             .background(bg)
-            .border(1.dp, border, shape)
+            .border(if (isFocused) 2.5.dp else 1.dp, border, shape)
             .clickable(onClick = onClick)
             .testTag(testTag)
             .padding(horizontal = 14.dp),

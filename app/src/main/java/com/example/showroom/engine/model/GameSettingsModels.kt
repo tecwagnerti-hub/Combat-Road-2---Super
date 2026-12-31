@@ -1,0 +1,284 @@
+package com.example.showroom.engine.model
+
+/**
+ * Pure Kotlin AI difficulty tiers and GRID 2-inspired graphics configuration.
+ * Shared across Android and Desktop LWJGL modules.
+ */
+
+enum class AiDifficulty(
+    val label: String,
+    val shortDesc: String,
+    val unlockedByDefault: Boolean,
+    val paceFactor: Float,
+    val gripUsage: Float,
+    val accelUsage: Float,
+    val brakePrecision: Float,
+    val cornerLineSkill: Float,
+    val slipstreamSkill: Float,
+    val defenseSkill: Float,
+    val diveBombSkill: Float,
+    val nitroUsage: Float,
+    val extraNitroSec: Float,
+    val mistakeRate: Float,
+    val rubberBandStrength: Float
+) {
+    FACIL(
+        label = "FÁCIL",
+        shortDesc = "Adapta se você perder",
+        unlockedByDefault = true,
+        paceFactor = 0.80f,
+        gripUsage = 0.80f,
+        accelUsage = 0.82f,
+        brakePrecision = 0.72f,
+        cornerLineSkill = 0.48f,
+        slipstreamSkill = 0.18f,
+        defenseSkill = 0.08f,
+        diveBombSkill = 0.0f,
+        nitroUsage = 0.32f,
+        extraNitroSec = 0.0f,
+        mistakeRate = 0.36f,
+        rubberBandStrength = 0.32f
+    ),
+    INTERMEDIARIO(
+        label = "INTERMEDIÁRIO",
+        shortDesc = "Equilibrado • Erros humanos",
+        unlockedByDefault = true,
+        paceFactor = 0.90f,
+        gripUsage = 0.89f,
+        accelUsage = 0.91f,
+        brakePrecision = 0.84f,
+        cornerLineSkill = 0.72f,
+        slipstreamSkill = 0.52f,
+        defenseSkill = 0.42f,
+        diveBombSkill = 0.28f,
+        nitroUsage = 0.60f,
+        extraNitroSec = 0.0f,
+        mistakeRate = 0.20f,
+        rubberBandStrength = 0.24f
+    ),
+    PROFISSIONAL(
+        label = "PROFISSIONAL",
+        shortDesc = "Adaptativo • Nitro e drift",
+        unlockedByDefault = true,
+        paceFactor = 0.985f,
+        gripUsage = 0.97f,
+        accelUsage = 0.98f,
+        brakePrecision = 0.95f,
+        cornerLineSkill = 0.92f,
+        slipstreamSkill = 0.88f,
+        defenseSkill = 0.82f,
+        diveBombSkill = 0.74f,
+        nitroUsage = 1.00f,
+        extraNitroSec = 0.0f,
+        mistakeRate = 0.09f,
+        rubberBandStrength = 0.18f
+    ),
+    IMPLACAVEL(
+        label = "IMPLACÁVEL",
+        shortDesc = "Bloqueado • +1s Nitro",
+        unlockedByDefault = false,
+        paceFactor = 1.075f,
+        gripUsage = 1.04f,
+        accelUsage = 1.06f,
+        brakePrecision = 1.02f,
+        cornerLineSkill = 1.00f,
+        slipstreamSkill = 1.00f,
+        defenseSkill = 0.98f,
+        diveBombSkill = 0.96f,
+        nitroUsage = 1.00f,
+        extraNitroSec = 1.0f,
+        mistakeRate = 0.02f,
+        rubberBandStrength = 0.12f
+    )
+}
+
+enum class GraphicsPreset(val label: String) {
+    BAIXO("BAIXO"),
+    MEDIO("MÉDIO"),
+    ALTO("ALTO"),
+    ULTRA("ULTRA"),
+    EXTREMO("EXTREMO"),
+    PERSONALIZADO("CUSTOM")
+}
+
+enum class AntiAliasingMode(val label: String, val msaaSamples: Int, val fxaaStrength: Float) {
+    OFF("DESLIG.", 0, 0.0f),
+    FXAA("FXAA", 0, 0.75f),
+    FXAA_HIGH("FXAA+", 0, 1.0f),
+    MSAA_4X("MSAA 4X", 4, 0.35f)
+}
+
+enum class ShadowQuality(val label: String, val level: Int) {
+    OFF("DESLIG.", 0),
+    CONTACT("CONTATO", 1),
+    STENCIL("DINÂMICA", 2),
+    HIGH("ALTA", 3)
+}
+
+enum class ReflectionQuality(val label: String, val factor: Float) {
+    LOW("BAIXA", 0.45f),
+    MEDIUM("MÉDIA", 0.80f),
+    HIGH("ALTA", 1.15f),
+    ULTRA("ULTRA", 1.45f)
+}
+
+enum class AtmosphereQuality(val label: String, val level: Int) {
+    BASIC("BÁSICA", 0),
+    VOLUMETRIC("DENSA", 1),
+    CINEMATIC("CINEMA", 2)
+}
+
+data class GraphicsSettings(
+    val preset: GraphicsPreset = GraphicsPreset.ULTRA,
+    val drawDistanceScale: Float = 1.0f,       // 0.55f .. 1.65f
+    val detailDensity: Float = 1.0f,           // 0.40f .. 1.40f
+    val antiAliasing: AntiAliasingMode = AntiAliasingMode.FXAA_HIGH,
+    val shadowQuality: ShadowQuality = ShadowQuality.HIGH,
+    val reflectionQuality: ReflectionQuality = ReflectionQuality.HIGH,
+    val atmosphereQuality: AtmosphereQuality = AtmosphereQuality.CINEMATIC,
+    val particleDensity: Float = 1.0f,         // 0.25f .. 1.50f
+    val motionBlurEnabled: Boolean = true,
+    val motionBlurStrength: Float = 0.75f,     // 0.0f .. 1.25f
+    val rearViewMirrorEnabled: Boolean = true,
+    val resolutionScale: Float = 1.0f,         // 0.65f .. 1.25f
+    val bloomGlowStrength: Float = 0.85f,      // 0.0f .. 1.4f
+    val showFpsCounter: Boolean = false
+) {
+    fun effectiveDrawFarPlane(): Float = 2400f + drawDistanceScale * 1700f
+
+    companion object {
+        fun forPreset(preset: GraphicsPreset): GraphicsSettings = when (preset) {
+            GraphicsPreset.BAIXO -> GraphicsSettings(
+                preset = GraphicsPreset.BAIXO,
+                drawDistanceScale = 0.60f,
+                detailDensity = 0.45f,
+                antiAliasing = AntiAliasingMode.OFF,
+                shadowQuality = ShadowQuality.CONTACT,
+                reflectionQuality = ReflectionQuality.LOW,
+                atmosphereQuality = AtmosphereQuality.BASIC,
+                particleDensity = 0.35f,
+                motionBlurEnabled = false,
+                motionBlurStrength = 0.0f,
+                rearViewMirrorEnabled = false,
+                resolutionScale = 0.75f,
+                bloomGlowStrength = 0.25f,
+                showFpsCounter = false
+            )
+            GraphicsPreset.MEDIO -> GraphicsSettings(
+                preset = GraphicsPreset.MEDIO,
+                drawDistanceScale = 0.82f,
+                detailDensity = 0.72f,
+                antiAliasing = AntiAliasingMode.FXAA,
+                shadowQuality = ShadowQuality.STENCIL,
+                reflectionQuality = ReflectionQuality.MEDIUM,
+                atmosphereQuality = AtmosphereQuality.BASIC,
+                particleDensity = 0.65f,
+                motionBlurEnabled = false,
+                motionBlurStrength = 0.35f,
+                rearViewMirrorEnabled = true,
+                resolutionScale = 0.88f,
+                bloomGlowStrength = 0.55f,
+                showFpsCounter = false
+            )
+            GraphicsPreset.ALTO -> GraphicsSettings(
+                preset = GraphicsPreset.ALTO,
+                drawDistanceScale = 1.0f,
+                detailDensity = 0.95f,
+                antiAliasing = AntiAliasingMode.FXAA_HIGH,
+                shadowQuality = ShadowQuality.STENCIL,
+                reflectionQuality = ReflectionQuality.HIGH,
+                atmosphereQuality = AtmosphereQuality.VOLUMETRIC,
+                particleDensity = 0.90f,
+                motionBlurEnabled = true,
+                motionBlurStrength = 0.60f,
+                rearViewMirrorEnabled = true,
+                resolutionScale = 1.0f,
+                bloomGlowStrength = 0.75f,
+                showFpsCounter = false
+            )
+            GraphicsPreset.ULTRA -> GraphicsSettings(
+                preset = GraphicsPreset.ULTRA,
+                drawDistanceScale = 1.25f,
+                detailDensity = 1.15f,
+                antiAliasing = AntiAliasingMode.FXAA_HIGH,
+                shadowQuality = ShadowQuality.HIGH,
+                reflectionQuality = ReflectionQuality.HIGH,
+                atmosphereQuality = AtmosphereQuality.CINEMATIC,
+                particleDensity = 1.15f,
+                motionBlurEnabled = true,
+                motionBlurStrength = 0.80f,
+                rearViewMirrorEnabled = true,
+                resolutionScale = 1.0f,
+                bloomGlowStrength = 0.95f,
+                showFpsCounter = false
+            )
+            GraphicsPreset.EXTREMO -> GraphicsSettings(
+                preset = GraphicsPreset.EXTREMO,
+                drawDistanceScale = 1.60f,
+                detailDensity = 1.38f,
+                antiAliasing = AntiAliasingMode.MSAA_4X,
+                shadowQuality = ShadowQuality.HIGH,
+                reflectionQuality = ReflectionQuality.ULTRA,
+                atmosphereQuality = AtmosphereQuality.CINEMATIC,
+                particleDensity = 1.45f,
+                motionBlurEnabled = true,
+                motionBlurStrength = 1.05f,
+                rearViewMirrorEnabled = true,
+                resolutionScale = 1.15f,
+                bloomGlowStrength = 1.20f,
+                showFpsCounter = true
+            )
+            GraphicsPreset.PERSONALIZADO -> GraphicsSettings(preset = GraphicsPreset.PERSONALIZADO)
+        }
+    }
+}
+
+enum class TrackWeather(val label: String, val wetness: Float, val fogDensityScale: Float) {
+    CLEAR_DAY("Ensolarado", 0.05f, 0.75f),
+    GOLDEN_HOUR("Golden Hour", 0.08f, 0.90f),
+    SUNSET_GLOW("Pôr do Sol", 0.12f, 1.05f),
+    OVERCAST_MIST("Nublado", 0.25f, 1.35f),
+    HUMID_MONSOON("Monção Úmida", 0.52f, 1.45f),
+    TWILIGHT_CITY("Crepúsculo", 0.20f, 1.10f),
+    NEON_NIGHT("Noite Neon", 0.42f, 0.85f)
+}
+
+enum class TrackBiome {
+    TEXAS_HILLS,
+    MEDITERRANEAN,
+    TROPICAL_JUNGLE,
+    MODERN_SHANGHAI,
+    MONACO_HARBOR,
+    MONZA_ROYAL_PARK,
+    SUZUKA_JAPAN,
+    SILVERSTONE_METRO
+}
+
+data class TrackEnvironmentTheme(
+    val biome: TrackBiome,
+    val weather: TrackWeather,
+    val skyZenithHex: Long,
+    val skyMidHex: Long,
+    val skyHorizonHex: Long,
+    val sunColorHex: Long,
+    val sunDirX: Float,
+    val sunDirY: Float,
+    val sunDirZ: Float,
+    val fillColorHex: Long,
+    val rimColorHex: Long,
+    val fogColorHex: Long,
+    val fogDensity: Float,
+    val ambientStrength: Float,
+    val keyIntensity: Float,
+    val grassNearHex: Long,
+    val grassFarHex: Long,
+    val cliffHex: Long,
+    val kerbPrimaryHex: Long,
+    val kerbSecondaryHex: Long,
+    val barrierHex: Long,
+    val accentGlowHex: Long,
+    val secondaryGlowHex: Long,
+    val asphaltTintHex: Long,
+    val isNightOrDusk: Boolean,
+    val gripMultiplier: Float = 1.0f
+)

@@ -180,6 +180,7 @@ fun main() {
                     playerBuild = currentConfig(),
                     totalLaps = 3,
                     raceMode = raceModes[modeIdx],
+                    selectedTrackId = "austin",
                     onHudSnapshot = { snap -> latestHud = snap },
                     onAudioTick = { snap, shiftSeq, colSeq, colInt ->
                         audioEngine.update(snap, shiftSeq, colSeq, colInt)

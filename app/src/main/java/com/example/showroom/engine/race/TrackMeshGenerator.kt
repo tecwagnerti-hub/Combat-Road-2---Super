@@ -5,7 +5,10 @@ import com.example.showroom.engine.math.MeshBuilder
 import com.example.showroom.engine.math.MeshData
 import com.example.showroom.engine.math.Vec3
 import com.example.showroom.engine.math.VertexMaterial
+import com.example.showroom.engine.model.TrackBiome
+import com.example.showroom.engine.model.TrackEnvironmentTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -32,19 +35,17 @@ data class GeneratedTrackChunk(
 )
 
 /**
- * Chunk-streaming procedural circuit generator for the 2.5x Interlagos-inspired track (~7.0 km).
- * Uses 20 compact chunks (~350m each) with 3D bounding spheres for hitch-free distance streaming,
- * plus dashed centerline stripes and grounded roadside bollards/trees for crisp high-speed optical flow.
+ * Multi-circuit chunk-streaming procedural generator supporting all 8 tracks,
+ * distinct weather/time-of-day themes, sunken canyon terrain occlusion,
+ * Monaco tunnel & harbor yachts, Suzuka figure-8 bridge & Ferris wheel,
+ * and Silverstone Metro 360° steel loop cage + nitro boost strips + skyscrapers!
  */
 object TrackMeshGenerator {
 
     const val NUM_CHUNKS = 20
 
     private const val VALLEY_Y = -2.0f
-    private const val FLOODLIGHT_STEP = 26
     private const val FLOODLIGHT_OFFSET = 10.6f
-    private const val TREE_STEP = 12
-    private const val BOLLARD_STEP = 8
 
     fun computeChunkBounds(
         track: InterlagosTrack,
@@ -68,12 +69,12 @@ object TrackMeshGenerator {
             }
             val cx = (minX + maxX) * 0.5f
             val cz = (minZ + maxZ) * 0.5f
-            var maxR = 24f
+            var maxR = 28f
             for (i in startIdx until endIdx) {
                 val s = samples[i]
                 val dx = s.position.x - cx
                 val dz = s.position.z - cz
-                val r = sqrt(dx * dx + dz * dz) + s.halfWidth + 36f
+                val r = sqrt(dx * dx + dz * dz) + s.halfWidth + 56f
                 if (r > maxR) maxR = r
             }
             TrackChunkBounds(index = idx, centerX = cx, centerZ = cz, radius = maxR)
@@ -82,58 +83,76 @@ object TrackMeshGenerator {
 
     fun generateHorizon(track: InterlagosTrack): GeneratedHorizon {
         return GeneratedHorizon(
-            horizon = buildHorizonMesh(track),
-            skyDome = buildSkyDome()
+            horizon = buildHorizonMesh(track, track.theme),
+            skyDome = buildSkyDome(track.theme)
         )
     }
 
     fun generateChunk(
         track: InterlagosTrack,
         chunkIndex: Int,
-        numChunks: Int = NUM_CHUNKS
+        numChunks: Int = NUM_CHUNKS,
+        detailDensity: Float = 1.0f
     ): GeneratedTrackChunk {
         val samples = track.samples
         val n = samples.size
+        val theme = track.theme
+        val biome = theme.biome
         val safeIdx = ((chunkIndex % numChunks) + numChunks) % numChunks
         val startIdx = (safeIdx * n) / numChunks
         val endIdx = ((safeIdx + 1) * n) / numChunks
+
+        val density = detailDensity.coerceIn(0.35f, 1.45f)
+        val treeStep = (11f / density).toInt().coerceIn(6, 26)
+        val floodlightStep = (26f / density).toInt().coerceIn(16, 48)
+        val bollardStep = if (density >= 0.70f) 8 else 14
+        val buildingStep = (11f / density).toInt().coerceIn(6, 22)
 
         val mbAsphalt = MeshBuilder()
         val mbDetails = MeshBuilder()
         val mbProps = MeshBuilder()
         val mbEmissives = MeshBuilder()
 
-        val asphaltDark = Color4.fromHex(0x1C2026)
-        val asphaltLight = Color4.fromHex(0x21262D)
-        val grooveCol = Color4.fromHex(0x16191F)
+        val asphaltDark = Color4.fromHex(theme.asphaltTintHex)
+        val asphaltLight = darkenOrLift(asphaltDark, 1.14f)
+        val grooveCol = darkenOrLift(asphaltDark, 0.80f)
         val asphaltLine = Color4.fromHex(0xDCE3EB)
         val centerDash = Color4.fromHex(0xA4B0BE)
-        val kerbGreen = Color4.fromHex(0x1F8A4C)
-        val kerbYellow = Color4.fromHex(0xF2C12E)
+        val kerbColA = Color4.fromHex(theme.kerbPrimaryHex)
+        val kerbColB = Color4.fromHex(theme.kerbSecondaryHex)
         val kerbWhite = Color4.fromHex(0xE8EEF5)
-        val grassNear = Color4.fromHex(0x2A4728)
-        val grassAlt = Color4.fromHex(0x223A21)
-        val grassDeep = Color4.fromHex(0x1A2F1C)
-        val cliffRock = Color4.fromHex(0x3D434B)
-        val cliffWarm = Color4.fromHex(0x4E4742)
-        val ridgeGreen = Color4.fromHex(0x243E25)
-        val ridgeHigh = Color4.fromHex(0x2E3B32)
-        val gravel = Color4.fromHex(0x6D6659)
-        val barrierTop = Color4.fromHex(0xBAC5D4)
-        val barrierDark = Color4.fromHex(0x525D6D)
+        val grassNear = Color4.fromHex(theme.grassNearHex)
+        val grassAlt = darkenOrLift(grassNear, 0.88f)
+        val grassDeep = Color4.fromHex(theme.grassFarHex)
+        val cliffRock = Color4.fromHex(theme.cliffHex)
+        val cliffWarm = darkenOrLift(cliffRock, 1.12f)
+        val gravel = if (biome == TrackBiome.TEXAS_HILLS) Color4.fromHex(0x9E7554) else Color4.fromHex(0x6D6659)
+        val barrierTop = Color4.fromHex(theme.barrierHex)
+        val barrierDark = darkenOrLift(barrierTop, 0.56f)
         val steelCol = Color4.fromHex(0x2D3746)
-        val accentOrange = Color4.fromHex(0xFF5E1A)
-        val glowAmber = Color4.fromHex(0xFF9F1C)
-        val glowCyan = Color4.fromHex(0xD8F2FF)
-        val reflectorOrange = Color4.fromHex(0xFF8A2B)
+        val accentCol = Color4.fromHex(theme.accentGlowHex)
+        val glowSecondary = Color4.fromHex(theme.secondaryGlowHex)
+        val glowLamp = if (theme.isNightOrDusk) Color4.fromHex(0xE2F4FF) else Color4.fromHex(0xFFF3D4)
 
-        val roadMat = VertexMaterial(metallic = 0f, roughness = 0.98f, emissive = 0f, clearCoat = 0f)
-        val kerbMat = VertexMaterial(metallic = 0f, roughness = 0.85f, emissive = 0f, clearCoat = 0f)
-        val grassMat = VertexMaterial(metallic = 0f, roughness = 0.96f, emissive = 0f, clearCoat = 0f)
+        val wetness = theme.weather.wetness
+        val roadMat = VertexMaterial(
+            metallic = (wetness * 0.14f).coerceIn(0f, 0.18f),
+            roughness = (0.98f - wetness * 0.42f).coerceIn(0.45f, 0.98f),
+            emissive = 0f,
+            clearCoat = (wetness * 0.55f).coerceIn(0f, 0.45f)
+        )
+        val kerbMat = VertexMaterial(metallic = 0f, roughness = 0.84f, emissive = 0f, clearCoat = 0f)
+        val grassMat = VertexMaterial(
+            metallic = if (biome == TrackBiome.MONACO_HARBOR) 0.18f else 0f,
+            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else 0.96f,
+            emissive = 0f,
+            clearCoat = if (biome == TrackBiome.MONACO_HARBOR) 0.65f else 0f
+        )
         val railMat = VertexMaterial.STEEL_STRUCT
         val matteMat = VertexMaterial.CONCRETE_MATTE
 
-        val startFinishIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(15)
+        val gridSector = track.definition.defaultGridSector
+        val startFinishIdx = samples.indexOfFirst { it.sectorName == gridSector }.coerceAtLeast(15)
 
         for (i in startIdx until endIdx) {
             val s0 = samples[i]
@@ -143,8 +162,9 @@ object TrackMeshGenerator {
             val hw1 = s1.halfWidth
             val r0 = s0.right
             val r1 = s1.right
+            val u0 = s0.up
+            val u1 = s1.up
 
-            // Pure matte asphalt ribbon (3 lateral strips for subtle racing groove)
             val baseCol = if ((i / 2) % 2 == 0) asphaltDark else asphaltLight
             val inner0 = hw0 * 0.46f
             val inner1 = hw1 * 0.46f
@@ -163,74 +183,88 @@ object TrackMeshGenerator {
             val d0 = s0.distance
             val d1 = if (s1.distance < s0.distance) track.totalLength else s1.distance
 
-            mbAsphalt.addQuadUv(
-                p0LL, p1LL, p1IL, p0IL,
-                -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0,
-                baseCol, roadMat
+            // On 360° loops & elevated bridges use double-sided asphalt so underside stays clean
+            if (s0.isLoop || s0.isBridge) {
+                mbAsphalt.addQuadUv(p0LL, p1LL, p1IL, p0IL, -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0, baseCol, roadMat)
+                mbAsphalt.addQuadUv(p0IL, p1IL, p1IR, p0IR, -inner0, d0, -inner1, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
+                mbAsphalt.addQuadUv(p0IR, p1IR, p1RR, p0RR, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
+            } else {
+                mbAsphalt.addQuadUv(p0LL, p1LL, p1IL, p0IL, -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0, baseCol, roadMat)
+                mbAsphalt.addQuadUv(p0IL, p1IL, p1IR, p0IR, -inner0, d0, -inner1, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
+                mbAsphalt.addQuadUv(p0IR, p1IR, p1RR, p0RR, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
+            }
+
+            // Road edge lines oriented along local UP vector (works upside-down in 360° loop!)
+            val off0 = u0 * 0.036f
+            val off1 = u1 * 0.036f
+            val edgeLineCol = if (biome == TrackBiome.SILVERSTONE_METRO) accentCol else asphaltLine
+            mbDetails.addDoubleSidedQuad(
+                p0LL + off0, p1LL + off1,
+                s1.position - r1 * (hw1 - lineW) + off1,
+                s0.position - r0 * (hw0 - lineW) + off0,
+                edgeLineCol, kerbMat
             )
-            mbAsphalt.addQuadUv(
-                p0IL, p1IL, p1IR, p0IR,
-                -inner0, d0, -inner1, d1, inner1, d1, inner0, d0,
-                grooveCol, roadMat
-            )
-            mbAsphalt.addQuadUv(
-                p0IR, p1IR, p1RR, p0RR,
-                inner0, d0, inner1, d1, hw1, d1, hw0, d0,
-                baseCol, roadMat
+            mbDetails.addDoubleSidedQuad(
+                s0.position + r0 * (hw0 - lineW) + off0,
+                s1.position + r1 * (hw1 - lineW) + off1,
+                p1RR + off1, p0RR + off0,
+                edgeLineCol, kerbMat
             )
 
-            // Crisp white track edge boundary lines
-            val yOff = Vec3(0f, 0.032f, 0f)
-            mbDetails.addQuad(
-                p0LL + yOff, p1LL + yOff,
-                s1.position - r1 * (hw1 - lineW) + yOff,
-                s0.position - r0 * (hw0 - lineW) + yOff,
-                asphaltLine, kerbMat
-            )
-            mbDetails.addQuad(
-                s0.position + r0 * (hw0 - lineW) + yOff,
-                s1.position + r1 * (hw1 - lineW) + yOff,
-                p1RR + yOff, p0RR + yOff,
-                asphaltLine, kerbMat
-            )
-
-            // Subtle dashed centerline markers for strong optical speed cues at 250+ km/h
+            // Dashed centerline markers
             if (i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
-                val dashHW = 0.16f
-                val yDash = Vec3(0f, 0.030f, 0f)
-                mbDetails.addQuad(
-                    s0.position - r0 * dashHW + yDash,
-                    s1.position - r1 * dashHW + yDash,
-                    s1.position + r1 * dashHW + yDash,
-                    s0.position + r0 * dashHW + yDash,
-                    centerDash, kerbMat
+                val dashHW = if (s0.isLoop) 0.24f else 0.16f
+                val dOff0 = u0 * 0.038f
+                val dOff1 = u1 * 0.038f
+                val dashCol = if (s0.isLoop) glowSecondary else centerDash
+                mbDetails.addDoubleSidedQuad(
+                    s0.position - r0 * dashHW + dOff0,
+                    s1.position - r1 * dashHW + dOff1,
+                    s1.position + r1 * dashHW + dOff1,
+                    s0.position + r0 * dashHW + dOff0,
+                    dashCol, kerbMat
                 )
             }
 
-            // Start / Finish checkered strip across Reta dos Boxes
+            // Start / Finish checkered strip
             if (i == startFinishIdx || i == (startFinishIdx + 1) % n) {
                 val cols = 10
                 for (c in 0 until cols) {
                     val t0 = -1f + (c * 2f / cols)
                     val t1 = -1f + ((c + 1) * 2f / cols)
                     val sqCol = if ((c + i) % 2 == 0) asphaltLine else Color4.fromHex(0x111419)
-                    val yCheck = Vec3(0f, 0.055f, 0f)
-                    mbDetails.addQuad(
-                        s0.position + r0 * (hw0 * t0) + yCheck,
-                        s1.position + r1 * (hw1 * t0) + yCheck,
-                        s1.position + r1 * (hw1 * t1) + yCheck,
-                        s0.position + r0 * (hw0 * t1) + yCheck,
+                    val yCheck0 = u0 * 0.06f
+                    val yCheck1 = u1 * 0.06f
+                    mbDetails.addDoubleSidedQuad(
+                        s0.position + r0 * (hw0 * t0) + yCheck0,
+                        s1.position + r1 * (hw1 * t0) + yCheck1,
+                        s1.position + r1 * (hw1 * t1) + yCheck1,
+                        s0.position + r0 * (hw0 * t1) + yCheck0,
                         sqCol, kerbMat
                     )
                 }
             }
 
-            // Iconic Interlagos-inspired Green / Yellow / White Vibradores (kerbs)
+            // Special structure branches: 360° loop cage, Suzuka crossover bridge, illuminated mountain/harbor tunnels!
+            if (s0.isLoop) {
+                TrackPropsBuilder.buildLoop360StructureSegment(mbProps, mbEmissives, track, s0, s1, i, theme)
+                continue
+            }
+
+            if (s0.isBridge) {
+                TrackPropsBuilder.buildBridgeSupportSegment(mbProps, track, s0, s1, i)
+            }
+
+            if (s0.isTunnel) {
+                TrackPropsBuilder.buildTunnelArchSegment(mbProps, mbEmissives, s0, s1, i, theme)
+            }
+
+            // Kerbs tinted per circuit (e.g. Monza green/red/white, Catalunya red/yellow, Silverstone cyan/orange!)
             val kerbW = 1.55f
             val kerbLift = Vec3(0f, 0.13f, 0f)
             val kColor = when (i % 3) {
-                0 -> kerbGreen
-                1 -> kerbYellow
+                0 -> kerbColA
+                1 -> kerbColB
                 else -> kerbWhite
             }
             if (s0.kerbLeft) {
@@ -249,75 +283,11 @@ object TrackMeshGenerator {
                 )
             }
 
-            // Runoff gravel / grass shoulder aprons
-            val apronW = 6.2f
-            val yApron = Vec3(0f, -0.02f, 0f)
-            val shoulderCol = if (s0.kerbLeft || s0.kerbRight) gravel else if ((i / 4) % 2 == 0) grassNear else grassAlt
-
-            val apL0 = s0.position - r0 * (hw0 + apronW) + yApron
-            val apL1 = s1.position - r1 * (hw1 + apronW) + yApron
-            val apR0 = s0.position + r0 * (hw0 + apronW) + yApron
-            val apR1 = s1.position + r1 * (hw1 + apronW) + yApron
-
-            mbDetails.addQuad(apL0, apL1, p1LL + yApron, p0LL + yApron, shoulderCol, grassMat)
-            mbDetails.addQuad(p0RR + yApron, p1RR + yApron, apR1, apR0, shoulderCol, grassMat)
-
-            // Raised canyon hillsides & rocky embankments flanking BOTH sides of the track!
-            // Keeps the circuit nestled at or BELOW surrounding terrain (only rare brief openings rise above it),
-            // hiding distant curves/straights naturally behind mountains & foliage while avoiding hairpin clipping.
-            val iNext = (i + 1) % n
-            val isPitStraight = s0.sectorName == "RETA DOS BOXES" || s0.sectorName == "LARGADA / CHEGADA"
-            val isPitStraight1 = s1.sectorName == "RETA DOS BOXES" || s1.sectorName == "LARGADA / CHEGADA"
-
-            val midDist = 17.5f
-            val crestDist = 42.0f
-            val outerDist = 92.0f
-
-            val leftMidH0 = computeBankHeight(track, s0, -1f, midDist, isPitStraight, 0.45f)
-            val leftMidH1 = computeBankHeight(track, s1, -1f, midDist, isPitStraight1, 0.45f)
-            val leftCrestH0 = computeBankHeight(track, s0, -1f, crestDist, isPitStraight, 1.0f)
-            val leftCrestH1 = computeBankHeight(track, s1, -1f, crestDist, isPitStraight1, 1.0f)
-
-            val rightMidH0 = computeBankHeight(track, s0, 1f, midDist, isPitStraight, 0.45f)
-            val rightMidH1 = computeBankHeight(track, s1, 1f, midDist, isPitStraight1, 0.45f)
-            val rightCrestH0 = computeBankHeight(track, s0, 1f, crestDist, isPitStraight, 1.0f)
-            val rightCrestH1 = computeBankHeight(track, s1, 1f, crestDist, isPitStraight1, 1.0f)
-
-            val lMid0 = Vec3(s0.position.x - r0.x * (hw0 + midDist), leftMidH0, s0.position.z - r0.z * (hw0 + midDist))
-            val lMid1 = Vec3(s1.position.x - r1.x * (hw1 + midDist), leftMidH1, s1.position.z - r1.z * (hw1 + midDist))
-            val lCrest0 = Vec3(s0.position.x - r0.x * (hw0 + crestDist), leftCrestH0, s0.position.z - r0.z * (hw0 + crestDist))
-            val lCrest1 = Vec3(s1.position.x - r1.x * (hw1 + crestDist), leftCrestH1, s1.position.z - r1.z * (hw1 + crestDist))
-            val lOut0 = Vec3(s0.position.x - r0.x * (hw0 + outerDist), minOf(leftCrestH0 - 4f, VALLEY_Y), s0.position.z - r0.z * (hw0 + outerDist))
-            val lOut1 = Vec3(s1.position.x - r1.x * (hw1 + outerDist), minOf(leftCrestH1 - 4f, VALLEY_Y), s1.position.z - r1.z * (hw1 + outerDist))
-
-            val rMid0 = Vec3(s0.position.x + r0.x * (hw0 + midDist), rightMidH0, s0.position.z + r0.z * (hw0 + midDist))
-            val rMid1 = Vec3(s1.position.x + r1.x * (hw1 + midDist), rightMidH1, s1.position.z + r1.z * (hw1 + midDist))
-            val rCrest0 = Vec3(s0.position.x + r0.x * (hw0 + crestDist), rightCrestH0, s0.position.z + r0.z * (hw0 + crestDist))
-            val rCrest1 = Vec3(s1.position.x + r1.x * (hw1 + crestDist), rightCrestH1, s1.position.z + r1.z * (hw1 + crestDist))
-            val rOut0 = Vec3(s0.position.x + r0.x * (hw0 + outerDist), minOf(rightCrestH0 - 4f, VALLEY_Y), s0.position.z + r0.z * (hw0 + outerDist))
-            val rOut1 = Vec3(s1.position.x + r1.x * (hw1 + outerDist), minOf(rightCrestH1 - 4f, VALLEY_Y), s1.position.z + r1.z * (hw1 + outerDist))
-
-            val steepRockL = (leftMidH0 - s0.position.y) > 4.5f
-            val steepRockR = (rightMidH0 - s0.position.y) > 4.5f
-            val bankColL = if (steepRockL) (if ((i / 3) % 2 == 0) cliffRock else cliffWarm) else (if ((i / 3) % 2 == 0) grassAlt else grassDeep)
-            val bankColR = if (steepRockR) (if ((i / 3) % 2 == 0) cliffWarm else cliffRock) else (if ((i / 3) % 2 == 0) grassAlt else grassDeep)
-            val crestColL = if ((i / 4) % 2 == 0) ridgeGreen else ridgeHigh
-            val crestColR = if ((iNext / 4) % 2 == 0) ridgeGreen else grassDeep
-
-            mbDetails.addQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
-            mbDetails.addQuad(lCrest0, lCrest1, lMid1, lMid0, crestColL, grassMat)
-            mbDetails.addQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
-
-            mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
-            mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestColR, grassMat)
-            mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
-
-            // Sculpted Armco metallic guardrails along outer runoff edges (at hw + 5.0m, matching physics!)
-            val railDist0 = hw0 + 5.0f
-            val railDist1 = hw1 + 5.0f
+            // Guardrails along outer runoff edges (always built on both ground & elevated bridge decks!)
+            val railDist0 = hw0 + (if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f)
+            val railDist1 = hw1 + (if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f)
             val rH0 = Vec3(0f, 0.30f, 0f)
-            val rH1 = Vec3(0f, 1.18f, 0f)
-
+            val rH1 = Vec3(0f, 1.25f, 0f)
             val rlB0 = s0.position - r0 * railDist0 + rH0
             val rlT0 = s0.position - r0 * railDist0 + rH1
             val rlB1 = s1.position - r1 * railDist1 + rH0
@@ -330,115 +300,189 @@ object TrackMeshGenerator {
             mbDetails.addDoubleSidedQuad(rlB0, rlB1, rlT1, rlT0, if ((i / 2) % 2 == 0) barrierTop else barrierDark, railMat)
             mbDetails.addDoubleSidedQuad(rrB0, rrB1, rrT1, rrT0, if ((i / 2) % 2 == 0) barrierTop else barrierDark, railMat)
 
-            // Support posts every 3 segments
             if (i % 3 == 0) {
                 mbDetails.addStrut(s0.position - r0 * railDist0, rlT0, 0.10f, 4, barrierDark, railMat)
                 mbDetails.addStrut(s0.position + r0 * railDist0, rrT0, 0.10f, 4, barrierDark, railMat)
             }
 
-            // Grounded guardrail-mounted reflector tabs flanking both Armco barriers
-            if (i % BOLLARD_STEP == 0) {
-                val bDist = hw0 + 5.0f
-                val postCol = if ((i / BOLLARD_STEP) % 2 == 0) reflectorOrange else asphaltLine
+            // Neon guardrail top strip for Silverstone Metro night visibility
+            if (biome == TrackBiome.SILVERSTONE_METRO) {
+                val stripCol = if ((i / 4) % 2 == 0) accentCol else glowSecondary
+                mbEmissives.addDoubleSidedQuad(rlT0, rlT1, rlT1 + Vec3(0f, 0.18f, 0f), rlT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
+                mbEmissives.addDoubleSidedQuad(rrT0, rrT1, rrT1 + Vec3(0f, 0.18f, 0f), rrT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
+            }
+
+            // Skip ground aprons and canyon terrain banks when elevated on a bridge or inside a tunnel!
+            if (!s0.isBridge && !s1.isBridge && !s0.isTunnel && !s1.isTunnel) {
+                val apronW = if (biome == TrackBiome.MONACO_HARBOR) 3.4f else 6.2f
+                val yApron = Vec3(0f, -0.02f, 0f)
+                val shoulderCol = when {
+                    biome == TrackBiome.MONACO_HARBOR -> Color4.fromHex(0x474E57)
+                    biome == TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x161E30)
+                    s0.kerbLeft || s0.kerbRight -> gravel
+                    (i / 4) % 2 == 0 -> grassNear
+                    else -> grassAlt
+                }
+                val apL0 = s0.position - r0 * (hw0 + apronW) + yApron
+                val apL1 = s1.position - r1 * (hw1 + apronW) + yApron
+                val apR0 = s0.position + r0 * (hw0 + apronW) + yApron
+                val apR1 = s1.position + r1 * (hw1 + apronW) + yApron
+                mbDetails.addQuad(apL0, apL1, p1LL + yApron, p0LL + yApron, shoulderCol, grassMat)
+                mbDetails.addQuad(p0RR + yApron, p1RR + yApron, apR1, apR0, shoulderCol, grassMat)
+
+                // Raised sunken-track embankments hiding distant circuit segments behind the horizon!
+                val isPitStraight = s0.sectorName == gridSector || s0.sectorName == "RETA DOS BOXES" || s0.sectorName == "RETA PRINCIPAL" || s0.sectorName == "RETA DO PORTO" || s0.sectorName == "RETA HAMILTON"
+                val isPitStraight1 = s1.sectorName == gridSector || s1.sectorName == "RETA DOS BOXES" || s1.sectorName == "RETA PRINCIPAL" || s1.sectorName == "RETA DO PORTO" || s1.sectorName == "RETA HAMILTON"
+
+                val midDist = 17.5f
+                val crestDist = 44.0f
+                val outerDist = 96.0f
+
+                val leftMidH0 = computeBankHeight(track, s0, -1f, midDist, isPitStraight, 0.48f)
+                val leftMidH1 = computeBankHeight(track, s1, -1f, midDist, isPitStraight1, 0.48f)
+                val leftCrestH0 = computeBankHeight(track, s0, -1f, crestDist, isPitStraight, 1.0f)
+                val leftCrestH1 = computeBankHeight(track, s1, -1f, crestDist, isPitStraight1, 1.0f)
+
+                val rightMidH0 = computeBankHeight(track, s0, 1f, midDist, isPitStraight, 0.48f)
+                val rightMidH1 = computeBankHeight(track, s1, 1f, midDist, isPitStraight1, 0.48f)
+                val rightCrestH0 = computeBankHeight(track, s0, 1f, crestDist, isPitStraight, 1.0f)
+                val rightCrestH1 = computeBankHeight(track, s1, 1f, crestDist, isPitStraight1, 1.0f)
+
+                val lMid0 = Vec3(s0.position.x - r0.x * (hw0 + midDist), leftMidH0, s0.position.z - r0.z * (hw0 + midDist))
+                val lMid1 = Vec3(s1.position.x - r1.x * (hw1 + midDist), leftMidH1, s1.position.z - r1.z * (hw1 + midDist))
+                val lCrest0 = Vec3(s0.position.x - r0.x * (hw0 + crestDist), leftCrestH0, s0.position.z - r0.z * (hw0 + crestDist))
+                val lCrest1 = Vec3(s1.position.x - r1.x * (hw1 + crestDist), leftCrestH1, s1.position.z - r1.z * (hw1 + crestDist))
+                val lOut0 = Vec3(s0.position.x - r0.x * (hw0 + outerDist), minOf(leftCrestH0 - 4f, VALLEY_Y), s0.position.z - r0.z * (hw0 + outerDist))
+                val lOut1 = Vec3(s1.position.x - r1.x * (hw1 + outerDist), minOf(leftCrestH1 - 4f, VALLEY_Y), s1.position.z - r1.z * (hw1 + outerDist))
+
+                val rMid0 = Vec3(s0.position.x + r0.x * (hw0 + midDist), rightMidH0, s0.position.z + r0.z * (hw0 + midDist))
+                val rMid1 = Vec3(s1.position.x + r1.x * (hw1 + midDist), rightMidH1, s1.position.z + r1.z * (hw1 + midDist))
+                val rCrest0 = Vec3(s0.position.x + r0.x * (hw0 + crestDist), rightCrestH0, s0.position.z + r0.z * (hw0 + crestDist))
+                val rCrest1 = Vec3(s1.position.x + r1.x * (hw1 + crestDist), rightCrestH1, s1.position.z + r1.z * (hw1 + crestDist))
+                val rOut0 = Vec3(s0.position.x + r0.x * (hw0 + outerDist), minOf(rightCrestH0 - 4f, VALLEY_Y), s0.position.z + r0.z * (hw0 + outerDist))
+                val rOut1 = Vec3(s1.position.x + r1.x * (hw1 + outerDist), minOf(rightCrestH1 - 4f, VALLEY_Y), s1.position.z + r1.z * (hw1 + outerDist))
+
+                val steepRockL = (leftMidH0 - s0.position.y) > 4.2f
+                val steepRockR = (rightMidH0 - s0.position.y) > 4.2f
+                val bankColL = if (steepRockL) (if ((i / 3) % 2 == 0) cliffRock else cliffWarm) else grassAlt
+                val bankColR = if (steepRockR) (if ((i / 3) % 2 == 0) cliffWarm else cliffRock) else grassAlt
+                val crestCol = if ((i / 4) % 2 == 0) grassDeep else darkenOrLift(grassDeep, 1.08f)
+
+                mbDetails.addQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
+                mbDetails.addQuad(lCrest0, lCrest1, lMid1, lMid0, crestCol, grassMat)
+                mbDetails.addQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
+
+                mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
+                mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestCol, grassMat)
+                mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
+            }
+
+            // Guardrail reflector tabs
+            if (i % bollardStep == 0 && !s0.isTunnel) {
+                val bDist = railDist0
+                val postCol = if ((i / bollardStep) % 2 == 0) accentCol else asphaltLine
                 val yawB = atan2(s0.forward.x, s0.forward.z)
                 val bollardMat = VertexMaterial(0f, 0.45f, emissive = 1.05f, clearCoat = 0f)
-                val bL = s0.position - r0 * bDist + Vec3(0f, 1.21f, 0f)
-                val bR = s0.position + r0 * bDist + Vec3(0f, 1.21f, 0f)
+                val bL = s0.position - r0 * bDist + Vec3(0f, 1.28f, 0f)
+                val bR = s0.position + r0 * bDist + Vec3(0f, 1.28f, 0f)
                 mbEmissives.addChamferedPrism(bL, 0.09f, 0.13f, 0.22f, 0.02f, postCol, bollardMat, rotY = yawB)
                 mbEmissives.addChamferedPrism(bR, 0.09f, 0.13f, 0.22f, 0.02f, postCol, bollardMat, rotY = yawB)
             }
 
-            // Chunk-local floodlight tower + matched glowing lamp face
-            if (i % FLOODLIGHT_STEP == 0) {
-                val side = if ((i / FLOODLIGHT_STEP) % 2 == 0) 1f else -1f
+            // Biome-styled Floodlights / Street Lamps
+            if (i % floodlightStep == 0 && !s0.isTunnel && !s0.isBridge) {
+                val side = if ((i / floodlightStep) % 2 == 0) 1f else -1f
                 val base = s0.position + r0 * (side * (hw0 + FLOODLIGHT_OFFSET))
-                buildFloodlightTower(mbProps, base, steelCol)
-                val lampCenter = base + Vec3(0f, 16.9f, 0f)
-                mbEmissives.addChamferedPrism(lampCenter, 1.75f, 0.44f, 0.50f, 0.06f, glowCyan, VertexMaterial.EMISSIVE_STRONG)
+                TrackBiomeStructures.buildFloodlight(mbProps, mbEmissives, base, glowLamp, biome)
             }
 
-            // Trees perched naturally along the raised canyon slopes (frames turns & blocks distant road!)
-            if (i % TREE_STEP == 0 && s0.sectorName != "RETA DOS BOXES" && s0.sectorName != "LARGADA / CHEGADA") {
-                val side = if ((i / TREE_STEP) % 2 == 0) 1f else -1f
+            // Biome-specific scenery!
+            if (biome == TrackBiome.SILVERSTONE_METRO) {
+                // Towering futuristic skyscrapers forming dramatic glowing urban canyons!
+                if (i % buildingStep == 0 && !s0.isBridge) {
+                    val side = if ((i / buildingStep) % 2 == 0) 1f else -1f
+                    val dist = 24f + ((i * 11) % 18)
+                    val bPos = Vec3(s0.position.x + r0.x * (side * (hw0 + dist)), VALLEY_Y, s0.position.z + r0.z * (side * (hw0 + dist)))
+                    if (isClearOfTrack(track, bPos, 16f)) {
+                        val yaw = atan2(s0.forward.x, s0.forward.z)
+                        TrackPropsBuilder.buildMetroSkyscraper(mbProps, mbEmissives, bPos, yaw, i, theme)
+                    }
+                    // Second taller back row skyscraper for dense metropolis skyline!
+                    if (density >= 0.85f && (i / buildingStep) % 2 == 0) {
+                        val dist2 = 62f + ((i * 7) % 22)
+                        val bPos2 = Vec3(s0.position.x - r0.x * (side * (hw0 + dist2)), VALLEY_Y, s0.position.z - r0.z * (side * (hw0 + dist2)))
+                        if (isClearOfTrack(track, bPos2, 22f)) {
+                            TrackPropsBuilder.buildMetroSkyscraper(mbProps, mbEmissives, bPos2, atan2(s0.forward.x, s0.forward.z), i + 17, theme)
+                        }
+                    }
+                }
+            } else if (biome == TrackBiome.MONACO_HARBOR) {
+                // Tiered pastel Mediterranean hillside buildings on the city side & moored white yachts on the harbor side!
+                if (i % buildingStep == 0 && !s0.isTunnel) {
+                    val cityPos = Vec3(s0.position.x + r0.x * (hw0 + 18f), s0.position.y - 1f, s0.position.z + r0.z * (hw0 + 18f))
+                    if (isClearOfTrack(track, cityPos, 13f)) {
+                        TrackPropsBuilder.buildMonacoBuilding(mbProps, mbEmissives, cityPos, atan2(s0.forward.x, s0.forward.z), i)
+                    }
+                    if (i % (buildingStep * 2) == 0 && s0.position.y < 14f) {
+                        val yachtPos = Vec3(s0.position.x - r0.x * (hw0 + 28f), VALLEY_Y + 0.2f, s0.position.z - r0.z * (hw0 + 28f))
+                        if (isClearOfTrack(track, yachtPos, 18f)) {
+                            TrackPropsBuilder.buildMonacoYacht(mbProps, yachtPos, atan2(s0.forward.x, s0.forward.z) + 0.3f, 0.85f + (i % 3) * 0.22f)
+                        }
+                    }
+                }
+            } else if (i % treeStep == 0 && !s0.isBridge && s0.sectorName != gridSector) {
+                val side = if ((i / treeStep) % 2 == 0) 1f else -1f
                 val dist = 12.2f + ((i * 7) % 10)
-                val treeBaseY = computeBankHeight(track, s0, side, dist, false, (dist - 6.2f) / 35.8f) - 0.8f
+                val treeBaseY = computeBankHeight(track, s0, side, dist, false, (dist - 6.2f) / 37.8f) - 0.8f
                 val treePos = Vec3(
                     s0.position.x + r0.x * (side * (hw0 + dist)),
                     maxOf(treeBaseY, s0.position.y - 0.8f),
                     s0.position.z + r0.z * (side * (hw0 + dist))
                 )
                 if (isClearOfTrack(track, treePos, 9.0f)) {
-                    buildLowPolyTree(mbProps, treePos, scale = 0.95f + ((i % 4) * 0.25f))
+                    TrackPropsBuilder.buildBiomeTree(mbProps, treePos, biome, scale = 0.95f + ((i % 4) * 0.24f), seed = i)
                 }
             }
         }
 
-        // Start / Finish Truss Gantry Bridge (only in the chunk owning startFinishIdx)
+        // Biome-distinct Start / Finish Gantry Bridge
         if (startFinishIdx in startIdx until endIdx) {
-            val gs = samples[startFinishIdx]
-            val span = gs.halfWidth + 6.4f
-            val leftBase = gs.position - gs.right * span
-            val rightBase = gs.position + gs.right * span
-            val gantryH = 9.4f
-
-            for (base in listOf(leftBase, rightBase)) {
-                mbProps.addIBeam(Vec3(base.x, VALLEY_Y, base.z), base + Vec3(0f, gantryH, 0f), 0.7f, 0.7f, 0.12f, 0.14f, steelCol, railMat)
-                mbProps.addChamferedPrism(base + Vec3(0f, 0.4f, 0f), 0.85f, 0.4f, 0.85f, 0.1f, Color4.fromHex(0x3B4656), matteMat)
-            }
-            mbProps.addIBeam(leftBase + Vec3(0f, gantryH - 0.6f, 0f), rightBase + Vec3(0f, gantryH - 0.6f, 0f), 0.9f, 1.3f, 0.16f, 0.18f, steelCol, railMat)
-            mbProps.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.25f, 0f), span + 0.8f, 0.75f, 1.25f, 0.18f, Color4.fromHex(0x171D26), railMat)
-            mbProps.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.15f, -1.32f), span * 0.88f, 0.22f, 0.08f, 0.02f, accentOrange, VertexMaterial.PAINT_TOOL)
-
-            // Gantry glowing racing strip
-            mbEmissives.addChamferedPrism(
-                gs.position + Vec3(0f, 8.9f, -1.25f),
-                gs.halfWidth + 5.2f, 0.16f, 0.12f, 0.02f, glowAmber, VertexMaterial.EMISSIVE_STRONG
-            )
+            TrackBiomeStructures.buildStartGantry(mbProps, mbEmissives, samples[startFinishIdx], accentCol, biome)
         }
 
-        // Tiered Main Grandstands along Reta dos Boxes (left side)
+        // Biome-distinct Main Grandstands & Pit Garages
         for (gIdx in 0 until 4) {
             val sIdx = (startFinishIdx - 28 + gIdx * 18 + n) % n
             if (sIdx in startIdx until endIdx) {
                 val s = samples[sIdx]
                 val yaw = atan2(s.forward.x, s.forward.z)
                 val standPos = s.position - s.right * (s.halfWidth + 18.0f)
-                buildGrandstand(mbProps, standPos, yaw, accentOrange)
+                TrackBiomeStructures.buildGrandstand(mbProps, mbEmissives, standPos, yaw, accentCol, biome)
             }
         }
-
-        // Pit Garages & Pit Wall Complex along Reta dos Boxes (right side)
         for (pIdx in 0 until 3) {
             val sIdx = (startFinishIdx - 24 + pIdx * 20 + n) % n
             if (sIdx in startIdx until endIdx) {
                 val s = samples[sIdx]
                 val yaw = atan2(s.forward.x, s.forward.z)
                 val pitPos = s.position + s.right * (s.halfWidth + 17.0f)
-                buildPitGarageBuilding(mbProps, pitPos, yaw, accentOrange)
+                TrackBiomeStructures.buildPitGarageBuilding(mbProps, mbEmissives, pitPos, yaw, accentCol, biome)
             }
         }
 
-        // Braking zone marker boards approaching major turns
-        val brakeMarkerNames = setOf("S DO SENNA", "FERRADURA", "BICO DE PATO", "JUNÇÃO")
-        for (i in 0 until n) {
-            val prev = samples[(i - 1 + n) % n]
-            val curr = samples[i]
-            if (curr.sectorName != prev.sectorName && curr.sectorName in brakeMarkerNames) {
-                for (mOff in listOf(-8, -4)) {
-                    val mIdx = (i + mOff + n) % n
-                    if (mIdx in startIdx until endIdx) {
-                        val mSample = samples[mIdx]
-                        val postPos = mSample.position + mSample.right * (mSample.halfWidth + 5.6f)
-                        mbProps.addStrut(postPos, postPos + Vec3(0f, 1.9f, 0f), 0.08f, 4, steelCol, railMat)
-                        mbProps.addChamferedPrism(
-                            postPos + Vec3(0f, 1.7f, 0f),
-                            0.75f, 0.55f, 0.08f, 0.02f, Color4.fromHex(0xF5F7FA), matteMat,
-                            rotY = atan2(mSample.forward.x, mSample.forward.z)
-                        )
-                    }
-                }
+        // Nitro Boost Pads belonging to this chunk!
+        for (pad in track.boostPads) {
+            val padIdx = (pad.progress * n).toInt().coerceIn(0, n - 1)
+            if (padIdx in startIdx until endIdx) {
+                TrackPropsBuilder.buildBoostPadMesh(mbEmissives, track, pad)
             }
         }
+
+        // Biome overpass bridges (Monza historic red-brick arches, Shanghai red lotus media bridge)
+        TrackBiomeStructures.buildBiomeOverpassBridges(mbProps, mbEmissives, track, startIdx, endIdx)
+
+        // Unique signature circuit landmark (Austin Tower, Suzuka Ferris Wheel, Sepang Wing, Shanghai Twin Bridge)
+        TrackPropsBuilder.buildCircuitLandmark(mbProps, mbEmissives, track, startIdx, endIdx)
 
         return GeneratedTrackChunk(
             index = safeIdx,
@@ -449,11 +493,6 @@ object TrackMeshGenerator {
         )
     }
 
-    /**
-     * Computes sculpted canyon/ridge terrain elevation beside the track so the road sits nested
-     * inside/below surrounding hills (~85% of the lap), with rare brief open overlooks.
-     * Strictly clamps elevation near any other hairpin so terrain NEVER pokes onto asphalt!
-     */
     private fun computeBankHeight(
         track: InterlagosTrack,
         s: TrackSample,
@@ -465,44 +504,42 @@ object TrackMeshGenerator {
         val d = s.distance
         val vx = s.position.x + s.right.x * (side * (s.halfWidth + offsetFromEdge))
         val vz = s.position.z + s.right.z * (side * (s.halfWidth + offsetFromEdge))
+        val strength = track.definition.terrainBankStrength
 
-        // Keep pit/grandstand straight clean and slightly level/bermed behind structures
         val baseNoise = if (isPitStraight) {
-            if (offsetFromEdge < 28f) -0.4f else 6.0f + 5.0f * sin(d * 0.011f + side)
+            if (offsetFromEdge < 28f) -0.4f else 6.0f + 4.5f * sin(d * 0.011f + side)
         } else {
-            // Smooth multi-octave hill profile; only rare troughs dip slightly below road height
             val wave1 = sin(d * 0.0046f + side * 1.4f)
             val wave2 = cos(d * 0.0115f - side * 0.9f)
             val wave3 = sin(d * 0.023f + side * 2.2f)
-            val rawRidge = 14.0f + wave1 * 14.0f + wave2 * 8.5f + wave3 * 3.5f
-            // Rare scenic overlooks where road peeks slightly above surrounding meadow (~12% of track)
-            if (wave1 < -0.78f && wave2 < -0.1f) {
-                -2.2f + (wave2 + 1f) * 1.4f
+            val rawRidge = (16.5f + wave1 * 15.0f + wave2 * 9.0f + wave3 * 3.8f) * strength
+            if (wave1 < -0.82f && wave2 < -0.15f) {
+                -2.0f + (wave2 + 1f) * 1.2f
             } else {
-                rawRidge.coerceIn(3.5f, 38.0f)
+                rawRidge.coerceIn(4.0f, 44.0f)
             }
         }
 
         var targetY = s.position.y + baseNoise * slopeFrac
 
-        // Guarantee NO terrain vertex ever clips above or onto any neighboring hairpin/loop segment!
+        // Guarantee NO terrain/ghost mountain ever clips onto neighboring hairpins, tunnels, or bridge ramps!
         val samples = track.samples
         val n = samples.size
         val ownIdx = s.index
-        for (k in 0 until n step 5) {
-            val idxDiff = kotlin.math.abs(k - ownIdx).let { minOf(it, n - it) }
-            if (idxDiff < 18) continue
+        for (k in 0 until n step 2) {
+            val idxDiff = abs(k - ownIdx).let { minOf(it, n - it) }
+            if (idxDiff < 14) continue
             val other = samples[k]
+            if (other.isLoop) continue
             val dx = vx - other.position.x
             val dz = vz - other.position.z
             val edgeDist = sqrt(dx * dx + dz * dz) - other.halfWidth
-            if (edgeDist < 22f) {
-                val clearance = ((edgeDist - 7.5f) / 14.5f).coerceIn(0f, 1f)
-                val safeMax = other.position.y - 0.6f + clearance * 34f
+            if (edgeDist < 34f) {
+                val clearance = ((edgeDist - 12f) / 22f).coerceIn(0f, 1f)
+                val safeMax = other.position.y - 1.2f + clearance * 28f
                 if (targetY > safeMax) targetY = safeMax
             }
         }
-
         return targetY
     }
 
@@ -518,16 +555,22 @@ object TrackMeshGenerator {
         return true
     }
 
-    private fun buildHorizonMesh(track: InterlagosTrack): MeshData {
+    private fun buildHorizonMesh(track: InterlagosTrack, theme: TrackEnvironmentTheme): MeshData {
         val mb = MeshBuilder()
         val samples = track.samples
         val cx = track.centerX
         val cz = track.centerZ
         val maxR = track.maxRadius
+        val biome = theme.biome
 
-        val valleyCol = Color4.fromHex(0x1A2E1C)
+        val valleyCol = Color4.fromHex(theme.grassFarHex)
         val valleySegs = 32
-        val valleyR = maxR * 1.9f
+        val valleyR = maxR * 2.1f
+        val valleyMat = if (biome == TrackBiome.MONACO_HARBOR) {
+            VertexMaterial(metallic = 0.25f, roughness = 0.18f, emissive = 0f, clearCoat = 0.80f)
+        } else {
+            VertexMaterial(0f, 0.96f, 0f, 0f)
+        }
         for (i in 0 until valleySegs) {
             val a0 = (i.toFloat() / valleySegs) * (PI * 2.0).toFloat()
             val a1 = ((i + 1).toFloat() / valleySegs) * (PI * 2.0).toFloat()
@@ -536,69 +579,40 @@ object TrackMeshGenerator {
                 c,
                 Vec3(cx + cos(a1) * valleyR, VALLEY_Y, cz + sin(a1) * valleyR),
                 Vec3(cx + cos(a0) * valleyR, VALLEY_Y, cz + sin(a0) * valleyR),
-                valleyCol, VertexMaterial(0f, 0.96f, 0f, 0f)
+                valleyCol, valleyMat
             )
         }
 
+        // Outer skyline ring: hills for natural circuits, giant silhouette towers for Silverstone Metropolis!
         val hillMat = VertexMaterial(0f, 0.94f, 0f, 0f)
         val numHills = 28
         for (i in 0 until numHills) {
             val a = (i.toFloat() / numHills) * (PI * 2.0).toFloat()
-            val rad = 180f + (i % 3) * 52f
-            val h = 105f + (i % 4) * 42f
-            var dist = maxR + 160f + (i % 3) * 95f
-            var hx = cx + cos(a) * dist
-            var hz = cz + sin(a) * dist
-
-            var safe = false
-            var tries = 0
-            while (!safe && tries < 4) {
-                safe = true
-                for (sIdx in samples.indices step 8) {
-                    val sp = samples[sIdx].position
-                    val dx = hx - sp.x
-                    val dz = hz - sp.z
-                    if (sqrt(dx * dx + dz * dz) < rad + 95f) {
-                        safe = false
-                        dist += 120f
-                        hx = cx + cos(a) * dist
-                        hz = cz + sin(a) * dist
-                        break
-                    }
-                }
-                tries++
-            }
-            if (safe) {
-                val hillCol = if (i % 2 == 0) Color4.fromHex(0x1D3024) else Color4.fromHex(0x16251C)
+            val rad = 165f + (i % 3) * 48f
+            val h = if (biome == TrackBiome.SILVERSTONE_METRO) 150f + (i % 5) * 45f else 108f + (i % 4) * 42f
+            val dist = maxR + 175f + (i % 3) * 90f
+            val hx = cx + cos(a) * dist
+            val hz = cz + sin(a) * dist
+            val hillCol = if (i % 2 == 0) Color4.fromHex(theme.grassFarHex) else Color4.fromHex(theme.cliffHex)
+            if (biome == TrackBiome.SILVERSTONE_METRO) {
+                mb.addChamferedPrism(
+                    Vec3(hx, h * 0.5f - 2f, hz),
+                    42f + (i % 3) * 14f, h * 0.5f, 42f + ((i + 1) % 3) * 14f, 2f,
+                    Color4.fromHex(0x0D1528), VertexMaterial.STEEL_STRUCT, rotY = a
+                )
+            } else {
                 mb.addLatheY(
                     center = Vec3(hx, VALLEY_Y - 1f, hz),
                     profileRZ = listOf(rad to 0f, rad * 0.65f to h * 0.56f, rad * 0.18f to h, 0.1f to h + 2f),
-                    segments = 7,
-                    color = hillCol,
-                    material = hillMat,
-                    capTop = true
+                    segments = 7, color = hillCol, material = hillMat, capTop = true
                 )
             }
         }
 
-        val lakeCenter = Vec3(-265f * 2.5f, VALLEY_Y + 0.6f, 145f * 2.5f)
-        if (isClearOfTrack(track, lakeCenter, 125f)) {
-            mb.addLatheY(
-                center = lakeCenter,
-                profileRZ = listOf(110f to 0f, 72f to 0.05f, 0.1f to 0.06f),
-                segments = 16,
-                color = Color4.fromHex(0x174C6B),
-                material = VertexMaterial(metallic = 0.20f, roughness = 0.22f, emissive = 0f, clearCoat = 0.7f),
-                capTop = true
-            )
-        }
-
-        // Infield occluding mountain peaks nestled strictly in safe voids between circuit loops
-        // so looking across hairpins sees tall green/rock peaks instead of distant loaded track!
-        val peakMat = VertexMaterial(0f, 0.94f, 0f, 0f)
+        // Infield occluding mountains (kept safely away from loop/tracks)
         val gridCols = 9
-        val spanX = (track.maxX - track.minX) * 0.92f
-        val spanZ = (track.maxZ - track.minZ) * 0.92f
+        val spanX = (track.maxX - track.minX) * 0.90f
+        val spanZ = (track.maxZ - track.minZ) * 0.90f
         var pSeed = 0
         for (gx in 0 until gridCols) {
             for (gz in 0 until gridCols) {
@@ -606,33 +620,38 @@ object TrackMeshGenerator {
                 val px = track.centerX - spanX * 0.5f + (gx + 0.5f) * (spanX / gridCols)
                 val pz = track.centerZ - spanZ * 0.5f + (gz + 0.5f) * (spanZ / gridCols)
                 var minClear = Float.POSITIVE_INFINITY
-                for (sIdx in samples.indices step 6) {
+                for (sIdx in samples.indices step 2) {
                     val s = samples[sIdx]
                     val dx = px - s.position.x
                     val dz = pz - s.position.z
                     val d = sqrt(dx * dx + dz * dz) - s.halfWidth
                     if (d < minClear) minClear = d
                 }
-                if (minClear > 72f) {
-                    val rad = (minClear - 16f).coerceIn(52f, 175f)
-                    val h = (44f + (pSeed % 4) * 24f + rad * 0.28f).coerceAtMost(148f)
-                    val col = when (pSeed % 3) {
-                        0 -> Color4.fromHex(0x1E3426)
-                        1 -> Color4.fromHex(0x283630)
-                        else -> Color4.fromHex(0x3B4148)
+                if (minClear > 98f) {
+                    val rad = (minClear - 42f).coerceIn(42f, 138f)
+                    val h = (44f + (pSeed % 4) * 24f + rad * 0.24f).coerceAtMost(142f)
+                    if (biome == TrackBiome.SILVERSTONE_METRO) {
+                        val bH = (75f + (pSeed % 5) * 32f).coerceAtMost(220f)
+                        mb.addChamferedPrism(
+                            Vec3(px, bH * 0.5f - 2f, pz),
+                            rad * 0.24f, bH * 0.5f, rad * 0.24f, 1f,
+                            Color4.fromHex(0x101A30), VertexMaterial.STEEL_STRUCT
+                        )
+                    } else if (biome != TrackBiome.MONACO_HARBOR) {
+                        val col = when (pSeed % 3) {
+                            0 -> Color4.fromHex(theme.grassNearHex)
+                            1 -> Color4.fromHex(theme.grassFarHex)
+                            else -> Color4.fromHex(theme.cliffHex)
+                        }
+                        mb.addLatheY(
+                            center = Vec3(px, VALLEY_Y - 1f, pz),
+                            profileRZ = listOf(rad to 0f, rad * 0.68f to h * 0.52f, rad * 0.24f to h * 0.92f, 0.2f to h),
+                            segments = 7, color = col, material = hillMat, capTop = true
+                        )
                     }
-                    mb.addLatheY(
-                        center = Vec3(px, VALLEY_Y - 1f, pz),
-                        profileRZ = listOf(rad to 0f, rad * 0.68f to h * 0.52f, rad * 0.24f to h * 0.92f, 0.2f to h),
-                        segments = 7,
-                        color = col,
-                        material = peakMat,
-                        capTop = true
-                    )
                 }
             }
         }
-
         return mb.build()
     }
 
@@ -644,7 +663,6 @@ object TrackMeshGenerator {
 
         val baseH = (origin.y - VALLEY_Y).coerceAtLeast(1f)
         mb.addChamferedPrism(p(Vec3(-4.2f, -baseH * 0.5f, 0f)), 5.8f, baseH * 0.5f, 19.0f, 0.2f, concrete, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
-
         for (t in 0 until 5) {
             val localPos = Vec3(-(t * 1.9f), 0.7f + t * 1.35f, 0f)
             val col = if (t % 2 == 0) tierLight else concrete
@@ -665,7 +683,6 @@ object TrackMeshGenerator {
 
         val baseH = (origin.y - VALLEY_Y).coerceAtLeast(1f)
         mb.addChamferedPrism(p(Vec3(5.0f, -baseH * 0.5f, 0f)), 5.2f, baseH * 0.5f, 19.8f, 0.2f, body, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
-
         mb.addChamferedPrism(p(Vec3(5.0f, 3.2f, 0f)), 5.0f, 3.2f, 19.5f, 0.25f, body, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
         mb.addChamferedPrism(p(Vec3(5.6f, 7.6f, 0f)), 4.4f, 1.3f, 18.5f, 0.2f, glass, VertexMaterial.GLASS, rotY = rotY)
         mb.addChamferedPrism(p(Vec3(4.5f, 9.15f, 0f)), 6.2f, 0.35f, 20.5f, 0.1f, trim, VertexMaterial.STEEL_STRUCT, rotY = rotY)
@@ -683,33 +700,33 @@ object TrackMeshGenerator {
         mb.addChamferedPrism(top + Vec3(0f, 0.4f, 0f), 2.1f, 0.8f, 0.45f, 0.12f, Color4.fromHex(0x1B212C), VertexMaterial.STEEL_STRUCT)
     }
 
-    private fun buildLowPolyTree(mb: MeshBuilder, base: Vec3, scale: Float) {
-        val trunk = Color4.fromHex(0x4E3622)
-        val leafDark = Color4.fromHex(0x1E4B28)
-        val leafLight = Color4.fromHex(0x2D6A35)
-        mb.addLatheY(base, listOf(0.45f * scale to 0f, 0.28f * scale to 5.5f * scale), 5, trunk, VertexMaterial.CONCRETE_MATTE)
-        mb.addLatheY(base + Vec3(0f, 4.4f * scale, 0f), listOf(3.8f * scale to 0f, 2.2f * scale to 2.2f * scale, 0.1f to 3.8f * scale), 7, leafDark, VertexMaterial.CONCRETE_MATTE, capTop = true)
-        mb.addLatheY(base + Vec3(0f, 6.8f * scale, 0f), listOf(2.8f * scale to 0f, 1.4f * scale to 1.8f * scale, 0.1f to 3.0f * scale), 7, leafLight, VertexMaterial.CONCRETE_MATTE, capTop = true)
-    }
-
-    private fun buildSkyDome(): MeshData {
+    /**
+     * Sky Dome radius set to 920m (well inside camera far plane of 2400..5200m)
+     * and rendered without depth write/test in RaceRenderer so the horizon NEVER clips to a black hole!
+     */
+    private fun buildSkyDome(theme: TrackEnvironmentTheme): MeshData {
         val mb = MeshBuilder()
-        val radius = 1850f
+        val radius = 920f
         val stacks = 8
         val slices = 28
         val mat = VertexMaterial(0f, 1f, emissive = 1.0f, clearCoat = 0f)
 
-        val ringAngles = listOf(-0.35f, -0.05f, 0.06f, 0.22f, 0.44f, 0.72f, 1.06f, 1.38f, (PI * 0.5).toFloat())
+        val horizon = Color4.fromHex(theme.skyHorizonHex)
+        val mid = Color4.fromHex(theme.skyMidHex)
+        val zenith = Color4.fromHex(theme.skyZenithHex)
+        val lowerFog = Color4.fromHex(theme.fogColorHex)
+
+        val ringAngles = listOf(-0.42f, -0.08f, 0.04f, 0.18f, 0.40f, 0.68f, 1.02f, 1.34f, (PI * 0.5).toFloat())
         val ringColors = listOf(
-            Color4.fromHex(0x523128),
-            Color4.fromHex(0xC96838),
-            Color4.fromHex(0xE08448),
-            Color4.fromHex(0xA45549),
-            Color4.fromHex(0x4E4C6F),
-            Color4.fromHex(0x222E4B),
-            Color4.fromHex(0x131B30),
-            Color4.fromHex(0x0B1020),
-            Color4.fromHex(0x070B16)
+            lowerFog,
+            lerpColor(lowerFog, horizon, 0.65f),
+            horizon,
+            lerpColor(horizon, mid, 0.45f),
+            mid,
+            lerpColor(mid, zenith, 0.45f),
+            lerpColor(mid, zenith, 0.78f),
+            zenith,
+            darkenOrLift(zenith, 0.82f)
         )
 
         for (st in 0 until stacks) {
@@ -741,4 +758,18 @@ object TrackMeshGenerator {
         }
         return mb.build()
     }
+
+    private fun darkenOrLift(c: Color4, factor: Float): Color4 = Color4(
+        (c.r * factor).coerceIn(0f, 1f),
+        (c.g * factor).coerceIn(0f, 1f),
+        (c.b * factor).coerceIn(0f, 1f),
+        c.a
+    )
+
+    private fun lerpColor(a: Color4, b: Color4, t: Float): Color4 = Color4(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        1f
+    )
 }

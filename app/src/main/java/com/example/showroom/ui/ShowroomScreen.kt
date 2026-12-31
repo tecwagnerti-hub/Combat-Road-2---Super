@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Flare
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Icon
@@ -72,17 +73,26 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.showroom.auth.GoogleAuthManager
 import com.example.showroom.auth.findHostActivity
+import com.example.showroom.engine.model.AiDifficulty
+import com.example.showroom.engine.model.CameraPreset
+import com.example.showroom.engine.model.GarageLightingPreset
 import com.example.showroom.engine.model.RaceMode
+import com.example.showroom.engine.model.RimStyle
+import com.example.showroom.engine.model.SHOWROOM_PAINTS
+import com.example.showroom.engine.model.SHOWROOM_TRACKS
 import com.example.showroom.engine.model.ShowroomCarId
+import com.example.showroom.engine.model.SpoilerStyle
 import com.example.showroom.engine.race.RaceHudSnapshot
 import com.example.showroom.engine.scene.GameHostGLView
 import com.example.ui.theme.AsphaltObsidian
 import com.example.ui.theme.CarbonPanelGlass
+import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.RaceAmber
 import com.example.ui.theme.RaceOrange
 import com.example.ui.theme.SteelBorder
 import com.example.ui.theme.TelemetrySubtle
 import com.example.ui.theme.TelemetryWhite
+import com.example.ui.theme.TrackGreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,6 +100,7 @@ import kotlinx.coroutines.launch
 fun ShowroomScreen(
     onActiveGameViewChanged: (GameHostGLView?) -> Unit = {},
     onMenuKeyHandlerChanged: ((android.view.KeyEvent) -> Boolean) -> Unit = {},
+    onMenuMotionHandlerChanged: ((android.view.MotionEvent) -> Boolean) -> Unit = {},
     vm: ShowroomViewModel = viewModel()
 ) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -102,6 +113,11 @@ fun ShowroomScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val gameHostView = remember(context) { GameHostGLView(context) }
+    val joystickMenuDecoder = remember { JoystickMenuRepeatDecoder() }
+
+    LaunchedEffect(context) {
+        vm.loadPersistedSettings(context)
+    }
 
     var viewportReady by remember { mutableStateOf(false) }
     var hasBootedShowroom by remember { mutableStateOf(false) }
@@ -113,6 +129,15 @@ fun ShowroomScreen(
     var isRacePaused by remember { mutableStateOf(false) }
     var isRestartTransition by remember { mutableStateOf(false) }
     var lastRevCount by remember { mutableIntStateOf(uiState.revTriggerCount) }
+    var homeFocusIndex by remember { mutableIntStateOf(3) } // 0=options, 1=garage, 2=camera, 3=race
+    var garageFocusRow by remember { mutableIntStateOf(1) } // 0=tabs, 1=items
+    var raceMenuFocusSection by remember { mutableIntStateOf(1) } // 0=modes, 1=tracks, 2=ai, 3=actions
+    var raceMenuActionIndex by remember { mutableIntStateOf(0) } // 0=start, 1=options, 2=back
+    var cameraFocusSlot by remember { mutableIntStateOf(0) } // 0=presets, 1=turntable, 2=back
+    var optionsFocusedRow by remember { mutableIntStateOf(0) }
+    var pauseFocusedIndex by remember { mutableIntStateOf(0) } // 0=resume, 1=options, 2=restart, 3=garage
+    var finishFocusedIndex by remember { mutableIntStateOf(0) } // 0=restart, 1=garage
+
     var raceHudSnapshot by remember {
         mutableStateOf(
             RaceHudSnapshot(
@@ -124,6 +149,284 @@ fun ShowroomScreen(
 
     val isRacing = uiState.mode == ShowroomScreenMode.RACING
 
+    // Sync live FPS counter and modal flag onto GameHostGLView
+    LaunchedEffect(gameHostView) {
+        gameHostView.setOnFpsChanged { fps -> vm.updateFps(fps) }
+    }
+    LaunchedEffect(uiState.isOptionsOpen, gameHostView) {
+        gameHostView.isOptionsModalOpen = uiState.isOptionsOpen
+    }
+    LaunchedEffect(uiState.graphicsSettings, isRacing, isTransitionLoading) {
+        if (isRacing && !isTransitionLoading) {
+            gameHostView.applyGraphicsSettings(uiState.graphicsSettings)
+        }
+    }
+
+    // Pause / finish directional navigation hook from GameHostGLView
+    DisposableEffect(gameHostView, isRacePaused, raceHudSnapshot.isFinished, uiState.isOptionsOpen) {
+        gameHostView.setOnMenuDirection { dx, dy ->
+            if (!uiState.isOptionsOpen) {
+                if (isRacePaused && !raceHudSnapshot.isFinished) {
+                    if (dy < 0) pauseFocusedIndex = (pauseFocusedIndex - 1 + 4) % 4
+                    else if (dy > 0) pauseFocusedIndex = (pauseFocusedIndex + 1) % 4
+                    else if (dx != 0) {
+                        pauseFocusedIndex = when (pauseFocusedIndex) {
+                            2 -> 3
+                            3 -> 2
+                            else -> pauseFocusedIndex
+                        }
+                    }
+                } else if (raceHudSnapshot.isFinished) {
+                    if (dx != 0 || dy != 0) {
+                        finishFocusedIndex = 1 - finishFocusedIndex
+                    }
+                }
+            }
+        }
+        onDispose {
+            gameHostView.setOnMenuDirection(null)
+        }
+    }
+
+    // Unified MenuInputAction dispatcher for ALL menus & modals (keyboard + gamepad + joystick)
+    val dispatchMenuAction: (MenuInputAction) -> Boolean = remember(
+        uiState,
+        isRacing,
+        isTransitionLoading,
+        homeFocusIndex,
+        garageFocusRow,
+        raceMenuFocusSection,
+        raceMenuActionIndex,
+        cameraFocusSlot,
+        optionsFocusedRow,
+        sheetCarId
+    ) {
+        action@{ action ->
+            if (isTransitionLoading) return@action false
+            // 1. Options overlay takes top priority (both from menus and while paused in race!)
+            if (uiState.isOptionsOpen) {
+                return@action when (action) {
+                    MenuInputAction.UP -> {
+                        optionsFocusedRow = (optionsFocusedRow - 1 + OPTIONS_ROW_COUNT) % OPTIONS_ROW_COUNT
+                        true
+                    }
+                    MenuInputAction.DOWN -> {
+                        optionsFocusedRow = (optionsFocusedRow + 1) % OPTIONS_ROW_COUNT
+                        true
+                    }
+                    MenuInputAction.LEFT -> {
+                        adjustOptionRow(
+                            settings = uiState.graphicsSettings,
+                            rowIndex = optionsFocusedRow,
+                            delta = -1,
+                            onUpdateSettings = { vm.updateGraphicsSettings(it, context) }
+                        )
+                        true
+                    }
+                    MenuInputAction.RIGHT, MenuInputAction.CONFIRM -> {
+                        adjustOptionRow(
+                            settings = uiState.graphicsSettings,
+                            rowIndex = optionsFocusedRow,
+                            delta = 1,
+                            onUpdateSettings = { vm.updateGraphicsSettings(it, context) }
+                        )
+                        true
+                    }
+                    MenuInputAction.BACK, MenuInputAction.OPTIONS, MenuInputAction.START -> {
+                        vm.setOptionsOpen(false)
+                        true
+                    }
+                    else -> true
+                }
+            }
+
+            if (isRacing) return@action false
+
+            // 2. Active modal dialogs (Import / Turnaround)
+            if (sheetCarId != null) {
+                if (action == MenuInputAction.BACK || action == MenuInputAction.CONFIRM) {
+                    sheetCarId = null
+                    return@action true
+                }
+                return@action false
+            }
+            if (uiState.showImportDialog) {
+                if (action == MenuInputAction.BACK) {
+                    vm.setImportDialogVisible(false)
+                    return@action true
+                }
+                return@action false
+            }
+
+            // 3. Per-screen complete keyboard + gamepad navigation
+            when (uiState.mode) {
+                ShowroomScreenMode.HOME -> {
+                    when (action) {
+                        MenuInputAction.LEFT -> { homeFocusIndex = (homeFocusIndex - 1 + 4) % 4; true }
+                        MenuInputAction.RIGHT -> { homeFocusIndex = (homeFocusIndex + 1) % 4; true }
+                        MenuInputAction.UP -> { vm.cycleCar(1); true }
+                        MenuInputAction.DOWN -> { vm.cycleCar(-1); true }
+                        MenuInputAction.TAB_PREV -> { vm.cycleCar(-1); true }
+                        MenuInputAction.TAB_NEXT -> { vm.cycleCar(1); true }
+                        MenuInputAction.OPTIONS -> { vm.setOptionsOpen(true); true }
+                        MenuInputAction.START -> { vm.setMode(ShowroomScreenMode.RACE_MENU); true }
+                        MenuInputAction.CONFIRM -> {
+                            when (homeFocusIndex) {
+                                0 -> vm.setOptionsOpen(true)
+                                1 -> vm.setMode(ShowroomScreenMode.GARAGE)
+                                2 -> vm.setMode(ShowroomScreenMode.CAMERA)
+                                else -> vm.setMode(ShowroomScreenMode.RACE_MENU)
+                            }
+                            true
+                        }
+                        MenuInputAction.BACK -> false
+                    }
+                }
+                ShowroomScreenMode.GARAGE -> {
+                    val tabs = GarageTab.entries
+                    when (action) {
+                        MenuInputAction.TAB_PREV -> {
+                            val next = (tabs.indexOf(uiState.garageTab) - 1 + tabs.size) % tabs.size
+                            vm.setGarageTab(tabs[next]); true
+                        }
+                        MenuInputAction.TAB_NEXT -> {
+                            val next = (tabs.indexOf(uiState.garageTab) + 1) % tabs.size
+                            vm.setGarageTab(tabs[next]); true
+                        }
+                        MenuInputAction.UP -> { garageFocusRow = 0; true }
+                        MenuInputAction.DOWN -> { garageFocusRow = 1; true }
+                        MenuInputAction.LEFT, MenuInputAction.RIGHT -> {
+                            val step = if (action == MenuInputAction.RIGHT) 1 else -1
+                            if (garageFocusRow == 0) {
+                                val next = (tabs.indexOf(uiState.garageTab) + step + tabs.size) % tabs.size
+                                vm.setGarageTab(tabs[next])
+                            } else {
+                                when (uiState.garageTab) {
+                                    GarageTab.CARS -> vm.cycleCar(step)
+                                    GarageTab.PAINT -> {
+                                        val cur = SHOWROOM_PAINTS.indexOfFirst { it.id == uiState.carBuild.paint.id }.coerceAtLeast(0)
+                                        val next = (cur + step + SHOWROOM_PAINTS.size) % SHOWROOM_PAINTS.size
+                                        vm.selectPaint(SHOWROOM_PAINTS[next])
+                                    }
+                                    GarageTab.RIMS -> {
+                                        val all = RimStyle.entries
+                                        val next = (all.indexOf(uiState.carBuild.rimStyle) + step + all.size) % all.size
+                                        vm.selectRim(all[next])
+                                    }
+                                    GarageTab.AERO -> {
+                                        val all = SpoilerStyle.entries
+                                        val next = (all.indexOf(uiState.carBuild.spoilerStyle) + step + all.size) % all.size
+                                        vm.selectSpoiler(all[next])
+                                    }
+                                    GarageTab.LIGHTING -> {
+                                        val all = GarageLightingPreset.entries
+                                        val next = (all.indexOf(uiState.carBuild.lighting) + step + all.size) % all.size
+                                        vm.selectLighting(all[next])
+                                    }
+                                }
+                            }
+                            true
+                        }
+                        MenuInputAction.CONFIRM -> {
+                            if (garageFocusRow == 0) garageFocusRow = 1 else vm.navigateBackToHome()
+                            true
+                        }
+                        MenuInputAction.OPTIONS -> { vm.setOptionsOpen(true); true }
+                        MenuInputAction.START -> { vm.setMode(ShowroomScreenMode.RACE_MENU); true }
+                        MenuInputAction.BACK -> { vm.navigateBackToHome(); true }
+                    }
+                }
+                ShowroomScreenMode.RACE_MENU -> {
+                    when (action) {
+                        MenuInputAction.UP -> { raceMenuFocusSection = (raceMenuFocusSection - 1 + 4) % 4; true }
+                        MenuInputAction.DOWN -> { raceMenuFocusSection = (raceMenuFocusSection + 1) % 4; true }
+                        MenuInputAction.TAB_PREV -> {
+                            val all = RaceMode.entries
+                            val next = (all.indexOf(uiState.selectedRaceMode) - 1 + all.size) % all.size
+                            vm.selectRaceMode(all[next]); true
+                        }
+                        MenuInputAction.TAB_NEXT -> {
+                            val all = RaceMode.entries
+                            val next = (all.indexOf(uiState.selectedRaceMode) + 1) % all.size
+                            vm.selectRaceMode(all[next]); true
+                        }
+                        MenuInputAction.LEFT, MenuInputAction.RIGHT -> {
+                            val step = if (action == MenuInputAction.RIGHT) 1 else -1
+                            when (raceMenuFocusSection) {
+                                0 -> {
+                                    val all = RaceMode.entries
+                                    val next = (all.indexOf(uiState.selectedRaceMode) + step + all.size) % all.size
+                                    vm.selectRaceMode(all[next])
+                                }
+                                1 -> {
+                                    val cur = SHOWROOM_TRACKS.indexOfFirst { it.id == uiState.selectedTrack.id }.coerceAtLeast(0)
+                                    val next = (cur + step + SHOWROOM_TRACKS.size) % SHOWROOM_TRACKS.size
+                                    vm.selectTrack(SHOWROOM_TRACKS[next], context)
+                                }
+                                2 -> {
+                                    val available = AiDifficulty.entries.filter {
+                                        it.unlockedByDefault || uiState.isRelentlessUnlocked
+                                    }
+                                    val cur = available.indexOf(uiState.aiDifficulty).coerceAtLeast(0)
+                                    val next = (cur + step + available.size) % available.size
+                                    vm.selectAiDifficulty(available[next], context)
+                                }
+                                3 -> {
+                                    raceMenuActionIndex = (raceMenuActionIndex + step + 3) % 3
+                                }
+                            }
+                            true
+                        }
+                        MenuInputAction.OPTIONS -> { vm.setOptionsOpen(true); true }
+                        MenuInputAction.START -> { vm.startRaceLaunchPreview(); true }
+                        MenuInputAction.CONFIRM -> {
+                            when {
+                                raceMenuFocusSection == 3 && raceMenuActionIndex == 1 -> vm.setOptionsOpen(true)
+                                raceMenuFocusSection == 3 && raceMenuActionIndex == 2 -> vm.navigateBackToHome()
+                                else -> vm.startRaceLaunchPreview()
+                            }
+                            true
+                        }
+                        MenuInputAction.BACK -> { vm.navigateBackToHome(); true }
+                    }
+                }
+                ShowroomScreenMode.CAMERA -> {
+                    val all = CameraPreset.entries
+                    when (action) {
+                        MenuInputAction.UP -> { cameraFocusSlot = (cameraFocusSlot + 1) % 3; true }
+                        MenuInputAction.DOWN -> { cameraFocusSlot = (cameraFocusSlot - 1 + 3) % 3; true }
+                        MenuInputAction.LEFT, MenuInputAction.RIGHT,
+                        MenuInputAction.TAB_PREV, MenuInputAction.TAB_NEXT -> {
+                            val step = if (action == MenuInputAction.RIGHT || action == MenuInputAction.TAB_NEXT) 1 else -1
+                            if (cameraFocusSlot == 0) {
+                                val next = (all.indexOf(uiState.cameraPreset) + step + all.size) % all.size
+                                vm.selectCameraPreset(all[next])
+                            } else {
+                                cameraFocusSlot = (cameraFocusSlot + step + 3) % 3
+                            }
+                            true
+                        }
+                        MenuInputAction.OPTIONS -> { vm.setOptionsOpen(true); true }
+                        MenuInputAction.CONFIRM -> {
+                            when (cameraFocusSlot) {
+                                1 -> vm.toggleTurntable()
+                                2 -> vm.navigateBackToHome()
+                                else -> {
+                                    val next = (all.indexOf(uiState.cameraPreset) + 1) % all.size
+                                    vm.selectCameraPreset(all[next])
+                                }
+                            }
+                            true
+                        }
+                        MenuInputAction.START -> { vm.toggleTurntable(); true }
+                        MenuInputAction.BACK -> { vm.navigateBackToHome(); true }
+                    }
+                }
+                ShowroomScreenMode.RACING -> false
+            }
+        }
+    }
+
     // Forward Activity input & lifecycle strictly to the single persistent GameHostGLView
     DisposableEffect(gameHostView) {
         onActiveGameViewChanged(gameHostView)
@@ -133,44 +436,18 @@ fun ShowroomScreen(
         }
     }
 
-    // Joystick Start / A (confirm) / B (back) in non-racing Showroom menus
-    DisposableEffect(uiState.mode, isTransitionLoading) {
+    DisposableEffect(dispatchMenuAction) {
         onMenuKeyHandlerChanged { event ->
-            if (isRacing || isTransitionLoading || event.action != android.view.KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
-                false
-            } else {
-                when (event.keyCode) {
-                    android.view.KeyEvent.KEYCODE_BUTTON_START -> {
-                        vm.startRaceLaunchPreview()
-                        true
-                    }
-                    android.view.KeyEvent.KEYCODE_BUTTON_A -> {
-                        when (uiState.mode) {
-                            ShowroomScreenMode.HOME -> {
-                                vm.setMode(ShowroomScreenMode.RACE_MENU)
-                                true
-                            }
-                            ShowroomScreenMode.RACE_MENU -> {
-                                vm.startRaceLaunchPreview()
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-                    android.view.KeyEvent.KEYCODE_BUTTON_B -> {
-                        if (uiState.mode != ShowroomScreenMode.HOME) {
-                            vm.navigateBackToHome()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    else -> false
-                }
-            }
+            val action = keyEventToMenuAction(event) ?: return@onMenuKeyHandlerChanged false
+            dispatchMenuAction(action)
+        }
+        onMenuMotionHandlerChanged { event ->
+            val action = joystickMenuDecoder.decode(event) ?: return@onMenuMotionHandlerChanged false
+            dispatchMenuAction(action)
         }
         onDispose {
             onMenuKeyHandlerChanged { false }
+            onMenuMotionHandlerChanged { false }
         }
     }
 
@@ -216,10 +493,14 @@ fun ShowroomScreen(
                 playerBuild = uiState.carBuild,
                 totalLaps = uiState.selectedTrack.laps,
                 raceMode = uiState.selectedRaceMode,
+                selectedTrackId = uiState.selectedTrack.id,
+                aiDifficulty = uiState.aiDifficulty,
+                graphicsSettings = uiState.graphicsSettings,
                 onHudSnapshot = { snap -> raceHudSnapshot = snap },
                 onTogglePause = {
                     val next = !isRacePaused
                     isRacePaused = next
+                    if (next) pauseFocusedIndex = 0
                     gameHostView.setPaused(next)
                 },
                 onProgress = { progress, stage ->
@@ -230,17 +511,42 @@ fun ShowroomScreen(
                     isTransitionLoading = false
                 },
                 onConfirm = {
-                    if (isRacePaused) {
-                        isRacePaused = false
-                        gameHostView.setPaused(false)
+                    if (isRacePaused && !raceHudSnapshot.isFinished) {
+                        when (pauseFocusedIndex) {
+                            0 -> {
+                                isRacePaused = false
+                                gameHostView.setPaused(false)
+                            }
+                            1 -> {
+                                optionsFocusedRow = 0
+                                vm.setOptionsOpen(true)
+                            }
+                            2 -> {
+                                isRacePaused = false
+                                isRestartTransition = true
+                                gameHostView.restartRace()
+                            }
+                            3 -> {
+                                isRacePaused = false
+                                vm.navigateBackToHome()
+                            }
+                        }
                     } else if (raceHudSnapshot.isFinished) {
-                        isRacePaused = false
-                        isRestartTransition = true
-                        gameHostView.restartRace()
+                        if (finishFocusedIndex == 0) {
+                            isRacePaused = false
+                            isRestartTransition = true
+                            gameHostView.restartRace()
+                        } else {
+                            isRacePaused = false
+                            vm.navigateBackToHome()
+                        }
                     }
                 },
                 onBack = {
-                    if (isRacePaused || raceHudSnapshot.isFinished) {
+                    if (isRacePaused && !raceHudSnapshot.isFinished) {
+                        isRacePaused = false
+                        gameHostView.setPaused(false)
+                    } else if (raceHudSnapshot.isFinished) {
                         isRacePaused = false
                         vm.navigateBackToHome()
                     }
@@ -287,6 +593,19 @@ fun ShowroomScreen(
             delay(160L)
             isRestartTransition = false
             gameHostView.setPaused(false)
+        }
+    }
+
+    LaunchedEffect(raceHudSnapshot.isFinished, raceHudSnapshot.position) {
+        if (raceHudSnapshot.isFinished && uiState.mode == ShowroomScreenMode.RACING) {
+            val unlockedNow = vm.tryUnlockRelentlessOnFinish(
+                positionRank = raceHudSnapshot.position,
+                difficulty = uiState.aiDifficulty,
+                context = context
+            )
+            if (unlockedNow) {
+                snackbarHostState.showSnackbar("DIFICULDADE IMPLACÁVEL DESBLOQUEADA!")
+            }
         }
     }
 
@@ -387,7 +706,18 @@ fun ShowroomScreen(
                 onFirePowerUp = { forward ->
                     gameHostView.firePowerUp(isForward = forward, explicitBack = !forward)
                 },
-                onNitroHeldChanged = { held -> gameHostView.setHudNitroHeld(held) }
+                onNitroHeldChanged = { held -> gameHostView.setHudNitroHeld(held) },
+                onOpenOptions = {
+                    optionsFocusedRow = 0
+                    vm.setOptionsOpen(true)
+                },
+                motionBlurEnabled = uiState.graphicsSettings.motionBlurEnabled,
+                motionBlurStrength = uiState.graphicsSettings.motionBlurStrength,
+                rearViewMirrorEnabled = uiState.graphicsSettings.rearViewMirrorEnabled,
+                showFpsCounter = uiState.graphicsSettings.showFpsCounter,
+                fpsValue = uiState.currentFps,
+                pauseFocusedIndex = pauseFocusedIndex,
+                finishFocusedIndex = finishFocusedIndex
             )
         }
 
@@ -566,6 +896,11 @@ fun ShowroomScreen(
                 ShowroomScreenMode.HOME -> {
                     LandscapeHomeDock(
                         uiState = uiState,
+                        focusedIndex = homeFocusIndex,
+                        onOptionsClick = {
+                            optionsFocusedRow = 0
+                            vm.setOptionsOpen(true)
+                        },
                         onRaceClick = { vm.setMode(ShowroomScreenMode.RACE_MENU) },
                         onGarageClick = { vm.setMode(ShowroomScreenMode.GARAGE) },
                         onCameraClick = { vm.setMode(ShowroomScreenMode.CAMERA) }
@@ -576,6 +911,7 @@ fun ShowroomScreen(
                         GarageCustomizationPanel(
                             carBuild = uiState.carBuild,
                             activeTab = uiState.garageTab,
+                            focusedRow = garageFocusRow,
                             onSelectTab = vm::setGarageTab,
                             onSelectCar = vm::selectCar,
                             onSelectPaint = vm::selectPaint,
@@ -593,10 +929,25 @@ fun ShowroomScreen(
                         selectedCar = uiState.carBuild.carId,
                         selectedMode = uiState.selectedRaceMode,
                         selectedTrack = uiState.selectedTrack,
+                        selectedAiDifficulty = uiState.aiDifficulty,
+                        isRelentlessUnlocked = uiState.isRelentlessUnlocked,
                         launchCountdown = uiState.launchCountdown,
                         raceLaunchedBanner = uiState.raceLaunchedBanner,
+                        focusedSection = raceMenuFocusSection,
+                        focusedActionIndex = raceMenuActionIndex,
                         onSelectMode = vm::selectRaceMode,
-                        onSelectTrack = vm::selectTrack,
+                        onSelectTrack = { track -> vm.selectTrack(track, context) },
+                        onSelectAiDifficulty = { diff ->
+                            if (!vm.selectAiDifficulty(diff, context)) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Vença no modo Profissional para desbloquear Implacável.")
+                                }
+                            }
+                        },
+                        onOpenOptions = {
+                            optionsFocusedRow = 0
+                            vm.setOptionsOpen(true)
+                        },
                         onStartRace = vm::startRaceLaunchPreview,
                         onBack = vm::navigateBackToHome
                     )
@@ -606,6 +957,7 @@ fun ShowroomScreen(
                         CameraInspectorBar(
                             activePreset = uiState.cameraPreset,
                             turntableSpin = uiState.turntableSpin,
+                            focusedSlot = cameraFocusSlot,
                             onSelectPreset = vm::selectCameraPreset,
                             onToggleTurntable = vm::toggleTurntable,
                             onBack = vm::navigateBackToHome,
@@ -615,6 +967,25 @@ fun ShowroomScreen(
                 }
                 ShowroomScreenMode.RACING -> Unit
             }
+        }
+
+        // 5b. Live FPS readout on Showroom screens when enabled
+        if (!isRacing && uiState.graphicsSettings.showFpsCounter) {
+            Text(
+                text = "${uiState.currentFps} FPS",
+                fontFamily = JetBrainsMonoFont,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (uiState.currentFps >= 50) TrackGreen else RaceAmber,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 20.dp)
+                    .clip(chamferShape(6f))
+                    .background(CarbonPanelGlass)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .testTag("showroom_fps_counter")
+            )
         }
 
         // 6. Export / Import Code Guide Modal
@@ -634,6 +1005,17 @@ fun ShowroomScreen(
             TurnaroundSheetDialog(
                 carId = targetCar,
                 onDismiss = { sheetCarId = null }
+            )
+        }
+
+        // 6c. GRID 2 Options / Graphics Overlay (accessible from Home, Race Menu, and Pause!)
+        if (uiState.isOptionsOpen) {
+            OptionsOverlay(
+                settings = uiState.graphicsSettings,
+                focusedRow = optionsFocusedRow,
+                onFocusRow = { optionsFocusedRow = it },
+                onUpdateSettings = { vm.updateGraphicsSettings(it, context) },
+                onDismiss = { vm.setOptionsOpen(false) }
             )
         }
 
@@ -674,6 +1056,8 @@ fun ShowroomScreen(
 @Composable
 private fun LandscapeHomeDock(
     uiState: ShowroomUiState,
+    focusedIndex: Int = 3,
+    onOptionsClick: () -> Unit,
     onRaceClick: () -> Unit,
     onGarageClick: () -> Unit,
     onCameraClick: () -> Unit
@@ -761,31 +1145,42 @@ private fun LandscapeHomeDock(
 
                 Spacer(modifier = Modifier.width(18.dp))
 
-                // Right: Primary Slanted CORRER + GARAGEM + CÂMERA
+                // Right: Primary Slanted CORRER + GARAGEM + CÂMERA + OPÇÕES
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MotorsportSecondaryButton(
+                        text = "OPÇÕES",
+                        icon = Icons.Filled.Tune,
+                        onClick = onOptionsClick,
+                        testTag = "home_options_button",
+                        height = 48.dp,
+                        isFocused = focusedIndex == 0
+                    )
+                    MotorsportSecondaryButton(
                         text = stringResource(R.string.action_garage),
                         icon = Icons.Filled.Build,
                         onClick = onGarageClick,
                         testTag = "home_garage_button",
-                        height = 48.dp
+                        height = 48.dp,
+                        isFocused = focusedIndex == 1
                     )
                     MotorsportSecondaryButton(
                         text = stringResource(R.string.action_camera),
                         icon = Icons.Filled.Videocam,
                         onClick = onCameraClick,
                         testTag = "home_camera_button",
-                        height = 48.dp
+                        height = 48.dp,
+                        isFocused = focusedIndex == 2
                     )
                     MotorsportPrimaryButton(
                         text = stringResource(R.string.action_race),
                         icon = Icons.Filled.Flag,
                         onClick = onRaceClick,
                         testTag = "home_race_button",
-                        height = 50.dp
+                        height = 50.dp,
+                        isFocused = focusedIndex == 3
                     )
                 }
             }

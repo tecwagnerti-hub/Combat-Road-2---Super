@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.GestureDetector
@@ -13,8 +14,10 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import com.example.showroom.engine.gl.ShowroomRenderer
+import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.GraphicsSettings
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.race.ActiveInputSource
 import com.example.showroom.engine.race.HapticFeedbackEngine
@@ -44,14 +47,28 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var raceHaptics: HapticFeedbackEngine? = null
     private val pendingHud = AtomicReference<RaceHudSnapshot?>(null)
     private var hudCallback: ((RaceHudSnapshot) -> Unit)? = null
+    private var fpsCallback: ((Int) -> Unit)? = null
     private var togglePauseCallback: (() -> Unit)? = null
     private var confirmCallback: (() -> Unit)? = null
     private var backCallback: (() -> Unit)? = null
+    private var menuDirectionCallback: ((Int, Int) -> Unit)? = null
     private var isCombatMode = false
+    @Volatile var isOptionsModalOpen: Boolean = false
+    private var lastMenuDirX = 0
+    private var lastMenuDirY = 0
+    private var lastMenuRepeatMs = 0L
 
     private val dispatchHudRunnable = Runnable {
         val snap = pendingHud.getAndSet(null) ?: return@Runnable
         hudCallback?.invoke(snap)
+    }
+
+    fun setOnFpsChanged(callback: ((Int) -> Unit)?) {
+        fpsCallback = callback
+    }
+
+    fun setOnMenuDirection(callback: ((Int, Int) -> Unit)?) {
+        menuDirectionCallback = callback
     }
 
     @Volatile private var lastCrashSeq = 0
@@ -128,6 +145,8 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         setEGLConfigChooser(8, 8, 8, 8, 16, 8)
         setRenderer(object : Renderer {
             private var lastNanos = System.nanoTime()
+            private var fpsWindowStart = System.nanoTime()
+            private var fpsFrames = 0
 
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                 GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -136,6 +155,8 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 GLES20.glEnable(GLES20.GL_BLEND)
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
                 lastNanos = System.nanoTime()
+                fpsWindowStart = lastNanos
+                fpsFrames = 0
                 sceneManager.onGlContextReset()
             }
 
@@ -147,6 +168,17 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 val now = System.nanoTime()
                 val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
                 lastNanos = now
+                fpsFrames++
+                val elapsed = now - fpsWindowStart
+                if (elapsed >= 500_000_000L) {
+                    val fps = ((fpsFrames * 1_000_000_000.0) / elapsed.toDouble()).toInt().coerceIn(0, 240)
+                    fpsFrames = 0
+                    fpsWindowStart = now
+                    val cb = fpsCallback
+                    if (cb != null) {
+                        mainHandler.post { cb(fps) }
+                    }
+                }
                 if (sceneManager.isTransitioning || sceneManager.activeScene == null) {
                     GLES20.glClearColor(0.06f, 0.07f, 0.10f, 1f)
                     GLES20.glClear(
@@ -163,6 +195,9 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         preserveEGLContextOnPause = true
         isFocusable = true
         isFocusableInTouchMode = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            defaultFocusHighlightEnabled = false
+        }
         requestFocus()
     }
 
@@ -262,6 +297,9 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         playerBuild: CarBuildConfig,
         totalLaps: Int,
         raceMode: RaceMode,
+        selectedTrackId: String = "austin",
+        aiDifficulty: AiDifficulty = AiDifficulty.PROFISSIONAL,
+        graphicsSettings: GraphicsSettings = GraphicsSettings(),
         onHudSnapshot: (RaceHudSnapshot) -> Unit,
         onTogglePause: () -> Unit,
         onProgress: (Float, String) -> Unit,
@@ -291,6 +329,9 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                     playerBuild = playerBuild,
                     totalLaps = totalLaps,
                     raceMode = raceMode,
+                    selectedTrackId = selectedTrackId,
+                    aiDifficulty = aiDifficulty,
+                    graphicsSettings = graphicsSettings,
                     onHudSnapshot = { snap ->
                         if (pendingHud.getAndSet(snap) == null) {
                             mainHandler.post(dispatchHudRunnable)
@@ -401,6 +442,15 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     }
 
     // --- Race controls ---
+
+    fun applyGraphicsSettings(settings: GraphicsSettings) {
+        activeRace()?.applyGraphicsSettings(settings)
+    }
+
+    fun isRacePausedOrFinished(): Boolean {
+        val rr = activeRace() ?: return false
+        return rr.isPaused || rr.physics.isFinished
+    }
 
     fun setPaused(paused: Boolean) {
         if (paused) {
@@ -642,6 +692,26 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 (it.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
         } == true
         val inMenuState = rr.isPaused || rr.physics.isFinished
+        if (inMenuState) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> {
+                    if (!isRepeat) menuDirectionCallback?.invoke(0, -1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> {
+                    if (!isRepeat) menuDirectionCallback?.invoke(0, 1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
+                    if (!isRepeat) menuDirectionCallback?.invoke(-1, 0)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
+                    if (!isRepeat) menuDirectionCallback?.invoke(1, 0)
+                    return true
+                }
+            }
+        }
         when (keyCode) {
             KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -823,12 +893,53 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         return super.onGenericMotionEvent(event)
     }
 
+    fun handleMenuJoystickMotion(event: MotionEvent): Boolean {
+        if ((event.source and InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK &&
+            (event.source and InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+        ) {
+            return false
+        }
+        val rawX = event.getAxisValue(MotionEvent.AXIS_X)
+        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val axisX = if (abs(rawX) > abs(hatX)) rawX else hatX
+        val rawY = event.getAxisValue(MotionEvent.AXIS_Y)
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        val axisY = if (abs(rawY) > abs(hatY)) rawY else hatY
+
+        val dirX = when {
+            axisX < -0.55f -> -1
+            axisX > 0.55f -> 1
+            else -> 0
+        }
+        val dirY = when {
+            axisY < -0.55f -> -1
+            axisY > 0.55f -> 1
+            else -> 0
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val changed = dirX != lastMenuDirX || dirY != lastMenuDirY
+        val canRepeat = (dirX != 0 || dirY != 0) && (nowMs - lastMenuRepeatMs > 230L)
+        if (changed || canRepeat) {
+            lastMenuDirX = dirX
+            lastMenuDirY = dirY
+            if (dirX != 0 || dirY != 0) {
+                lastMenuRepeatMs = nowMs
+                menuDirectionCallback?.invoke(dirX, dirY)
+            }
+        }
+        return true
+    }
+
     fun handleRaceJoystickMotion(event: MotionEvent): Boolean {
         if (!isRaceSceneActive) return false
         if ((event.source and InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK &&
             (event.source and InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
         ) {
             return false
+        }
+        if (isRacePausedOrFinished()) {
+            return handleMenuJoystickMotion(event)
         }
         activeSource = ActiveInputSource.GAMEPAD
         val rawX = event.getAxisValue(MotionEvent.AXIS_X)

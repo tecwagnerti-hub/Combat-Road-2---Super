@@ -1,6 +1,7 @@
 package com.example.showroom.engine.race
 
 import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
@@ -81,8 +82,29 @@ data class AiRivalState(
     var mistakeLatBias: Float = 0f,
     var mistakeThrottleScale: Float = 1f,
     var hintSampleIdx: Int = -1,
-    val difficulty: Float = 0.85f,
-    var plannedLane: Float = 0f
+    val difficulty: Float = 0.95f,
+    var plannedLane: Float = 0f,
+    // Smooth frame-to-frame interpolation snapshot (eliminates AI jitter/stutter!)
+    var prevPosition: Vec3 = Vec3.ZERO,
+    var prevYawDeg: Float = 0f,
+    var prevPitchDeg: Float = 0f,
+    var prevRollDeg: Float = 0f,
+    // Racecraft ("malandragem") & overtake hysteresis state
+    var laneCommitTimer: Float = 0f,
+    var committedPassSide: Int = 0,
+    var defenseTimer: Float = 0f,
+    var defenseLane: Float = 0f,
+    var nitroCharge: Float = 45f,
+    var nitroActiveTimer: Float = 0f,
+    var boostPadCooldown: Float = 0f,
+    // Full 3D orthonormal track basis for Suzuka bridge & Silverstone 360° vertical loop
+    var trackFwdX: Float = 0f, var trackFwdY: Float = 0f, var trackFwdZ: Float = 1f,
+    var trackRightX: Float = 1f, var trackRightY: Float = 0f, var trackRightZ: Float = 0f,
+    var trackUpX: Float = 0f, var trackUpY: Float = 1f, var trackUpZ: Float = 0f,
+    var isOnLoop: Boolean = false,
+    val pilotProfile: AiPilotProfile? = null,
+    var loopExitGraceTimer: Float = 0f,
+    var nitroCooldownTimer: Float = 0f
 )
 
 data class MinimapCarDot(
@@ -175,7 +197,8 @@ class RacePhysicsEngine(
     val playerCarId: ShowroomCarId,
     val spoilerStyle: SpoilerStyle = SpoilerStyle.GT_WING,
     val totalLaps: Int = 3,
-    val raceMode: RaceMode = RaceMode.CIRCUIT
+    val raceMode: RaceMode = RaceMode.CIRCUIT,
+    val aiDifficulty: AiDifficulty = AiDifficulty.PROFISSIONAL
 ) {
     val isCombatMode: Boolean get() = raceMode == RaceMode.COMBAT_ROAD
     // Public state read by RaceRenderer
@@ -303,6 +326,32 @@ class RacePhysicsEngine(
     var renderSteerVisualDeg: Float = 0f
         private set
 
+    // Full 3D track basis for player rendering & camera inside Silverstone's 360° vertical loop
+    var isPlayerOnLoop: Boolean = false
+        private set
+    var playerTrackFwdX: Float = 0f
+        private set
+    var playerTrackFwdY: Float = 0f
+        private set
+    var playerTrackFwdZ: Float = 1f
+        private set
+    var playerTrackRightX: Float = 1f
+        private set
+    var playerTrackRightY: Float = 0f
+        private set
+    var playerTrackRightZ: Float = 0f
+        private set
+    var playerTrackUpX: Float = 0f
+        private set
+    var playerTrackUpY: Float = 1f
+        private set
+    var playerTrackUpZ: Float = 0f
+        private set
+    private var boostPadCooldown: Float = 0f
+    private var boostPadBurstTimer: Float = 0f
+    var renderAlpha: Float = 1f
+        private set
+
     // Audio & haptic event triggers
     var shiftEventSeq: Int = 0
         private set
@@ -419,14 +468,12 @@ class RacePhysicsEngine(
     private var currentAutoThrottle: Boolean = true
     private var nitroCooldown: Float = 0f
 
-    private val aiController = RaceAiController(track)
+    private var loopExitGraceTimer: Float = 0f
 
-    // 3 AI rivals with distinct difficulty profiles (lane matches starting grid slot side!)
-    val rivals: List<AiRivalState> = listOf(
-        AiRivalState("M. SILVA", ShowroomCarId.AVENTADOR_SVJ, 0xD9262A, 0f, 1, 3.4f, 3.2f, 0.92f, difficulty = 0.92f),
-        AiRivalState("K. SATO", ShowroomCarId.FORD_GT_2017, 0x0BA5E0, 0f, 1, -3.4f, -3.0f, 0.88f, difficulty = 0.80f),
-        AiRivalState("L. ROSSI", ShowroomCarId.VULCAN_GT3, 0xD89A1C, 0f, 1, 3.4f, 2.8f, 0.94f, difficulty = 0.87f)
-    )
+    private val aiController = RaceAiController(track, aiDifficulty)
+
+    // 11 unique AI rivals (excluding playerCarId) so all 12 racers drive 12 distinct cars from 12 countries!
+    val rivals: List<AiRivalState> = AiPilotRoster.buildGridRivals(playerCarId)
 
     init {
         reset()
@@ -470,6 +517,10 @@ class RacePhysicsEngine(
         nitro = if (isCombatMode) 0.20f else 0.65f
         nitroActive = false
         nitroCooldown = 0f
+        boostPadCooldown = 0f
+        boostPadBurstTimer = 0f
+        isPlayerOnLoop = false
+        loopExitGraceTimer = 0f
         playerHealth = 100f
         oilSlipTimer = 0f
         repairAuraTimer = 0f
@@ -569,12 +620,26 @@ class RacePhysicsEngine(
             rival.isBraking = false
             rival.wobbleTimer = 0f
             rival.wobblePhase = 0f
-            rival.mistakeCooldown = 5.0f + idx * 2.4f
+            rival.mistakeCooldown = 3.2f + ((rival.pilotProfile?.mistakePatternSeed ?: (idx * 17)) % 9) * 0.9f
             rival.mistakeTimer = 0f
             rival.mistakeLatBias = 0f
             rival.mistakeThrottleScale = 1f
             rival.hintSampleIdx = rProj.sampleIndex
             rival.plannedLane = rProj.lateralOffset
+            rival.prevPosition = rPos
+            rival.prevYawDeg = rYaw
+            rival.prevPitchDeg = rival.pitchDeg
+            rival.prevRollDeg = rival.rollDeg
+            rival.laneCommitTimer = 0f
+            rival.committedPassSide = 0
+            rival.defenseTimer = 0f
+            rival.defenseLane = 0f
+            rival.nitroCharge = rival.pilotProfile?.initialNitroCharge ?: 42f
+            rival.nitroActiveTimer = 0f
+            rival.nitroCooldownTimer = idx * 0.35f
+            rival.boostPadCooldown = 0f
+            rival.isOnLoop = false
+            rival.loopExitGraceTimer = 0f
         }
     }
 
@@ -682,6 +747,7 @@ class RacePhysicsEngine(
         }
         stepCombatSystem(frameDt)
         val alpha = (physicsAccum / fixedDt).coerceIn(0f, 1f)
+        renderAlpha = alpha
         syncRenderPose(alpha)
     }
 
@@ -716,6 +782,8 @@ class RacePhysicsEngine(
         if (oilSlipTimer > 0f) oilSlipTimer = (oilSlipTimer - dt).coerceAtLeast(0f)
         if (repairAuraTimer > 0f) repairAuraTimer = (repairAuraTimer - dt).coerceAtLeast(0f)
         if (shockStunTimer > 0f) shockStunTimer = (shockStunTimer - dt).coerceAtLeast(0f)
+        if (boostPadCooldown > 0f) boostPadCooldown = (boostPadCooldown - dt).coerceAtLeast(0f)
+        if (boostPadBurstTimer > 0f) boostPadBurstTimer = (boostPadBurstTimer - dt).coerceAtLeast(0f)
         scrapeIntensity = (scrapeIntensity * exp(-dt * 14.0).toFloat()).coerceAtLeast(0f)
 
         // Starting lights countdown
@@ -779,52 +847,126 @@ class RacePhysicsEngine(
         var vFwd = velX * fwdX + velZ * fwdZ
         var vRight = velX * rightX + velZ * rightZ
 
-        // Track info beneath car (slope, banking, kerbs, surface) — zero heap allocation!
-        track.projectInto(position.x, position.z, hintSampleIndex, playerProj)
+        // Track info beneath car (3D local projection handles Suzuka bridge & Silverstone 360° loop!)
+        track.projectInto(position.x, position.y, position.z, hintSampleIndex, playerProj)
         hintSampleIndex = playerProj.sampleIndex
         var ms = playerProj.sample
         val halfW = ms.halfWidth
-        val onKerb = abs(playerProj.lateralOffset) in (halfW - 0.1f)..(halfW + 1.5f)
-        isOffTrack = abs(playerProj.lateralOffset) > halfW + 1.0f
+        val onKerb = !ms.isLoop && abs(playerProj.lateralOffset) in (halfW - 0.1f)..(halfW + 1.5f)
+        isOffTrack = !ms.isLoop && abs(playerProj.lateralOffset) > halfW + 1.0f
 
-        // --- 3. SEPARATE NORMAL BRAKE (GRIP) VS HANDBRAKE (SMOOTH PROGRESSIVE DRIFT) ---
-        // Normal brake (L2 / S / Down) gives composed grip cornering & NEVER forces a drift!
-        // Handbrake (B / Space) smoothly eases rear grip loose into a silky, controllable power-slide.
+        isPlayerOnLoop = ms.isLoop
+        playerTrackFwdX = ms.fwdX; playerTrackFwdY = ms.fwdY; playerTrackFwdZ = ms.fwdZ
+        playerTrackRightX = ms.rightX; playerTrackRightY = ms.rightY; playerTrackRightZ = ms.rightZ
+        playerTrackUpX = ms.upX; playerTrackUpY = ms.upY; playerTrackUpZ = ms.upZ
+
+        // Silverstone Metro 360° Nitro Boost Pads!
+        if (track.boostPads.isNotEmpty() && boostPadCooldown <= 0f) {
+            for (pad in track.boostPads) {
+                var dp = (playerProj.progress - pad.progress) % 1f
+                if (dp > 0.5f) dp -= 1f
+                if (dp < -0.5f) dp += 1f
+                if (abs(dp) * track.totalLength <= pad.halfLength + 1.8f && abs(playerProj.lateralOffset - pad.lateralOffset) <= pad.halfWidth + 1.8f) {
+                    nitro = (nitro + 0.50f).coerceAtMost(1f)
+                    nitroActive = true
+                    boostPadBurstTimer = 1.65f
+                    boostPadCooldown = 0.85f
+                    collisionCameraShake = maxOf(collisionCameraShake, 0.22f)
+                    break
+                }
+            }
+        }
+
+        if (loopExitGraceTimer > 0f) {
+            loopExitGraceTimer = (loopExitGraceTimer - dt).coerceAtLeast(0f)
+        }
+
+        // Dedicated analytical 360° vertical loop driving physics (smoothly stays glued upside-down & exits cleanly!)
+        if (ms.isLoop && !isFinished && loopExitGraceTimer <= 0f) {
+            currentSectorName = ms.sectorName
+            val targetLat = (playerProj.lateralOffset + steerSmoothed * 14.5f * dt)
+                .coerceIn(-(ms.halfWidth - 2.6f), ms.halfWidth - 2.6f)
+            val loopMinSpeed = 66f // minimum downforce speed to power cleanly up, over, and out!
+            val loopAccel = if (boostPadBurstTimer > 0f || nitroActive) 30f else if (throttleInput > 0.1f) 20f else 6f
+            val loopSpeed = (speedMs + loopAccel * dt).coerceIn(loopMinSpeed, maxSpeedMs * 1.40f)
+            val prevProg = playerProj.progress
+            val nextProg = (prevProg + (loopSpeed * dt) / track.totalLength) % 1f
+            track.sampleInto(nextProg, rivalSample)
+            val newSampleIdx = ((nextProg * track.samples.size).toInt()) % track.samples.size
+            // CRITICAL: update hintSampleIndex so next tick NEVER snaps back to loop entry!
+            hintSampleIndex = newSampleIdx
+            position = Vec3(
+                rivalSample.posX + rivalSample.rightX * targetLat,
+                rivalSample.posY + rivalSample.rightY * targetLat,
+                rivalSample.posZ + rivalSample.rightZ * targetLat
+            )
+            groundY = position.y
+            velX = rivalSample.fwdX * loopSpeed
+            velZ = rivalSample.fwdZ * loopSpeed
+            speedMs = loopSpeed
+            forwardSpeedMs = loopSpeed
+            lateralSpeedMs = steerSmoothed * 4f
+            headingYawDeg = atan2(rivalSample.fwdX, rivalSample.fwdZ) * RAD_TO_DEG
+            playerTrackFwdX = rivalSample.fwdX; playerTrackFwdY = rivalSample.fwdY; playerTrackFwdZ = rivalSample.fwdZ
+            playerTrackRightX = rivalSample.rightX; playerTrackRightY = rivalSample.rightY; playerTrackRightZ = rivalSample.rightZ
+            playerTrackUpX = rivalSample.upX; playerTrackUpY = rivalSample.upY; playerTrackUpZ = rivalSample.upZ
+            steerVisualDeg = (-steerSmoothed * 18f)
+            val circ = (2.0 * PI * wheelRadius).toFloat()
+            wheelSpinDeg = (wheelSpinDeg + (loopSpeed / circ) * 360f * dt) % 360f
+            currentRpm = (maxRpm * (0.80f + (loopSpeed / 120f).coerceIn(0f, 0.20f)))
+            lastProgress = nextProg
+            playerTotalProgress = (lap - 1) + nextProg
+
+            // Clean exit handoff the instant we leave the 360° loop spline onto the exit deck!
+            if (!rivalSample.isLoop) {
+                isPlayerOnLoop = false
+                loopExitGraceTimer = 0.85f
+                groundY = rivalSample.posY
+                roadPitchDeg = -asin(rivalSample.fwdY.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
+                roadBankDeg = -rivalSample.bankingRad * RAD_TO_DEG
+                pitchDeg = roadPitchDeg
+                rollDeg = roadBankDeg
+                omegaRad = 0f
+                driftFactor = 0f
+                boostPadBurstTimer = maxOf(boostPadBurstTimer, 0.9f)
+            }
+            updateRivals(dt)
+            return
+        }
+
+        // --- 3. SEPARATE NORMAL BRAKE (GRIP) VS HANDBRAKE (SNAPPY, CONTROLLABLE DRIFT) ---
         val absSteer = abs(steerSmoothed)
         val speedAbs = sqrt(vFwd * vFwd + vRight * vRight)
-        if (handbrakeInput > 0.10f && vFwd > 9f) {
-            trailBrakeMemory = 0.24f
+        if (handbrakeInput > 0.08f && vFwd > 9f) {
+            trailBrakeMemory = 0.26f
         } else if (trailBrakeMemory > 0f) {
             trailBrakeMemory = (trailBrakeMemory - dt).coerceAtLeast(0f)
         }
         val onOil = oilSlipTimer > 0f
         val canDrift = vFwd > 10f && !isFinished && !onOil
-        val steerSign = if (abs(steerSmoothed) > 0.06f) sign(steerSmoothed) else 0f
-        val handbrakeHeld = handbrakeInput > 0.10f
+        val steerSign = if (abs(steerSmoothed) > 0.05f) sign(steerSmoothed) else 0f
+        val handbrakeHeld = handbrakeInput > 0.08f
         val steeringOpposite = driftFactor > 0.10f &&
             rawSteer != 0f &&
             driftDir != 0f &&
             sign(rawSteer) != driftDir
 
-        // Smooth progressive drift engagement: ONLY handbrake starts a slide!
-        if (canDrift && handbrakeHeld && absSteer > 0.08f) {
-            if (driftFactor < 0.16f && steerSign != 0f) {
+        // Responsive handbrake drift engagement (~0.30s build-up: noticeably snappier without snap-spins!)
+        if (canDrift && handbrakeHeld && absSteer > 0.06f) {
+            if (driftFactor < 0.18f && steerSign != 0f) {
                 driftDir = steerSign
-            } else if (abs(vRight) < vFwd * 0.10f && steerSign != 0f && steerSign != driftDir && absSteer > 0.35f) {
+            } else if (abs(vRight) < vFwd * 0.12f && steerSign != 0f && steerSign != driftDir && absSteer > 0.30f) {
                 driftDir = steerSign
             }
-            driftHoldTimer = 0.22f
-            // Gentle, silky build-up (~0.45s to full slide, ZERO instant jerk!)
-            val speedScale = (vFwd / 50f).coerceIn(0.65f, 1.12f)
-            driftFactor = (driftFactor + dt * (2.15f * speedScale)).coerceAtMost(1f)
-        } else if (canDrift && handbrakeHeld && driftFactor > 0.10f) {
-            // Holding handbrake gently sustains current slide without forcing rotation
-            driftHoldTimer = 0.18f
-            driftFactor = (driftFactor + dt * 0.65f).coerceAtMost(1f)
-        } else if (canDrift && !steeringOpposite && throttleInput > 0.45f && absSteer > 0.18f && driftFactor > 0.28f && driftHoldTimer > 0f) {
-            // Brief grace window to seamlessly transition handbrake entry into a clean power-slide
+            driftHoldTimer = 0.24f
+            val speedScale = (vFwd / 48f).coerceIn(0.72f, 1.16f)
+            driftFactor = (driftFactor + dt * (3.05f * speedScale)).coerceAtMost(1f)
+        } else if (canDrift && handbrakeHeld && driftFactor > 0.08f) {
+            driftHoldTimer = 0.20f
+            driftFactor = (driftFactor + dt * 0.95f).coerceAtMost(1f)
+        } else if (canDrift && !steeringOpposite && throttleInput > 0.45f && absSteer > 0.18f && driftFactor > 0.26f && driftHoldTimer > 0f) {
             driftHoldTimer -= dt
-            driftFactor = (driftFactor - dt * 0.85f).coerceAtLeast(0f)
+            driftFactor = (driftFactor - dt * 0.80f).coerceAtLeast(0f)
         } else {
             // Releasing handbrake or counter-steering IMMEDIATELY & smoothly straightens the car!
             val wasDrifting = driftFactor > 0.45f
@@ -956,8 +1098,8 @@ class RacePhysicsEngine(
         val highSpeedMassFactor = (vFwd / 88f).coerceIn(0f, 1.1f)
         val yawResponsiveness = when {
             isOffTrack -> 5.8f
-            driftFactor > 0.15f -> (6.2f - highSpeedMassFactor * 1.2f).coerceAtLeast(4.6f)
-            else -> (10.4f - highSpeedMassFactor * 3.8f).coerceAtLeast(5.8f)
+            driftFactor > 0.12f -> (7.6f - highSpeedMassFactor * 1.1f).coerceAtLeast(5.4f)
+            else -> (10.6f - highSpeedMassFactor * 3.8f).coerceAtLeast(5.8f)
         }
         omegaRad += (targetOmegaRad - omegaRad) * (1f - exp(-dt * yawResponsiveness).toFloat())
 
@@ -967,11 +1109,11 @@ class RacePhysicsEngine(
 
         // Rotate momentum frame smoothly:
         // Under normal brake/grip -> 0.94 (planted, crisp grip!).
-        // Under handbrake -> smoothly blends down to 0.52 so rear glides out PROGRESSIVELY, never violently!
+        // Under handbrake -> smoothly blends down to 0.50 so rear eases out crisply without snapping!
         val velFollowRatio = when {
             onOil -> 0.28f
             isOffTrack -> 0.62f
-            driftFactor > 0.05f -> 0.94f + (0.52f - 0.94f) * driftFactor
+            driftFactor > 0.05f -> 0.94f + (0.50f - 0.94f) * driftFactor
             else -> 0.94f
         }
         val frameRotRad = -dYawRad * velFollowRatio
@@ -990,18 +1132,14 @@ class RacePhysicsEngine(
             vRight += sin(oilWobblePhase * 1.15f) * 10.5f * dt
         }
 
-        // Progressive rear lateral damping:
-        // NO fake sideways target shove — rear grip naturally catches the car gently around 24°–30°
-        // and immediately pulls it straight when you release handbrake or counter-steer!
+        // Progressive rear lateral damping (snappier initial release when pulling handbrake!)
         val lateralDamp = when {
             onOil -> 1.4f
             isOffTrack -> 6.8f
-            handbrakeHeld && driftFactor > 0.10f -> {
-                // Soft rear bite holds a smooth, silky slide while you hold B/Space
-                2.8f + (1f - driftFactor) * 12f
+            handbrakeHeld && driftFactor > 0.06f -> {
+                2.4f + (1f - driftFactor) * 7.2f
             }
             driftFactor > 0.08f -> {
-                // Releasing handbrake quickly stabilizes the rear into a clean exit arc!
                 if (steeringOpposite) 9.5f else 5.8f
             }
             else -> 22.0f
@@ -1032,7 +1170,7 @@ class RacePhysicsEngine(
         position = Vec3(position.x + velX * dt, position.y, position.z + velZ * dt)
 
         // --- 6. FORGIVING, REALISTIC 4-CORNER GUARDRAIL COLLISIONS + SPARKS & SCRATCHES ---
-        track.projectInto(position.x, position.z, hintSampleIndex, playerProj)
+        track.projectInto(position.x, position.y, position.z, hintSampleIndex, playerProj)
         hintSampleIndex = playerProj.sampleIndex
         ms = playerProj.sample
         currentSectorName = ms.sectorName
@@ -1206,7 +1344,7 @@ class RacePhysicsEngine(
                     }
                 }
             }
-            track.projectInto(position.x, position.z, hintSampleIndex, playerProj)
+            track.projectInto(position.x, position.y, position.z, hintSampleIndex, playerProj)
             hintSampleIndex = playerProj.sampleIndex
             ms = playerProj.sample
         }

@@ -1,10 +1,13 @@
 package com.example.showroom.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.GarageLightingPreset
+import com.example.showroom.engine.model.GraphicsSettings
 import com.example.showroom.engine.model.PaintSwatch
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.RaceTrack
@@ -45,6 +48,11 @@ data class ShowroomUiState(
     val garageTab: GarageTab = GarageTab.CARS,
     val selectedRaceMode: RaceMode = RaceMode.CIRCUIT,
     val selectedTrack: RaceTrack = SHOWROOM_TRACKS.first(),
+    val aiDifficulty: AiDifficulty = AiDifficulty.INTERMEDIARIO,
+    val isRelentlessUnlocked: Boolean = false,
+    val graphicsSettings: GraphicsSettings = GraphicsSettings(),
+    val isOptionsOpen: Boolean = false,
+    val currentFps: Int = 60,
     val showImportDialog: Boolean = false,
     val revTriggerCount: Int = 0,
     val launchCountdown: Int? = null,
@@ -55,6 +63,25 @@ class ShowroomViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShowroomUiState())
     val uiState: StateFlow<ShowroomUiState> = _uiState.asStateFlow()
+    private var settingsLoaded = false
+
+    fun loadPersistedSettings(context: Context) {
+        if (settingsLoaded) return
+        settingsLoaded = true
+        val unlocked = SettingsStore.isRelentlessUnlocked(context)
+        val diff = SettingsStore.loadAiDifficulty(context)
+        val gfx = SettingsStore.loadGraphicsSettings(context)
+        val trackId = SettingsStore.loadSelectedTrackId(context, SHOWROOM_TRACKS.first().id)
+        val track = SHOWROOM_TRACKS.firstOrNull { it.id == trackId } ?: SHOWROOM_TRACKS.first()
+        _uiState.update {
+            it.copy(
+                aiDifficulty = diff,
+                isRelentlessUnlocked = unlocked,
+                graphicsSettings = gfx,
+                selectedTrack = track
+            )
+        }
+    }
 
     fun setMode(mode: ShowroomScreenMode) {
         val preset = when (mode) {
@@ -183,8 +210,40 @@ class ShowroomViewModel : ViewModel() {
         _uiState.update { it.copy(selectedRaceMode = raceMode) }
     }
 
-    fun selectTrack(track: RaceTrack) {
+    fun selectTrack(track: RaceTrack, context: Context? = null) {
         _uiState.update { it.copy(selectedTrack = track) }
+        if (context != null) SettingsStore.saveSelectedTrackId(context, track.id)
+    }
+
+    fun selectAiDifficulty(difficulty: AiDifficulty, context: Context? = null): Boolean {
+        if (!difficulty.unlockedByDefault && !_uiState.value.isRelentlessUnlocked) {
+            return false
+        }
+        _uiState.update { it.copy(aiDifficulty = difficulty) }
+        if (context != null) SettingsStore.saveAiDifficulty(context, difficulty)
+        return true
+    }
+
+    fun tryUnlockRelentlessOnFinish(positionRank: Int, difficulty: AiDifficulty, context: Context): Boolean {
+        if (positionRank == 1 && difficulty == AiDifficulty.PROFISSIONAL && !_uiState.value.isRelentlessUnlocked) {
+            SettingsStore.unlockRelentless(context)
+            _uiState.update { it.copy(isRelentlessUnlocked = true) }
+            return true
+        }
+        return false
+    }
+
+    fun updateGraphicsSettings(settings: GraphicsSettings, context: Context? = null) {
+        _uiState.update { it.copy(graphicsSettings = settings) }
+        if (context != null) SettingsStore.saveGraphicsSettings(context, settings)
+    }
+
+    fun setOptionsOpen(open: Boolean) {
+        _uiState.update { it.copy(isOptionsOpen = open) }
+    }
+
+    fun updateFps(fps: Int) {
+        _uiState.update { if (it.currentFps == fps) it else it.copy(currentFps = fps) }
     }
 
     fun setImportDialogVisible(visible: Boolean) {
@@ -195,6 +254,7 @@ class ShowroomViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 mode = ShowroomScreenMode.RACING,
+                isOptionsOpen = false,
                 launchCountdown = null,
                 raceLaunchedBanner = false
             )

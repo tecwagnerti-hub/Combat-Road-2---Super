@@ -246,6 +246,26 @@ enum class ShowroomCarId(
         wheelBase = 2.48f,
         trackHalfWidth = 0.88f,
         wheelRadius = 0.345f
+    ),
+    KORSEN_V10_LM(
+        displayName = "KORSEN V10 LM",
+        manufacturer = "KORSEN PROTOTYPE",
+        carClass = "HYPER V10 LM",
+        year = 2026,
+        horsepower = 740,
+        topSpeedKmh = 354,
+        zeroToHundred = 2.6f,
+        weightKg = 1290,
+        powerScore = 0.95f,
+        speedScore = 0.97f,
+        accelScore = 0.96f,
+        gripScore = 0.96f,
+        defaultPaintIndex = 4,
+        defaultSpoiler = SpoilerStyle.GT_WING,
+        defaultRim = RimStyle.TURBOFAN,
+        wheelBase = 2.72f,
+        trackHalfWidth = 1.00f,
+        wheelRadius = 0.362f
     )
 }
 
@@ -416,12 +436,110 @@ data class RaceTrack(
     val turns: Int,
     val laps: Int,
     val difficulty: String,
-    val timeOfDay: String
+    val timeOfDay: String,
+    val weatherLabel: String = "Ensolarado",
+    val signatureFeature: String = "",
+    val hasLoop360: Boolean = false,
+    val hasBridgeOverpass: Boolean = false
 )
 
 val SHOWROOM_TRACKS: List<RaceTrack> = listOf(
-    RaceTrack("interlagos_night", "Autódromo do Sul", "BRASIL", 4.31f, 15, 3, "PRO", "Entardecer"),
-    RaceTrack("yokohama_docks", "Docas de Yokohama", "JAPÃO", 3.68f, 12, 3, "MÉDIO", "Noite"),
-    RaceTrack("amalfi_coast", "Costa Amalfitana", "ITÁLIA", 5.14f, 18, 2, "MÉDIO", "Golden Hour"),
-    RaceTrack("alpine_pass", "Passo Alpino", "SUÍÇA", 6.02f, 22, 2, "ELITE", "Nublado")
+    RaceTrack(
+        id = "austin",
+        name = "Circuit of the Americas",
+        country = "AUSTIN • EUA",
+        lengthKm = 5.51f,
+        turns = 20,
+        laps = 3,
+        difficulty = "PRO",
+        timeOfDay = "Golden Hour",
+        weatherLabel = "Sol dourado",
+        signatureFeature = "Subida Curva 1 & Esses"
+    ),
+    RaceTrack(
+        id = "catalunya",
+        name = "Catalunha GP",
+        country = "BARCELONA • ESP",
+        lengthKm = 4.66f,
+        turns = 16,
+        laps = 3,
+        difficulty = "MÉDIO",
+        timeOfDay = "Tarde Clara",
+        weatherLabel = "Ensolarado",
+        signatureFeature = "Curvas longas & Campsa"
+    ),
+    RaceTrack(
+        id = "sepang",
+        name = "Sepang International",
+        country = "MALÁSIA",
+        lengthKm = 5.54f,
+        turns = 15,
+        laps = 3,
+        difficulty = "PRO",
+        timeOfDay = "Monção",
+        weatherLabel = "Úmido tropical",
+        signatureFeature = "Retas duplas & Palmeiras"
+    ),
+    RaceTrack(
+        id = "shanghai",
+        name = "Shanghai Int'l",
+        country = "XANGAI • CHN",
+        lengthKm = 5.45f,
+        turns = 16,
+        laps = 3,
+        difficulty = "PRO",
+        timeOfDay = "Crepúsculo",
+        weatherLabel = "Nublado leve",
+        signatureFeature = "Espiral T1-T3 & Retão"
+    ),
+    RaceTrack(
+        id = "monaco",
+        name = "Monte Carlo",
+        country = "MÔNACO",
+        lengthKm = 3.34f,
+        turns = 19,
+        laps = 3,
+        difficulty = "ELITE",
+        timeOfDay = "Meio-dia",
+        weatherLabel = "Brisa marinha",
+        signatureFeature = "Túnel, Porto & Iates"
+    ),
+    RaceTrack(
+        id = "monza",
+        name = "Autodromo di Monza",
+        country = "ITÁLIA",
+        lengthKm = 5.79f,
+        turns = 11,
+        laps = 3,
+        difficulty = "MÉDIO",
+        timeOfDay = "Manhã",
+        weatherLabel = "Céu aberto",
+        signatureFeature = "Templo da Velocidade"
+    ),
+    RaceTrack(
+        id = "suzuka",
+        name = "Suzuka Circuit",
+        country = "JAPÃO",
+        lengthKm = 5.81f,
+        turns = 18,
+        laps = 3,
+        difficulty = "ELITE",
+        timeOfDay = "Pôr do Sol",
+        weatherLabel = "Alaranjado",
+        signatureFeature = "Ponte em 8 & 130R",
+        hasBridgeOverpass = true
+    ),
+    RaceTrack(
+        id = "silverstone_metro_loop",
+        name = "Silverstone Metro 360°",
+        country = "METRÓPOLE • UK",
+        lengthKm = 6.28f,
+        turns = 18,
+        laps = 3,
+        difficulty = "INSANO",
+        timeOfDay = "Noite Neon",
+        weatherLabel = "Asfalto úmido",
+        signatureFeature = "Looping 360° & Nitro x10",
+        hasLoop360 = true
+    )
 )

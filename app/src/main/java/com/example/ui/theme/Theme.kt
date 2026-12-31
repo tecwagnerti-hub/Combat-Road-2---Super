@@ -1,8 +1,11 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.showroom.ui.MotorsportDarkIndication
 
 private val ApexDarkColorScheme = darkColorScheme(
     primary = RaceOrange,
@@ -33,7 +36,11 @@ fun MyApplicationTheme(
 ) {
     MaterialTheme(
         colorScheme = ApexDarkColorScheme,
-        typography = Typography,
-        content = content
-    )
+        typography = Typography
+    ) {
+        CompositionLocalProvider(
+            LocalIndication provides MotorsportDarkIndication,
+            content = content
+        )
+    }
 }

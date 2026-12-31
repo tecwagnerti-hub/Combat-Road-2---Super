@@ -1,14 +1,17 @@
 package com.example.showroom.engine.race
 
 import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.model.TrackEnvironmentTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Sampled cross-section frame along the closed Interlagos-inspired racing spline.
+ * Sampled 3D cross-section frame along any closed circuit spline.
+ * Supports arbitrary 3D orientation (elevation, banking, figure-8 bridges, and 360° vertical loops).
  */
 data class TrackSample(
     val index: Int,
@@ -22,39 +25,41 @@ data class TrackSample(
     val curvature: Float,
     val kerbLeft: Boolean,
     val kerbRight: Boolean,
-    val sectorName: String
+    val sectorName: String,
+    val isBridge: Boolean = false,
+    val isTunnel: Boolean = false,
+    val isLoop: Boolean = false,
+    val loopAngleRad: Float = 0f
 )
 
-/**
- * Continuously interpolated projection of a 3D world point onto the circuit spline.
- * Eliminates all stair-stepping on climbs, descents, and banked curves.
- */
 data class TrackProjection(
     val sample: TrackSample,
     val sampleIndex: Int,
     val distanceAlong: Float,
-    val lateralOffset: Float, // positive = right of centerline (along sample.right), negative = left
+    val lateralOffset: Float,
     val groundY: Float,
     val groundPoint: Vec3,
-    val progress: Float // 0..1 around the closed loop
+    val progress: Float
 )
 
 /**
- * Reusable zero-allocation sample frame filled during 120Hz physics ticks.
+ * Zero-allocation reusable sample frame filled during 120Hz physics ticks.
  */
 class MutableTrackSample {
     var posX = 0f; var posY = 0f; var posZ = 0f
     var fwdX = 0f; var fwdY = 0f; var fwdZ = 1f
     var rightX = 1f; var rightY = 0f; var rightZ = 0f
+    var upX = 0f; var upY = 1f; var upZ = 0f
     var halfWidth = 11f
     var bankingRad = 0f
     var curvature = 0f
     var sectorName = "LARGADA / CHEGADA"
+    var isBridge = false
+    var isTunnel = false
+    var isLoop = false
+    var loopAngleRad = 0f
 }
 
-/**
- * Reusable zero-allocation projection result filled during 120Hz physics ticks.
- */
 class MutableTrackProjection {
     val sample = MutableTrackSample()
     var sampleIndex = 0
@@ -64,15 +69,22 @@ class MutableTrackProjection {
 }
 
 /**
- * Non-overlapping, continuously interpolated closed-loop test circuit inspired by Interlagos.
- * Scaled 2.5x longer (~7.0 km) with generous high-speed sweepers and technical infield hairpins.
- * Counter-clockwise layout:
- *   Reta dos Boxes -> S do Senna -> Curva do Sol -> Reta Oposta -> Descida do Lago ->
- *   Ferradura -> Laranjinha -> Pinheirinho -> Bico de Pato -> Mergulho -> Junção -> Subida dos Boxes.
+ * Multi-circuit closed-loop spline engine supporting all 8 circuits:
+ * Austin, Catalunya, Sepang, Shanghai, Monte Carlo (tunnel), Monza, Suzuka (figure-8 bridge),
+ * and Silverstone Metro 360° (analytical vertical loop with parallel transport + nitro strips).
+ *
+ * Class name `InterlagosTrack` preserved for backward compatibility with CombatEngine & Desktop module.
  */
-class InterlagosTrack {
+class InterlagosTrack(val trackId: String = "austin") {
+
+    val definition: TrackDefinition = TrackCatalog.getDefinition(trackId)
+    val theme: TrackEnvironmentTheme = definition.theme
+    val hasLoop360: Boolean = definition.hasLoop360
+    val hasBridgeOverpass: Boolean = definition.hasBridgeOverpass
+    val hasTunnel: Boolean = definition.hasTunnel
 
     val samples: List<TrackSample>
+    val boostPads: List<TrackBoostPad>
     val totalLength: Float
     val minX: Float
     val maxX: Float
@@ -82,88 +94,162 @@ class InterlagosTrack {
     val centerZ: Float
     val maxRadius: Float
     val normalizedMinimapPoints: List<Pair<Float, Float>>
+    val loopCenter: Vec3?
+    val loopRadius: Float
+
+    private class RawNode(
+        val pos: Vec3,
+        val halfWidth: Float,
+        val sector: String,
+        val isBridge: Boolean,
+        val isTunnel: Boolean,
+        val isLoop: Boolean,
+        val loopAngleRad: Float,
+        val overrideFwd: Vec3? = null,
+        val overrideUp: Vec3? = null
+    )
 
     init {
-        val horizontalScale = 2.5f
-        val elevationScale = 1.35f
-        val widthScale = 1.15f
+        val hScale = definition.horizontalScale
+        val eScale = definition.elevationScale
+        val wScale = definition.widthScale
+        val sub = definition.subdivisionsPerSpan
+        val cps = definition.controlPoints
+        val n = cps.size
+        val loopSpec = definition.loopSpec
 
-        val baseControlPoints = listOf(
-            // Reta dos Boxes (uphill straight)
-            Triple(Vec3(0f, 12.0f, -185f), 11.8f, "RETA DOS BOXES"),
-            Triple(Vec3(0f, 13.8f, -60f), 11.8f, "RETA DOS BOXES"),
-            Triple(Vec3(0f, 15.0f, 65f), 11.6f, "LARGADA / CHEGADA"),
-            Triple(Vec3(-2f, 14.5f, 185f), 11.4f, "S DO SENNA"),
-            // S do Senna (smooth sweeping downhill Left-Right)
-            Triple(Vec3(-38f, 10.2f, 268f), 11.0f, "S DO SENNA"),
-            Triple(Vec3(-105f, 6.2f, 275f), 10.8f, "S DO SENNA"),
-            Triple(Vec3(-162f, 3.8f, 322f), 11.0f, "S DO SENNA"),
-            // Curva do Sol (wide banked left)
-            Triple(Vec3(-252f, 2.0f, 342f), 11.4f, "CURVA DO SOL"),
-            Triple(Vec3(-345f, 1.2f, 288f), 11.4f, "CURVA DO SOL"),
-            Triple(Vec3(-398f, 1.4f, 192f), 11.2f, "CURVA DO SOL"),
-            // Reta Oposta (fast back straight)
-            Triple(Vec3(-415f, 0.8f, 55f), 11.2f, "RETA OPOSTA"),
-            Triple(Vec3(-410f, 0.0f, -95f), 11.2f, "RETA OPOSTA"),
-            // Descida do Lago (double-apex sweeping left)
-            Triple(Vec3(-385f, 0.6f, -228f), 11.0f, "DESCIDA DO LAGO"),
-            Triple(Vec3(-328f, 1.8f, -328f), 10.8f, "DESCIDA DO LAGO"),
-            Triple(Vec3(-242f, 3.0f, -352f), 10.8f, "DESCIDA DO LAGO"),
-            // Ferradura (wide clean right bend into infield)
-            Triple(Vec3(-218f, 4.2f, -268f), 10.5f, "FERRADURA"),
-            Triple(Vec3(-268f, 5.2f, -198f), 10.5f, "FERRADURA"),
-            // Laranjinha (technical sweeping right)
-            Triple(Vec3(-318f, 5.8f, -125f), 10.4f, "LARANJINHA"),
-            Triple(Vec3(-282f, 6.2f, -45f), 10.4f, "LARANJINHA"),
-            // Pinheirinho (wide left bowl turn)
-            Triple(Vec3(-188f, 6.0f, -12f), 10.5f, "PINHEIRINHO"),
-            Triple(Vec3(-108f, 5.4f, -78f), 10.4f, "PINHEIRINHO"),
-            // Bico de Pato (clean wide hairpin right)
-            Triple(Vec3(-102f, 4.5f, -162f), 10.5f, "BICO DE PATO"),
-            Triple(Vec3(-138f, 3.4f, -238f), 10.6f, "BICO DE PATO"),
-            // Mergulho -> Junção (sweeping plunge & climb)
-            Triple(Vec3(-92f, 1.8f, -322f), 10.8f, "MERGULHO"),
-            Triple(Vec3(-12f, 1.4f, -360f), 11.0f, "JUNÇÃO"),
-            Triple(Vec3(68f, 3.2f, -355f), 11.2f, "JUNÇÃO"),
-            // Subida dos Boxes (fast sweeping uphill return)
-            Triple(Vec3(112f, 6.0f, -295f), 11.5f, "SUBIDA DOS BOXES"),
-            Triple(Vec3(82f, 8.8f, -232f), 11.8f, "SUBIDA DOS BOXES"),
-            Triple(Vec3(28f, 10.6f, -205f), 11.8f, "SUBIDA DOS BOXES")
-        )
-
-        val controlPoints = baseControlPoints.map { (pos, hw, sector) ->
-            Triple(
-                Vec3(pos.x * horizontalScale, pos.y * elevationScale, pos.z * horizontalScale),
-                hw * widthScale,
-                sector
+        val scaled = cps.map { cp ->
+            cp.copy(
+                pos = Vec3(cp.pos.x * hScale, cp.pos.y * eScale, cp.pos.z * hScale),
+                halfWidth = cp.halfWidth * wScale
             )
         }
 
-        // High density subdivision (1044 samples -> ~6.7m per segment!) for buttery-smooth 2.5x circuit
-        val subdivisionsPerSpan = 36
-        val rawPositions = ArrayList<Vec3>(controlPoints.size * subdivisionsPerSpan)
-        val rawWidths = ArrayList<Float>(controlPoints.size * subdivisionsPerSpan)
-        val rawSectors = ArrayList<String>(controlPoints.size * subdivisionsPerSpan)
-        val n = controlPoints.size
+        val rawNodes = ArrayList<RawNode>(n * sub + (loopSpec?.segments ?: 0))
+        var computedLoopCenter: Vec3? = null
+        var computedLoopRadius = 0f
 
         for (i in 0 until n) {
-            val p0 = controlPoints[(i - 1 + n) % n].first
-            val p1 = controlPoints[i].first
-            val p2 = controlPoints[(i + 1) % n].first
-            val p3 = controlPoints[(i + 2) % n].first
-            val w1 = controlPoints[i].second
-            val w2 = controlPoints[(i + 1) % n].second
-            val sector = controlPoints[i].third
+            val cPrev = scaled[(i - 1 + n) % n]
+            val c0 = scaled[i]
+            val c1 = scaled[(i + 1) % n]
+            val cNext = scaled[(i + 2) % n]
 
-            for (s in 0 until subdivisionsPerSpan) {
-                val t = s.toFloat() / subdivisionsPerSpan
-                rawPositions.add(catmullRom(p0, p1, p2, p3, t))
-                rawWidths.add(w1 + (w2 - w1) * t)
-                rawSectors.add(sector)
+            if (loopSpec != null && i == loopSpec.afterControlIndex) {
+                // Smooth straight entry -> analytical 360° vertical corkscrew loop -> straight exit!
+                val entry = c0.pos
+                val exit = c1.pos
+                val midZ = (entry.z + exit.z) * 0.5f
+                val baseY = entry.y
+                val r = loopSpec.radius
+                val latShift = exit.x - entry.x
+                computedLoopCenter = Vec3((entry.x + exit.x) * 0.5f, baseY + r, midZ)
+                computedLoopRadius = r
+
+                // Lead-in straight run
+                val leadSteps = 14
+                for (k in 0 until leadSteps) {
+                    val t = k.toFloat() / leadSteps
+                    val z = entry.z + (midZ - entry.z) * t
+                    val hw = c0.halfWidth + (loopSpec.halfWidth - c0.halfWidth) * t
+                    rawNodes.add(
+                        RawNode(
+                            pos = Vec3(entry.x, baseY, z),
+                            halfWidth = hw,
+                            sector = c0.sector,
+                            isBridge = true,
+                            isTunnel = false,
+                            isLoop = false,
+                            loopAngleRad = 0f,
+                            overrideFwd = Vec3(0f, 0f, 1f),
+                            overrideUp = Vec3(0f, 1f, 0f)
+                        )
+                    )
+                }
+
+                // Exact 360° vertical circle with gentle smoothstep lateral shift so entry & exit clear cleanly
+                val segs = loopSpec.segments
+                for (k in 0..segs) {
+                    val u = k.toFloat() / segs
+                    val theta = u * (2f * PI.toFloat())
+                    val smooth = u * u * (3f - 2f * u)
+                    val dSmoothDu = 6f * u * (1f - u)
+                    val x = entry.x + latShift * smooth
+                    val y = baseY + r * (1f - cos(theta))
+                    val z = midZ + r * sin(theta)
+
+                    // Exact analytical derivative tangent -> zero kink, perfect 360° framing!
+                    val dx = (latShift * dSmoothDu) / (2f * PI.toFloat())
+                    val dy = r * sin(theta)
+                    val dz = r * cos(theta)
+                    val fwd = Vec3(dx, dy, dz).normalized()
+                    // Radial inward vector pointing straight at loop center!
+                    val radialUp = Vec3(0f, cos(theta), -sin(theta)).normalized()
+                    // Orthogonalize up against slight lateral tilt
+                    val right = fwd.cross(radialUp).normalized()
+                    val orthoUp = right.cross(fwd).normalized()
+
+                    rawNodes.add(
+                        RawNode(
+                            pos = Vec3(x, y, z),
+                            halfWidth = loopSpec.halfWidth,
+                            sector = loopSpec.sectorName,
+                            isBridge = true,
+                            isTunnel = false,
+                            isLoop = true,
+                            loopAngleRad = theta,
+                            overrideFwd = fwd,
+                            overrideUp = orthoUp
+                        )
+                    )
+                }
+
+                // Lead-out straight run
+                val exitSteps = 14
+                for (k in 1 until exitSteps) {
+                    val t = k.toFloat() / exitSteps
+                    val z = midZ + (exit.z - midZ) * t
+                    val hw = loopSpec.halfWidth + (c1.halfWidth - loopSpec.halfWidth) * t
+                    rawNodes.add(
+                        RawNode(
+                            pos = Vec3(exit.x, exit.y, z),
+                            halfWidth = hw,
+                            sector = c1.sector,
+                            isBridge = true,
+                            isTunnel = false,
+                            isLoop = false,
+                            loopAngleRad = 0f,
+                            overrideFwd = Vec3(0f, 0f, 1f),
+                            overrideUp = Vec3(0f, 1f, 0f)
+                        )
+                    )
+                }
+                continue
+            }
+
+            // Use clamped straight tangents around the loop lead-in / lead-out so Catmull-Rom never kinks
+            val p0 = if (loopSpec != null && i == loopSpec.afterControlIndex + 1) {
+                Vec3(c0.pos.x, c0.pos.y, c0.pos.z - 60f)
+            } else cPrev.pos
+            val p3 = if (loopSpec != null && i == (loopSpec.afterControlIndex - 1 + n) % n) {
+                Vec3(c1.pos.x, c1.pos.y, c1.pos.z + 60f)
+            } else cNext.pos
+
+            for (s in 0 until sub) {
+                val t = s.toFloat() / sub
+                val pos = catmullRom(p0, c0.pos, c1.pos, p3, t)
+                val hw = c0.halfWidth + (c1.halfWidth - c0.halfWidth) * t
+                val bridge = if (t < 0.5f) c0.isBridge else c1.isBridge
+                val tunnel = if (t < 0.5f) c0.isTunnel else c1.isTunnel
+                val sector = c0.sector
+                rawNodes.add(RawNode(pos, hw, sector, bridge, tunnel, false, 0f))
             }
         }
 
-        val count = rawPositions.size
+        loopCenter = computedLoopCenter
+        loopRadius = computedLoopRadius
+
+        val count = rawNodes.size
         val builtSamples = ArrayList<TrackSample>(count)
         var accumDist = 0f
 
@@ -172,61 +258,88 @@ class InterlagosTrack {
         var loZ = Float.POSITIVE_INFINITY
         var hiZ = Float.NEGATIVE_INFINITY
 
+        var prevUp = Vec3.UP
+
         for (i in 0 until count) {
-            val prev = rawPositions[(i - 1 + count) % count]
-            val curr = rawPositions[i]
-            val next = rawPositions[(i + 1) % count]
+            val prev = rawNodes[(i - 1 + count) % count]
+            val curr = rawNodes[i]
+            val next = rawNodes[(i + 1) % count]
 
             if (i > 0) {
-                accumDist += (curr - prev).length()
+                accumDist += (curr.pos - prev.pos).length()
             }
 
-            val fwd = (next - prev).normalized()
-            val flatRight = fwd.cross(Vec3.UP).normalized()
+            val fwd = curr.overrideFwd ?: (next.pos - prev.pos).normalized()
 
-            // Signed horizontal curvature for banking & kerbs
-            val vIn = curr - prev
-            val vOut = next - curr
+            // Horizontal curvature for realistic banking & kerbs
+            val vIn = curr.pos - prev.pos
+            val vOut = next.pos - curr.pos
             val crossY = vIn.z * vOut.x - vIn.x * vOut.z
             val segLen = (vIn.length() * vOut.length()).coerceAtLeast(1e-3f)
-            val curvature = (crossY / segLen).coerceIn(-0.45f, 0.45f)
+            val curvature = if (curr.isLoop) 0f else (crossY / segLen).coerceIn(-0.45f, 0.45f)
 
-            val bankingRad = (curvature * 0.16f).coerceIn(-0.075f, 0.075f)
-            val bankedRight = Vec3(
-                flatRight.x,
-                (flatRight.y + sin(bankingRad)).coerceIn(-0.14f, 0.14f),
-                flatRight.z
-            ).normalized()
-            val bankedUp = bankedRight.cross(fwd).normalized()
+            val right: Vec3
+            val up: Vec3
+            val bankingRad: Float
+
+            if (curr.overrideUp != null) {
+                // Analytical loop / transition frame — ZERO gimbal lock even at 90° and 180° inverted!
+                up = curr.overrideUp
+                right = fwd.cross(up).normalized()
+                bankingRad = 0f
+                prevUp = up
+            } else {
+                // Parallel-transport smooth up fallback blended softly toward world UP outside loops
+                val flatRight = fwd.cross(Vec3.UP).normalized()
+                val rawBank = if (curr.isTunnel || curr.isBridge) {
+                    (curvature * 0.08f).coerceIn(-0.04f, 0.04f)
+                } else {
+                    (curvature * 0.16f).coerceIn(-0.075f, 0.075f)
+                }
+                bankingRad = rawBank
+                val bankedRight = Vec3(
+                    flatRight.x,
+                    (flatRight.y + sin(bankingRad)).coerceIn(-0.14f, 0.14f),
+                    flatRight.z
+                ).normalized()
+                val bankedUp = bankedRight.cross(fwd).normalized()
+                right = bankedRight
+                up = bankedUp
+                prevUp = bankedUp
+            }
 
             val absCurv = abs(curvature)
-            val kerbLeft = curvature > 0.011f || absCurv > 0.036f
-            val kerbRight = curvature < -0.011f || absCurv > 0.036f
+            val kerbLeft = !curr.isLoop && (curvature > 0.011f || absCurv > 0.036f)
+            val kerbRight = !curr.isLoop && (curvature < -0.011f || absCurv > 0.036f)
 
-            if (curr.x < loX) loX = curr.x
-            if (curr.x > hiX) hiX = curr.x
-            if (curr.z < loZ) loZ = curr.z
-            if (curr.z > hiZ) hiZ = curr.z
+            if (curr.pos.x < loX) loX = curr.pos.x
+            if (curr.pos.x > hiX) hiX = curr.pos.x
+            if (curr.pos.z < loZ) loZ = curr.pos.z
+            if (curr.pos.z > hiZ) hiZ = curr.pos.z
 
             builtSamples.add(
                 TrackSample(
                     index = i,
                     distance = accumDist,
-                    position = curr,
+                    position = curr.pos,
                     forward = fwd,
-                    right = bankedRight,
-                    up = bankedUp,
-                    halfWidth = rawWidths[i],
+                    right = right,
+                    up = up,
+                    halfWidth = curr.halfWidth,
                     bankingRad = bankingRad,
                     curvature = curvature,
                     kerbLeft = kerbLeft,
                     kerbRight = kerbRight,
-                    sectorName = rawSectors[i]
+                    sectorName = curr.sector,
+                    isBridge = curr.isBridge,
+                    isTunnel = curr.isTunnel,
+                    isLoop = curr.isLoop,
+                    loopAngleRad = curr.loopAngleRad
                 )
             )
         }
 
-        val closingDist = (rawPositions.first() - rawPositions.last()).length()
+        val closingDist = (rawNodes.first().pos - rawNodes.last().pos).length()
         totalLength = accumDist + closingDist
         samples = builtSamples
         minX = loX
@@ -245,12 +358,51 @@ class InterlagosTrack {
         }
         maxRadius = maxR
 
+        // Generate nitro boost pads (Silverstone Metro 360° has nitro EVERYWHERE, especially into & inside the loop!)
+        val pads = ArrayList<TrackBoostPad>()
+        if (definition.boostPadSpacingMeters > 0f) {
+            val step = definition.boostPadSpacingMeters
+            var d = 95f
+            var idx = 0
+            while (d < totalLength - 60f) {
+                val prog = (d / totalLength).coerceIn(0f, 0.999f)
+                val sIdx = ((prog * count).toInt()).coerceIn(0, count - 1)
+                val s = builtSamples[sIdx]
+                if (s.isLoop) {
+                    // Giant center boost strips throughout the 360° loop so players fly upside-down!
+                    pads.add(TrackBoostPad(prog, 0f, halfWidth = 4.5f, halfLength = 12f))
+                } else {
+                    val lat = when (idx % 3) {
+                        0 -> 0f
+                        1 -> -s.halfWidth * 0.36f
+                        else -> s.halfWidth * 0.36f
+                    }
+                    pads.add(TrackBoostPad(prog, lat, halfWidth = 3.2f, halfLength = 10.5f))
+                }
+                d += step
+                idx++
+            }
+            // Extra guaranteed boost pad right before loop entry so players always hit 360° at hyper-speed!
+            val loopStartIdx = builtSamples.indexOfFirst { it.isLoop }
+            if (loopStartIdx > 10) {
+                val entryProg = (builtSamples[(loopStartIdx - 8).coerceAtLeast(0)].distance / totalLength).coerceIn(0f, 0.999f)
+                pads.add(TrackBoostPad(entryProg, 0f, halfWidth = 6.0f, halfLength = 16.0f))
+                val midLoopIdx = builtSamples.indexOfFirst { it.isLoop && it.loopAngleRad > 2.4f }
+                if (midLoopIdx > 0) {
+                    val apexProg = (builtSamples[midLoopIdx].distance / totalLength).coerceIn(0f, 0.999f)
+                    pads.add(TrackBoostPad(apexProg, 0f, halfWidth = 6.0f, halfLength = 14.0f))
+                }
+            }
+        }
+        boostPads = pads
+
+        // Minimap projection
         val spanX = (maxX - minX).coerceAtLeast(1f)
         val spanZ = (maxZ - minZ).coerceAtLeast(1f)
         val maxSpan = maxOf(spanX, spanZ)
         val padX = (maxSpan - spanX) * 0.5f
         val padZ = (maxSpan - spanZ) * 0.5f
-        val mapStep = (count / 116).coerceAtLeast(1)
+        val mapStep = (count / 128).coerceAtLeast(1)
         val mapPts = ArrayList<Pair<Float, Float>>()
         for (i in 0 until count step mapStep) {
             val p = samples[i].position
@@ -272,10 +424,6 @@ class InterlagosTrack {
             (1f - ((pos.z - minZ + padZ) / maxSpan))
     }
 
-    /**
-     * Smoothly linearly interpolated TrackSample at any continuous progress in [0, 1).
-     * Eliminates AI car stair-stepping completely!
-     */
     fun sampleAtProgress(progress: Float): TrackSample {
         val wrapped = ((progress % 1f) + 1f) % 1f
         val fIdx = wrapped * samples.size
@@ -285,51 +433,52 @@ class InterlagosTrack {
         return interpolateSamples(samples[i0], samples[i1], t)
     }
 
-    /**
-     * Projects any world XZ coordinate onto the nearest continuous spline segment [i -> i+1].
-     * Searches strictly locally when hintIndex is valid so adjacent hairpins never steal focus!
-     */
     fun project(pos: Vec3, hintIndex: Int = -1): TrackProjection {
         val count = samples.size
         var bestIdx = 0
         var bestT = 0f
         var bestDistSq = Float.POSITIVE_INFINITY
+        val use3D = hasLoop360 || hasBridgeOverpass
 
         fun evalSegment(i: Int) {
             val a = samples[i].position
             val b = samples[(i + 1) % count].position
-            val abx = b.x - a.x
-            val abz = b.z - a.z
-            val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
-            val apx = pos.x - a.x
-            val apz = pos.z - a.z
-            val t = ((apx * abx + apz * abz) / abLenSq).coerceIn(0f, 1f)
-            val cx = a.x + abx * t
-            val cz = a.z + abz * t
-            val dx = pos.x - cx
-            val dz = pos.z - cz
-            val d2 = dx * dx + dz * dz
-            if (d2 < bestDistSq) {
-                bestDistSq = d2
-                bestIdx = i
-                bestT = t
+            if (use3D) {
+                val abx = b.x - a.x; val aby = b.y - a.y; val abz = b.z - a.z
+                val abLenSq = (abx * abx + aby * aby + abz * abz).coerceAtLeast(1e-5f)
+                val t = (((pos.x - a.x) * abx + (pos.y - a.y) * aby + (pos.z - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                val dx = pos.x - (a.x + abx * t)
+                val dy = pos.y - (a.y + aby * t)
+                val dz = pos.z - (a.z + abz * t)
+                val d2 = dx * dx + dy * dy + dz * dz
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2; bestIdx = i; bestT = t
+                }
+            } else {
+                val abx = b.x - a.x; val abz = b.z - a.z
+                val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
+                val t = (((pos.x - a.x) * abx + (pos.z - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                val dx = pos.x - (a.x + abx * t)
+                val dz = pos.z - (a.z + abz * t)
+                val d2 = dx * dx + dz * dz
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2; bestIdx = i; bestT = t
+                }
             }
         }
 
         if (hintIndex in 0 until count) {
-            for (offset in -24..24) {
+            for (offset in -26..26) {
                 evalSegment((hintIndex + offset + count) % count)
             }
         } else {
-            for (i in 0 until count) {
-                evalSegment(i)
-            }
+            for (i in 0 until count) evalSegment(i)
         }
 
-        if (bestDistSq > 3200f) {
-            for (i in 0 until count) {
-                evalSegment(i)
-            }
+        if (bestDistSq > 3600f && !use3D) {
+            for (i in 0 until count) evalSegment(i)
+        } else if (bestDistSq > 8500f) {
+            for (i in 0 until count) evalSegment(i)
         }
 
         val s0 = samples[bestIdx]
@@ -337,15 +486,14 @@ class InterlagosTrack {
         val interp = interpolateSamples(s0, s1, bestT)
 
         val delta = pos - interp.position
-        val lateral = delta.x * interp.right.x + delta.z * interp.right.z
-        val groundY = interp.position.y + lateral * sin(interp.bankingRad)
-        val groundPoint = Vec3(pos.x, groundY, pos.z)
+        val lateral = delta.x * interp.right.x + delta.y * interp.right.y + delta.z * interp.right.z
+        val groundPoint = interp.position + interp.right * lateral
+        val groundY = if (interp.isLoop) groundPoint.y else interp.position.y + lateral * sin(interp.bankingRad)
 
         val segDist = if (bestIdx < count - 1) {
             s0.distance + (s1.distance - s0.distance) * bestT
         } else {
-            val tail = (totalLength - s0.distance).coerceAtLeast(0f)
-            s0.distance + tail * bestT
+            s0.distance + (totalLength - s0.distance).coerceAtLeast(0f) * bestT
         }
 
         return TrackProjection(
@@ -359,9 +507,6 @@ class InterlagosTrack {
         )
     }
 
-    /**
-     * Zero-allocation track sample interpolation into [out].
-     */
     fun sampleInto(progress: Float, out: MutableTrackSample) {
         val count = samples.size
         val wrapped = ((progress % 1f) + 1f) % 1f
@@ -373,51 +518,75 @@ class InterlagosTrack {
     }
 
     /**
-     * Zero-allocation local XZ spline projection into [out] for hitch-free 120Hz physics.
+     * Backward-compatible 2D XZ projection overload (used by CombatEngine).
      */
     fun projectInto(posX: Float, posZ: Float, hintIndex: Int, out: MutableTrackProjection) {
+        val hintY = if (hintIndex in samples.indices) samples[hintIndex].position.y else 0f
+        projectInto(posX, hintY, posZ, hintIndex, out)
+    }
+
+    /**
+     * Zero-allocation 3D local spline projection so stacked bridges (Suzuka) and 360° loops
+     * (Silverstone Metro) never steal focus from each other during 120Hz physics.
+     */
+    fun projectInto(posX: Float, posY: Float, posZ: Float, hintIndex: Int, out: MutableTrackProjection) {
         val count = samples.size
         var bestIdx = 0
         var bestT = 0f
         var bestDistSq = Float.POSITIVE_INFINITY
+        val use3D = hasLoop360 || hasBridgeOverpass
 
         if (hintIndex in 0 until count) {
-            for (offset in -24..24) {
+            val window = if (use3D) 22 else 26
+            for (offset in -window..window) {
                 val i = (hintIndex + offset + count) % count
                 val a = samples[i].position
                 val b = samples[(i + 1) % count].position
                 val abx = b.x - a.x
                 val abz = b.z - a.z
-                val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
-                val t = (((posX - a.x) * abx + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
-                val dx = posX - (a.x + abx * t)
-                val dz = posZ - (a.z + abz * t)
-                val d2 = dx * dx + dz * dz
-                if (d2 < bestDistSq) {
-                    bestDistSq = d2
-                    bestIdx = i
-                    bestT = t
+                if (use3D) {
+                    val aby = b.y - a.y
+                    val abLenSq = (abx * abx + aby * aby + abz * abz).coerceAtLeast(1e-5f)
+                    val t = (((posX - a.x) * abx + (posY - a.y) * aby + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                    val dx = posX - (a.x + abx * t)
+                    val dy = posY - (a.y + aby * t)
+                    val dz = posZ - (a.z + abz * t)
+                    val d2 = dx * dx + dy * dy + dz * dz
+                    if (d2 < bestDistSq) { bestDistSq = d2; bestIdx = i; bestT = t }
+                } else {
+                    val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
+                    val t = (((posX - a.x) * abx + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                    val dx = posX - (a.x + abx * t)
+                    val dz = posZ - (a.z + abz * t)
+                    val d2 = dx * dx + dz * dz
+                    if (d2 < bestDistSq) { bestDistSq = d2; bestIdx = i; bestT = t }
                 }
             }
-        } else {
-            bestDistSq = Float.POSITIVE_INFINITY
         }
 
-        if (bestDistSq > 3200f) {
+        val fallbackThreshold = if (use3D) 14000f else 3600f
+        if (bestDistSq > fallbackThreshold || hintIndex !in 0 until count) {
             for (i in 0 until count) {
                 val a = samples[i].position
                 val b = samples[(i + 1) % count].position
                 val abx = b.x - a.x
                 val abz = b.z - a.z
-                val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
-                val t = (((posX - a.x) * abx + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
-                val dx = posX - (a.x + abx * t)
-                val dz = posZ - (a.z + abz * t)
-                val d2 = dx * dx + dz * dz
-                if (d2 < bestDistSq) {
-                    bestDistSq = d2
-                    bestIdx = i
-                    bestT = t
+                if (use3D) {
+                    val aby = b.y - a.y
+                    val abLenSq = (abx * abx + aby * aby + abz * abz).coerceAtLeast(1e-5f)
+                    val t = (((posX - a.x) * abx + (posY - a.y) * aby + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                    val dx = posX - (a.x + abx * t)
+                    val dy = posY - (a.y + aby * t)
+                    val dz = posZ - (a.z + abz * t)
+                    val d2 = dx * dx + dy * dy + dz * dz
+                    if (d2 < bestDistSq) { bestDistSq = d2; bestIdx = i; bestT = t }
+                } else {
+                    val abLenSq = (abx * abx + abz * abz).coerceAtLeast(1e-5f)
+                    val t = (((posX - a.x) * abx + (posZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+                    val dx = posX - (a.x + abx * t)
+                    val dz = posZ - (a.z + abz * t)
+                    val d2 = dx * dx + dz * dz
+                    if (d2 < bestDistSq) { bestDistSq = d2; bestIdx = i; bestT = t }
                 }
             }
         }
@@ -427,8 +596,12 @@ class InterlagosTrack {
         val ms = out.sample
         interpolateInto(s0, s1, bestT, ms)
 
-        val lateral = (posX - ms.posX) * ms.rightX + (posZ - ms.posZ) * ms.rightZ
-        val groundY = ms.posY + lateral * sin(ms.bankingRad)
+        val lateral = (posX - ms.posX) * ms.rightX + (posY - ms.posY) * ms.rightY + (posZ - ms.posZ) * ms.rightZ
+        val groundY = if (ms.isLoop) {
+            ms.posY + lateral * ms.rightY
+        } else {
+            ms.posY + lateral * sin(ms.bankingRad)
+        }
         val segDist = if (bestIdx < count - 1) {
             s0.distance + (s1.distance - s0.distance) * bestT
         } else {
@@ -448,30 +621,41 @@ class InterlagosTrack {
         out.posZ = ap.z + (bp.z - ap.z) * t
 
         val af = a.forward; val bf = b.forward
-        var fx = af.x + (bf.x - af.x) * t
-        var fy = af.y + (bf.y - af.y) * t
-        var fz = af.z + (bf.z - af.z) * t
+        val fx = af.x + (bf.x - af.x) * t
+        val fy = af.y + (bf.y - af.y) * t
+        val fz = af.z + (bf.z - af.z) * t
         val fl = sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(1e-6f)
         out.fwdX = fx / fl; out.fwdY = fy / fl; out.fwdZ = fz / fl
 
         val ar = a.right; val br = b.right
-        var rx = ar.x + (br.x - ar.x) * t
-        var ry = ar.y + (br.y - ar.y) * t
-        var rz = ar.z + (br.z - ar.z) * t
+        val rx = ar.x + (br.x - ar.x) * t
+        val ry = ar.y + (br.y - ar.y) * t
+        val rz = ar.z + (br.z - ar.z) * t
         val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-6f)
         out.rightX = rx / rl; out.rightY = ry / rl; out.rightZ = rz / rl
+
+        val au = a.up; val bu = b.up
+        val ux = au.x + (bu.x - au.x) * t
+        val uy = au.y + (bu.y - au.y) * t
+        val uz = au.z + (bu.z - au.z) * t
+        val ul = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-6f)
+        out.upX = ux / ul; out.upY = uy / ul; out.upZ = uz / ul
 
         out.halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t
         out.bankingRad = a.bankingRad + (b.bankingRad - a.bankingRad) * t
         out.curvature = a.curvature + (b.curvature - a.curvature) * t
         out.sectorName = if (t < 0.5f) a.sectorName else b.sectorName
+        out.isBridge = if (t < 0.5f) a.isBridge else b.isBridge
+        out.isTunnel = if (t < 0.5f) a.isTunnel else b.isTunnel
+        out.isLoop = if (t < 0.5f) a.isLoop else b.isLoop
+        out.loopAngleRad = a.loopAngleRad + (b.loopAngleRad - a.loopAngleRad) * t
     }
 
     private fun interpolateSamples(a: TrackSample, b: TrackSample, t: Float): TrackSample {
         val pos = Vec3.lerp(a.position, b.position, t)
         val fwd = Vec3.lerp(a.forward, b.forward, t).normalized()
         val right = Vec3.lerp(a.right, b.right, t).normalized()
-        val up = right.cross(fwd).normalized()
+        val up = Vec3.lerp(a.up, b.up, t).normalized()
         return TrackSample(
             index = a.index,
             distance = a.distance,
@@ -484,17 +668,22 @@ class InterlagosTrack {
             curvature = a.curvature + (b.curvature - a.curvature) * t,
             kerbLeft = a.kerbLeft,
             kerbRight = a.kerbRight,
-            sectorName = if (t < 0.5f) a.sectorName else b.sectorName
+            sectorName = if (t < 0.5f) a.sectorName else b.sectorName,
+            isBridge = if (t < 0.5f) a.isBridge else b.isBridge,
+            isTunnel = if (t < 0.5f) a.isTunnel else b.isTunnel,
+            isLoop = if (t < 0.5f) a.isLoop else b.isLoop,
+            loopAngleRad = a.loopAngleRad + (b.loopAngleRad - a.loopAngleRad) * t
         )
     }
 
     fun getStartGridTransform(slotIndex: Int): Pair<Vec3, Float> {
-        val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(24)
+        val startIdx = samples.indexOfFirst { it.sectorName == definition.defaultGridSector }.coerceAtLeast(24)
         val startDist = samples[startIdx].distance
-        val backMeters = (slotIndex / 2) * 11.5f + if (slotIndex == 0) 0f else 7.5f
+        val backMeters = (slotIndex / 2) * 9.8f + if (slotIndex == 0) 0f else 6.8f
         val targetDist = ((startDist - backMeters) % totalLength + totalLength) % totalLength
         val sample = sampleAtProgress((targetDist / totalLength).coerceIn(0f, 0.9999f))
-        val sideOffset = if (slotIndex % 2 == 0) -3.8f else 3.8f
+        val safeSide = (sample.halfWidth * 0.42f).coerceIn(2.8f, 4.1f)
+        val sideOffset = if (slotIndex % 2 == 0) -safeSide else safeSide
         val pos = sample.position + sample.right * sideOffset + Vec3(0f, 0.04f, 0f)
         val yawRad = atan2(sample.forward.x, sample.forward.z)
         return pos to (yawRad * 180f / PI.toFloat())

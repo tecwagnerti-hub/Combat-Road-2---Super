@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +66,7 @@ import com.example.ui.theme.TelemetryWhite
 fun GarageCustomizationPanel(
     carBuild: CarBuildConfig,
     activeTab: GarageTab,
+    focusedRow: Int = -1, // 0=tabs, 1=items
     onSelectTab: (GarageTab) -> Unit,
     onSelectCar: (ShowroomCarId) -> Unit,
     onSelectPaint: (PaintSwatch) -> Unit,
@@ -74,6 +77,20 @@ fun GarageCustomizationPanel(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tabListState = rememberLazyListState()
+    val carsListState = rememberLazyListState()
+    val paintListState = rememberLazyListState()
+    LaunchedEffect(activeTab) {
+        tabListState.animateScrollToItem(GarageTab.entries.indexOf(activeTab).coerceAtLeast(0))
+    }
+    LaunchedEffect(carBuild.carId) {
+        carsListState.animateScrollToItem(ShowroomCarId.entries.indexOf(carBuild.carId).coerceAtLeast(0))
+    }
+    LaunchedEffect(carBuild.paint.id) {
+        val idx = SHOWROOM_PAINTS.indexOfFirst { it.id == carBuild.paint.id }
+        if (idx >= 0) paintListState.animateScrollToItem(idx)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -170,12 +187,14 @@ fun GarageCustomizationPanel(
 
         // Category Tabs
         LazyRow(
+            state = tabListState,
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(vertical = 8.dp)
         ) {
             items(GarageTab.entries) { tab ->
                 val selected = tab == activeTab
+                val isFocused = focusedRow == 0 && selected
                 val icon = when (tab) {
                     GarageTab.CARS -> Icons.Filled.DirectionsCar
                     GarageTab.PAINT -> Icons.Filled.Palette
@@ -189,7 +208,7 @@ fun GarageCustomizationPanel(
                         .height(48.dp)
                         .clip(shape)
                         .background(if (selected) RaceOrange else CarbonPanel)
-                        .border(1.dp, if (selected) RaceAmber else SteelBorder, shape)
+                        .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TelemetryWhite else if (selected) RaceAmber else SteelBorder, shape)
                         .clickable { onSelectTab(tab) }
                         .testTag("garage_tab_${tab.name.lowercase()}")
                         .padding(horizontal = 14.dp),
@@ -222,18 +241,20 @@ fun GarageCustomizationPanel(
         when (activeTab) {
             GarageTab.CARS -> {
                 LazyRow(
+                    state = carsListState,
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(ShowroomCarId.entries) { car ->
                         val selected = car == carBuild.carId
+                        val isFocused = focusedRow == 1 && selected
                         val shape = chamferShape(16f)
                         Column(
                             modifier = Modifier
                                 .width(184.dp)
                                 .clip(shape)
                                 .background(if (selected) RaceOrange.copy(alpha = 0.22f) else CarbonPanel)
-                                .border(1.5.dp, if (selected) RaceOrange else SteelBorder, shape)
+                                .border(if (isFocused) 2.5.dp else 1.5.dp, if (isFocused) TelemetryWhite else if (selected) RaceOrange else SteelBorder, shape)
                                 .clickable { onSelectCar(car) }
                                 .testTag("car_option_${car.name.lowercase()}")
                                 .padding(12.dp)
@@ -273,12 +294,14 @@ fun GarageCustomizationPanel(
             }
             GarageTab.PAINT -> {
                 LazyRow(
+                    state = paintListState,
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items(SHOWROOM_PAINTS) { swatch ->
                         val selected = swatch.id == carBuild.paint.id
+                        val isFocused = focusedRow == 1 && selected
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -293,8 +316,8 @@ fun GarageCustomizationPanel(
                                     .clip(CircleShape)
                                     .background(Color(swatch.hex.toInt() or 0xFF000000.toInt()))
                                     .border(
-                                        width = if (selected) 3.dp else 1.5.dp,
-                                        color = if (selected) RaceAmber else SteelBorder,
+                                        width = if (isFocused) 3.5.dp else if (selected) 3.dp else 1.5.dp,
+                                        color = if (isFocused) TelemetryWhite else if (selected) RaceAmber else SteelBorder,
                                         shape = CircleShape
                                     ),
                                 contentAlignment = Alignment.Center

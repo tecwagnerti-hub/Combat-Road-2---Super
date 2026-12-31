@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
 
     private var activeGameView: GameHostGLView? = null
     private var menuKeyHandler: ((KeyEvent) -> Boolean)? = null
+    private var menuMotionHandler: ((MotionEvent) -> Boolean)? = null
     private lateinit var updateManager: AppUpdateManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +53,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onMenuKeyHandlerChanged = { handler ->
                             menuKeyHandler = handler
+                        },
+                        onMenuMotionHandlerChanged = { handler ->
+                            menuMotionHandler = handler
                         }
                     )
                     UpdateDialogOverlay(
@@ -83,7 +87,8 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val gameView = activeGameView
-        if (gameView != null && gameView.isRaceSceneActive) {
+        val routeToRace = gameView != null && gameView.isRaceSceneActive && !gameView.isOptionsModalOpen
+        if (routeToRace) {
             val handled = when (event.action) {
                 KeyEvent.ACTION_DOWN -> gameView.handleRaceKeyDown(event.keyCode, event)
                 KeyEvent.ACTION_UP -> gameView.handleRaceKeyUp(event.keyCode)
@@ -98,7 +103,10 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         val gameView = activeGameView
-        if (gameView != null && gameView.isRaceSceneActive && gameView.handleRaceJoystickMotion(ev)) {
+        val routeToRace = gameView != null && gameView.isRaceSceneActive && !gameView.isOptionsModalOpen
+        if (routeToRace && gameView.handleRaceJoystickMotion(ev)) {
+            return true
+        } else if (!routeToRace && menuMotionHandler?.invoke(ev) == true) {
             return true
         }
         return super.dispatchGenericMotionEvent(ev)
