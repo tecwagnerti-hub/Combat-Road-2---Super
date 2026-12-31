@@ -136,10 +136,11 @@ object AventadorSvjBuilder {
             }
         )
 
-        // 2. Ultra-smooth 40-segment flush OEM stamped fender lips (just like the real Aventador photo!)
+        // 2. Carve real recessed wheel-well cavities & smooth OEM stamped fender lips + deep liners
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
+            mb.addWheelArchFlare(sign * 1.03f, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
+            mb.addWheelArchFlare(sign * 1.04f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
         }
 
         // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
@@ -150,7 +151,7 @@ object AventadorSvjBuilder {
             sillY = 0.27f,
             midY = 0.44f,
             beltY = 0.71f,
-            doorHalfW = 0.94f,
+            doorHalfW = 0.96f,
             hoodTipZ = 2.08f,
             hoodBaseZ = 0.98f,
             hoodTipY = 0.47f,
@@ -206,7 +207,7 @@ object AventadorSvjBuilder {
         // Sleek watertight painted SVJ roof panel strictly over the flat wedge roof!
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 5, frontLeadTowardPrev = 0.24f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = carbon,

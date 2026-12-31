@@ -59,10 +59,11 @@ object Feratti488Builder {
         val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, carbon, VertexMaterial.CARBON_FIBER)
 
-        // Wheel arch flares
+        // Wheel wells & arch flares
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.038f, 0.062f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.755f)
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.042f, 0.070f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.845f)
+            mb.addWheelArchFlare(sign * 1.00f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.038f, 0.062f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.755f)
+            mb.addWheelArchFlare(sign * 1.01f, rWheel, zRear, rWheel + 0.015f, rWheel + 0.042f, 0.070f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.845f)
         }
 
         // Crisp panel shut-lines, flush handles & sculpted side intakes
@@ -73,7 +74,7 @@ object Feratti488Builder {
             sillY = 0.28f,
             midY = 0.46f,
             beltY = 0.71f,
-            doorHalfW = 0.92f,
+            doorHalfW = 0.945f,
             hoodTipZ = 1.98f,
             hoodBaseZ = 0.92f,
             hoodTipY = 0.49f,
@@ -133,14 +134,14 @@ object Feratti488Builder {
         // Center aero nose bridge pillar
         mb.addChamferedPrism(Vec3(0f, 0.255f, 2.24f), 0.024f, 0.10f, 0.042f, 0.006f, carbon, VertexMaterial.CARBON_FIBER)
 
-        // Sculpted teardrop canopy + solid roof panel
+        // Sculpted teardrop canopy + solid roof panel (balanced cab-forward 488 proportions)
         val canopyStations = listOf(
             Triple(0.96f, 0.69f, 0.68f),
-            Triple(0.56f, 0.94f, 0.62f),
-            Triple(0.14f, 1.13f, 0.56f),
-            Triple(-0.28f, 1.15f, 0.55f),
-            Triple(-0.74f, 1.04f, 0.57f),
-            Triple(-1.18f, 0.90f, 0.56f)
+            Triple(0.64f, 0.90f, 0.62f),
+            Triple(0.32f, 1.08f, 0.56f),
+            Triple(-0.22f, 1.135f, 0.55f),
+            Triple(-0.70f, 1.035f, 0.57f),
+            Triple(-1.14f, 0.90f, 0.56f)
         )
         CarDetailAssembly.buildSculptedGreenhouse(
             mb = mb,
@@ -150,12 +151,12 @@ object Feratti488Builder {
             beltFloorY = 0.72f,
             sideOutPad = 0.15f,
             endPad = 0.06f,
-            bPillarFraction = 0.58f
+            bPillarFraction = 0.54f
         )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 4, frontLeadTowardPrev = 0.24f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.92f),
@@ -170,11 +171,11 @@ object Feratti488Builder {
                 sideSign = sign,
                 spinePoints = listOf(
                     Vec3(sign * 0.66f, 0.695f, 0.94f),
-                    Vec3(sign * 0.57f, 0.92f, 0.56f),
-                    Vec3(sign * 0.51f, 1.10f, 0.14f),
-                    Vec3(sign * 0.50f, 1.12f, -0.28f),
-                    Vec3(sign * 0.53f, 1.01f, -0.74f),
-                    Vec3(sign * 0.57f, 0.86f, -1.24f)
+                    Vec3(sign * 0.575f, 0.88f, 0.64f),
+                    Vec3(sign * 0.515f, 1.055f, 0.32f),
+                    Vec3(sign * 0.50f, 1.105f, -0.22f),
+                    Vec3(sign * 0.53f, 1.005f, -0.70f),
+                    Vec3(sign * 0.57f, 0.86f, -1.16f)
                 ),
                 widths = listOf(0.058f, 0.048f, 0.044f, 0.048f, 0.062f, 0.072f),
                 thicknesses = listOf(0.036f, 0.032f, 0.032f, 0.032f, 0.036f, 0.040f),

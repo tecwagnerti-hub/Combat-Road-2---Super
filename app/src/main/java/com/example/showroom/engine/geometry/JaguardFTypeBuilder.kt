@@ -58,10 +58,11 @@ object JaguardFTypeBuilder {
         val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, carbon, VertexMaterial.CARBON_FIBER, centerCrownBoost = 0.016f)
 
-        // Wheel arch flares + twin clamshell hood vents + side fender vents
+        // Wheel wells, arch flares + twin clamshell hood vents + side fender vents
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)
+            mb.addWheelArchFlare(sign * 0.97f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
+            mb.addWheelArchFlare(sign * 0.98f, rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)
             // Long hood twin recessed R-spec heat extractors
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.745f, 1.38f), 0.095f, 0.010f, 0.16f, 0.004f, matteBlack, VertexMaterial.DARK_PLASTIC, rotX = 0.12f)
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.752f, 1.38f), 0.082f, 0.005f, 0.012f, 0.002f, chrome, VertexMaterial.CHROME, rotX = 0.12f)
@@ -81,7 +82,7 @@ object JaguardFTypeBuilder {
             sillY = 0.31f,
             midY = 0.52f,
             beltY = 0.80f,
-            doorHalfW = 0.92f,
+            doorHalfW = 0.945f,
             hoodTipZ = 2.02f,
             hoodBaseZ = 0.74f,
             hoodTipY = 0.60f,
@@ -115,14 +116,14 @@ object JaguardFTypeBuilder {
             mb.addChamferedPrism(Vec3(sign * 0.62f, 0.33f, 2.14f), 0.135f, 0.010f, 0.016f, 0.003f, chrome, VertexMaterial.CHROME, rotY = sign * -0.40f)
         }
 
-        // Low sweeping British fastback glasshouse (cab-backward grand tourer proportions!)
+        // Low sweeping British fastback glasshouse (balanced GT windshield, roof & rear glass)
         val canopyStations = listOf(
             Triple(0.76f, 0.79f, 0.66f),
-            Triple(0.32f, 1.07f, 0.60f),
-            Triple(-0.18f, 1.24f, 0.56f),
-            Triple(-0.70f, 1.20f, 0.56f),
-            Triple(-1.24f, 1.04f, 0.58f),
-            Triple(-1.72f, 0.86f, 0.56f)
+            Triple(0.46f, 1.00f, 0.60f),
+            Triple(0.14f, 1.17f, 0.56f),
+            Triple(-0.46f, 1.195f, 0.56f),
+            Triple(-1.02f, 1.03f, 0.58f),
+            Triple(-1.54f, 0.86f, 0.56f)
         )
         CarDetailAssembly.buildSculptedGreenhouse(
             mb = mb,
@@ -134,12 +135,12 @@ object JaguardFTypeBuilder {
             endPad = 0.06f,
             trimCol = chrome,
             trimMat = VertexMaterial.CHROME,
-            bPillarFraction = 0.54f
+            bPillarFraction = 0.50f
         )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 4, frontLeadTowardPrev = 0.24f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
@@ -153,11 +154,11 @@ object JaguardFTypeBuilder {
                 sideSign = sign,
                 spinePoints = listOf(
                     Vec3(sign * 0.65f, 0.785f, 0.74f),
-                    Vec3(sign * 0.555f, 1.035f, 0.32f),
-                    Vec3(sign * 0.515f, 1.195f, -0.18f),
-                    Vec3(sign * 0.515f, 1.165f, -0.70f),
-                    Vec3(sign * 0.535f, 1.01f, -1.24f),
-                    Vec3(sign * 0.545f, 0.84f, -1.70f)
+                    Vec3(sign * 0.56f, 0.975f, 0.46f),
+                    Vec3(sign * 0.515f, 1.135f, 0.14f),
+                    Vec3(sign * 0.515f, 1.16f, -0.46f),
+                    Vec3(sign * 0.535f, 1.00f, -1.02f),
+                    Vec3(sign * 0.545f, 0.84f, -1.52f)
                 ),
                 widths = listOf(0.056f, 0.046f, 0.044f, 0.050f, 0.058f, 0.064f),
                 thicknesses = listOf(0.034f, 0.032f, 0.032f, 0.032f, 0.036f, 0.038f),

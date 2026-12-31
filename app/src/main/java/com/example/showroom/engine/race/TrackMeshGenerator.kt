@@ -148,7 +148,7 @@ object TrackMeshGenerator {
         )
         val grassMat = VertexMaterial(
             metallic = if (biome == TrackBiome.MONACO_HARBOR) 0.18f else 0f,
-            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else 0.96f,
+            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else 0.89f,
             emissive = 0f,
             clearCoat = if (biome == TrackBiome.MONACO_HARBOR) 0.65f else 0f
         )
@@ -318,8 +318,8 @@ object TrackMeshGenerator {
 
             // Skip ground aprons and canyon terrain banks when elevated on a bridge or inside a tunnel!
             if (!s0.isBridge && !s1.isBridge && !s0.isTunnel && !s1.isTunnel) {
-                val apronW = if (biome == TrackBiome.MONACO_HARBOR) 3.4f else 6.2f
-                val yApron = Vec3(0f, -0.02f, 0f)
+                val apronW = if (biome == TrackBiome.MONACO_HARBOR) 3.4f else 6.8f
+                val yApron = Vec3(0f, -0.01f, 0f)
                 val shoulderCol = when {
                     biome == TrackBiome.MONACO_HARBOR -> Color4.fromHex(0x474E57)
                     biome == TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x161E30)
@@ -331,8 +331,8 @@ object TrackMeshGenerator {
                 val apL1 = s1.position - r1 * (hw1 + apronW) + yApron
                 val apR0 = s0.position + r0 * (hw0 + apronW) + yApron
                 val apR1 = s1.position + r1 * (hw1 + apronW) + yApron
-                mbDetails.addQuad(apL0, apL1, p1LL + yApron, p0LL + yApron, shoulderCol, grassMat)
-                mbDetails.addQuad(p0RR + yApron, p1RR + yApron, apR1, apR0, shoulderCol, grassMat)
+                mbDetails.addDoubleSidedQuad(apL0, apL1, p1LL + yApron, p0LL + yApron, shoulderCol, grassMat)
+                mbDetails.addDoubleSidedQuad(p0RR + yApron, p1RR + yApron, apR1, apR0, shoulderCol, grassMat)
 
                 // Raised sunken-track embankments hiding distant circuit segments behind the horizon!
                 val isPitStraight = s0.sectorName == gridSector || s0.sectorName == "RETA DOS BOXES" || s0.sectorName == "RETA PRINCIPAL" || s0.sectorName == "RETA DO PORTO" || s0.sectorName == "RETA HAMILTON"
@@ -372,13 +372,13 @@ object TrackMeshGenerator {
                 val bankColR = if (steepRockR) (if ((i / 3) % 2 == 0) cliffWarm else cliffRock) else grassAlt
                 val crestCol = if ((i / 4) % 2 == 0) grassDeep else darkenOrLift(grassDeep, 1.08f)
 
-                mbDetails.addQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
-                mbDetails.addQuad(lCrest0, lCrest1, lMid1, lMid0, crestCol, grassMat)
-                mbDetails.addQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
+                mbDetails.addDoubleSidedQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
+                mbDetails.addDoubleSidedQuad(lCrest0, lCrest1, lMid1, lMid0, crestCol, grassMat)
+                mbDetails.addDoubleSidedQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
 
-                mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
-                mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestCol, grassMat)
-                mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
+                mbDetails.addDoubleSidedQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
+                mbDetails.addDoubleSidedQuad(rMid0, rMid1, rCrest1, rCrest0, crestCol, grassMat)
+                mbDetails.addDoubleSidedQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
 
                 // Seal embankment end-caps whenever terrain transitions into/out of a bridge or tunnel (fixes Suzuka hollow mountain!)
                 val sPrev = samples[(i - 1 + n) % n]
@@ -646,22 +646,20 @@ object TrackMeshGenerator {
 
         val valleyCol = Color4.fromHex(theme.grassFarHex)
         val valleySegs = 32
-        val valleyR = maxR * 2.1f
+        val valleyR = maxR * 3.0f
         val valleyMat = if (biome == TrackBiome.MONACO_HARBOR) {
             VertexMaterial(metallic = 0.25f, roughness = 0.18f, emissive = 0f, clearCoat = 0.80f)
         } else {
-            VertexMaterial(0f, 0.96f, 0f, 0f)
+            VertexMaterial(0f, 0.89f, 0f, 0f)
         }
         for (i in 0 until valleySegs) {
             val a0 = (i.toFloat() / valleySegs) * (PI * 2.0).toFloat()
             val a1 = ((i + 1).toFloat() / valleySegs) * (PI * 2.0).toFloat()
             val c = Vec3(cx, VALLEY_Y, cz)
-            mb.addTri(
-                c,
-                Vec3(cx + cos(a1) * valleyR, VALLEY_Y, cz + sin(a1) * valleyR),
-                Vec3(cx + cos(a0) * valleyR, VALLEY_Y, cz + sin(a0) * valleyR),
-                valleyCol, valleyMat
-            )
+            val p1 = Vec3(cx + cos(a1) * valleyR, VALLEY_Y, cz + sin(a1) * valleyR)
+            val p0 = Vec3(cx + cos(a0) * valleyR, VALLEY_Y, cz + sin(a0) * valleyR)
+            mb.addTri(c, p1, p0, valleyCol, valleyMat)
+            mb.addTri(c, p0, p1, valleyCol, valleyMat)
         }
 
         // Iconic Interlagos blue lake just outside Descida do Lago / Arquibancada Porto!
@@ -694,7 +692,7 @@ object TrackMeshGenerator {
         }
 
         // Outer skyline ring: hills for natural circuits, giant silhouette towers for Silverstone Metropolis!
-        val hillMat = VertexMaterial(0f, 0.94f, 0f, 0f)
+        val hillMat = VertexMaterial(0f, 0.89f, 0f, 0f)
         val numHills = 28
         for (i in 0 until numHills) {
             val a = (i.toFloat() / numHills) * (PI * 2.0).toFloat()

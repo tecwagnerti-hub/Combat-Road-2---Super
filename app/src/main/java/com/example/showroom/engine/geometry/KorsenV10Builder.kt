@@ -121,10 +121,11 @@ object KorsenV10Builder {
             mb.addChamferedPrism(Vec3(0f, 0.578f + l * 0.012f, 1.56f + l * 0.075f), 0.26f, 0.007f, 0.018f, 0.003f, carbon, VertexMaterial.CARBON_FIBER, rotX = 0.14f)
         }
 
-        // 3. Flush wheel arches + sculpted side pods & carbon aero skirts
+        // 3. Recessed wheel wells + flush wheel arches + sculpted side pods & carbon aero skirts
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
+            mb.addWheelArchFlare(sign * 1.02f, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
+            mb.addWheelArchFlare(sign * 1.03f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
             // Side intake blade recessed smoothly ahead of rear haunch
             mb.addChamferedPrism(Vec3(sign * 0.86f, 0.44f, -0.58f), 0.045f, 0.16f, 0.12f, 0.010f, Color4.fromHex(0x06080B), VertexMaterial.MATTE_RUBBER)
             mb.addChamferedPrism(Vec3(sign * 0.905f, 0.44f, -0.56f), 0.018f, 0.17f, 0.09f, 0.005f, carbon, VertexMaterial.CARBON_FIBER)
@@ -133,14 +134,14 @@ object KorsenV10Builder {
             mb.addChamferedPrism(Vec3(sign * 0.92f, 0.80f, 0.39f), 0.068f, 0.028f, 0.045f, 0.010f, carbon, VertexMaterial.CARBON_FIBER, rotY = sign * 0.18f)
         }
 
-        // 4. Sculpted LMP hypercar cockpit: glass windshield & side glazing framed by SOLID painted roof, A/C-pillars, flying buttresses & louvered V10 engine cover!
+        // 4. Sculpted LMP hypercar cockpit: balanced canopy rake + SOLID painted roof, A/C-pillars & louvered V10 cover
         val canopyStations = listOf(
-            Triple(0.86f, 0.69f, 0.62f),
-            Triple(0.40f, 1.04f, 0.56f),
-            Triple(-0.14f, 1.13f, 0.50f),
-            Triple(-0.68f, 1.06f, 0.48f),
-            Triple(-1.26f, 0.86f, 0.42f),
-            Triple(-1.74f, 0.72f, 0.34f)
+            Triple(0.90f, 0.68f, 0.62f),
+            Triple(0.58f, 0.90f, 0.57f),
+            Triple(0.28f, 1.08f, 0.52f),
+            Triple(-0.34f, 1.115f, 0.49f),
+            Triple(-0.88f, 0.94f, 0.44f),
+            Triple(-1.46f, 0.74f, 0.36f)
         )
         CarDetailAssembly.buildSculptedGreenhouse(
             mb = mb,
@@ -152,13 +153,13 @@ object KorsenV10Builder {
             endPad = 0.05f,
             dividerCol = carbon,
             dividerMat = VertexMaterial.CARBON_FIBER,
-            bPillarFraction = 0.50f
+            bPillarFraction = 0.48f
         )
 
-        // Solid sculpted LMP painted roof panel strictly over cabin roof (leaves panoramic front windshield open!)
+        // Solid sculpted LMP painted roof panel strictly over cabin roof (leaves crisp front windshield open!)
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 4, frontLeadTowardPrev = 0.22f, widthScale = 0.98f),
             paint = paint,
             paintMat = paintMat,
             railColor = carbon,
@@ -173,12 +174,12 @@ object KorsenV10Builder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.66f, 0.70f, 0.84f),
-                    Vec3(sign * 0.56f, 1.02f, 0.40f),
-                    Vec3(sign * 0.50f, 1.12f, -0.14f),
-                    Vec3(sign * 0.48f, 1.05f, -0.68f),
-                    Vec3(sign * 0.46f, 0.85f, -1.26f),
-                    Vec3(sign * 0.42f, 0.72f, -1.72f)
+                    Vec3(sign * 0.66f, 0.69f, 0.88f),
+                    Vec3(sign * 0.57f, 0.88f, 0.58f),
+                    Vec3(sign * 0.515f, 1.06f, 0.28f),
+                    Vec3(sign * 0.49f, 1.09f, -0.34f),
+                    Vec3(sign * 0.46f, 0.92f, -0.88f),
+                    Vec3(sign * 0.42f, 0.73f, -1.44f)
                 ),
                 widths = listOf(0.058f, 0.048f, 0.044f, 0.054f, 0.068f, 0.062f),
                 thicknesses = listOf(0.036f, 0.032f, 0.030f, 0.034f, 0.040f, 0.038f),
@@ -208,8 +209,8 @@ object KorsenV10Builder {
         }
 
         // Roof air intake snorkel seated solidly on the painted roof panel
-        mb.addChamferedPrism(Vec3(0f, 1.15f, -0.08f), 0.105f, 0.058f, 0.28f, 0.020f, carbon, VertexMaterial.CARBON_FIBER)
-        mb.addChamferedPrism(Vec3(0f, 1.15f, 0.21f), 0.078f, 0.036f, 0.020f, 0.006f, Color4.fromHex(0x040608), VertexMaterial.MATTE_RUBBER)
+        mb.addChamferedPrism(Vec3(0f, 1.135f, -0.16f), 0.105f, 0.058f, 0.28f, 0.020f, carbon, VertexMaterial.CARBON_FIBER)
+        mb.addChamferedPrism(Vec3(0f, 1.135f, 0.13f), 0.078f, 0.036f, 0.020f, 0.006f, Color4.fromHex(0x040608), VertexMaterial.MATTE_RUBBER)
         // LMP Dorsal Shark Fin running smoothly down the rear engine spine
         mb.addExtrudedYZ(
             polygonYZ = listOf(1.13f to -0.32f, 1.11f to -1.10f, 0.96f to -1.96f, 0.72f to -1.96f, 0.74f to -0.32f),
@@ -240,7 +241,7 @@ object KorsenV10Builder {
             sillY = 0.28f,
             midY = 0.44f,
             beltY = 0.68f,
-            doorHalfW = 0.86f,
+            doorHalfW = 0.89f,
             hoodTipZ = 2.08f,
             hoodBaseZ = 0.90f,
             hoodTipY = 0.46f,

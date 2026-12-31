@@ -107,7 +107,7 @@ class DesktopAudioEngine {
         val res = when (carId) {
             ShowroomCarId.AVENTADOR_SVJ, ShowroomCarId.VULCAN_GT3 -> "/sfx_eng_v12.ogg"
             ShowroomCarId.KORSEN_V10_LM -> "/sfx_eng_v10.ogg"
-            ShowroomCarId.PORSCHA_911_RS -> "/sfx_eng_flat6.ogg"
+            ShowroomCarId.PORSCHA_911_RS -> "/sfx_eng_v8_flat.ogg"
             ShowroomCarId.MONZA_RS, ShowroomCarId.FERATTI_488_GTX -> "/sfx_eng_v8_flat.ogg"
             ShowroomCarId.TITAN_V8, ShowroomCarId.JAGUARD_FTYPE_R -> "/sfx_eng_v8_muscle.ogg"
             ShowroomCarId.FORD_GT_2017 -> "/sfx_eng_v6_turbo.ogg"
@@ -117,7 +117,7 @@ class DesktopAudioEngine {
             ShowroomCarId.AVENTADOR_SVJ -> 1.06f
             ShowroomCarId.VULCAN_GT3 -> 1.14f
             ShowroomCarId.KORSEN_V10_LM -> 1.04f
-            ShowroomCarId.PORSCHA_911_RS -> 1.02f
+            ShowroomCarId.PORSCHA_911_RS -> 0.86f
             ShowroomCarId.MONZA_RS -> 0.98f
             ShowroomCarId.FERATTI_488_GTX -> 1.08f
             ShowroomCarId.TITAN_V8 -> 0.88f

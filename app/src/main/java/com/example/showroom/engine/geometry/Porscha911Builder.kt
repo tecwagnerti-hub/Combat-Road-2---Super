@@ -61,10 +61,11 @@ object Porscha911Builder {
         val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, matteBlack, VertexMaterial.DARK_PLASTIC, centerCrownBoost = 0.008f)
 
-        // Wheel arch flares (prominent front fenders & ultra-wide 911 RS rear hips)
+        // Wheel wells & arch flares (prominent front fenders & ultra-wide 911 RS rear hips)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
-            mb.addWheelArchFlare(sign * (trackX + 0.04f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)
+            mb.addWheelArchFlare(sign * 0.98f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
+            mb.addWheelArchFlare(sign * 1.01f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)
             // Classic front fender RS carbon wheel-arch vent gills
             for (g in 0..2) {
                 mb.addChamferedPrism(
@@ -87,7 +88,7 @@ object Porscha911Builder {
             sillY = 0.29f,
             midY = 0.49f,
             beltY = 0.75f,
-            doorHalfW = 0.91f,
+            doorHalfW = 0.945f,
             hoodTipZ = 1.92f,
             hoodBaseZ = 0.84f,
             hoodTipY = 0.49f,
@@ -120,14 +121,14 @@ object Porscha911Builder {
             addTowHook = true
         )
 
-        // Iconic continuous sweeping 911 fastback roofline glasshouse
+        // Iconic continuous sweeping 911 fastback roofline glasshouse (balanced roof/windshield/rear glass)
         val canopyStations = listOf(
-            Triple(0.88f, 0.73f, 0.66f),
-            Triple(0.46f, 1.04f, 0.60f),
-            Triple(0.02f, 1.245f, 0.55f),
-            Triple(-0.46f, 1.225f, 0.55f),
-            Triple(-0.96f, 1.07f, 0.58f),
-            Triple(-1.48f, 0.89f, 0.58f)
+            Triple(0.86f, 0.74f, 0.66f),
+            Triple(0.56f, 0.97f, 0.60f),
+            Triple(0.28f, 1.185f, 0.56f),
+            Triple(-0.28f, 1.21f, 0.55f),
+            Triple(-0.80f, 1.06f, 0.58f),
+            Triple(-1.32f, 0.89f, 0.58f)
         )
         CarDetailAssembly.buildSculptedGreenhouse(
             mb = mb,
@@ -137,12 +138,12 @@ object Porscha911Builder {
             beltFloorY = 0.76f,
             sideOutPad = 0.17f,
             endPad = 0.07f,
-            bPillarFraction = 0.52f
+            bPillarFraction = 0.50f
         )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 4, frontLeadTowardPrev = 0.22f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.92f),
@@ -155,12 +156,12 @@ object Porscha911Builder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.65f, 0.73f, 0.86f),
-                    Vec3(sign * 0.555f, 1.005f, 0.46f),
-                    Vec3(sign * 0.505f, 1.20f, 0.02f),
-                    Vec3(sign * 0.505f, 1.185f, -0.46f),
-                    Vec3(sign * 0.535f, 1.04f, -0.96f),
-                    Vec3(sign * 0.555f, 0.87f, -1.46f)
+                    Vec3(sign * 0.65f, 0.735f, 0.84f),
+                    Vec3(sign * 0.56f, 0.945f, 0.56f),
+                    Vec3(sign * 0.515f, 1.145f, 0.28f),
+                    Vec3(sign * 0.505f, 1.175f, -0.28f),
+                    Vec3(sign * 0.535f, 1.035f, -0.80f),
+                    Vec3(sign * 0.555f, 0.87f, -1.30f)
                 ),
                 widths = listOf(0.056f, 0.046f, 0.044f, 0.048f, 0.058f, 0.064f),
                 thicknesses = listOf(0.034f, 0.032f, 0.032f, 0.032f, 0.036f, 0.038f),

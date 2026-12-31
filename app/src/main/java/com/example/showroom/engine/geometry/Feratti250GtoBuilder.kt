@@ -60,10 +60,11 @@ object Feratti250GtoBuilder {
         val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, paint.brighten(0.84f), paintMat, centerCrownBoost = 0.018f)
 
-        // Subtle vintage wheel arch rolled lips
+        // Classic recessed wheel wells & subtle vintage wheel arch rolled lips
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.17f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.765f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.014f, rWheel + 0.034f, 0.052f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.825f)
+            mb.addWheelArchFlare(sign * 0.88f, rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.765f)
+            mb.addWheelArchFlare(sign * 0.885f, rWheel, zRear, rWheel + 0.014f, rWheel + 0.034f, 0.052f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.825f)
 
             // Signature TRIPLE vertical curved front-fender extractor gills (250 GTO trademark!)
             for (g in 0..2) {
@@ -91,9 +92,33 @@ object Feratti250GtoBuilder {
             // Classic chrome bullet side mirror on front fender
             mb.addStrut(Vec3(sign * 0.72f, 0.75f, 0.86f), Vec3(sign * 0.78f, 0.81f, 0.84f), 0.009f, 6, chrome, VertexMaterial.CHROME)
             mb.addStrut(Vec3(sign * 0.78f, 0.82f, 0.88f), Vec3(sign * 0.78f, 0.82f, 0.78f), 0.028f, 10, chrome, VertexMaterial.CHROME)
-            // Vintage chrome door handle & flush window trim
-            mb.addStrut(Vec3(sign * 0.845f, 0.68f, -0.26f), Vec3(sign * 0.845f, 0.68f, -0.37f), 0.009f, 6, chrome, VertexMaterial.CHROME)
         }
+
+        // Crisp classic door shut-lines, chrome door handles, hood seams & fuel cap
+        CarDetailAssembly.buildPanelLinesAndVents(
+            mb = mb,
+            doorFrontZ = 0.56f,
+            doorRearZ = -0.46f,
+            sillY = 0.29f,
+            midY = 0.50f,
+            beltY = 0.76f,
+            doorHalfW = 0.86f,
+            hoodTipZ = 1.92f,
+            hoodBaseZ = 0.74f,
+            hoodTipY = 0.54f,
+            hoodBaseY = 0.74f,
+            hoodHalfW = 0.52f,
+            fenderGillZ = 0.70f,
+            fenderGillY = 0.56f,
+            fenderGillHalfW = 0.87f,
+            fuelCapZ = -1.04f,
+            fuelCapY = 0.75f,
+            fuelCapHalfW = 0.92f,
+            addSideGills = false,
+            addSideIntakeSlash = false,
+            handleCol = chrome,
+            handleMat = VertexMaterial.CHROME
+        )
 
         // Raised hood carburetor intake bulge with subtle dark front slot
         mb.addChamferedPrism(Vec3(0f, 0.755f, 1.06f), 0.24f, 0.028f, 0.44f, 0.018f, paint.brighten(1.03f), paintMat, rotX = 0.06f)
@@ -154,14 +179,14 @@ object Feratti250GtoBuilder {
             )
         }
 
-        // Sweeping cab-backward 1962 berlinetta greenhouse with chrome window surrounds
+        // Sweeping 1962 berlinetta greenhouse with chrome surrounds (balanced windshield, roof & rear glass)
         val canopyStations = listOf(
-            Triple(0.62f, 0.76f, 0.60f),
-            Triple(0.20f, 1.07f, 0.54f),
-            Triple(-0.28f, 1.215f, 0.50f),
-            Triple(-0.78f, 1.165f, 0.51f),
-            Triple(-1.32f, 0.99f, 0.53f),
-            Triple(-1.82f, 0.79f, 0.52f)
+            Triple(0.64f, 0.76f, 0.60f),
+            Triple(0.36f, 0.99f, 0.54f),
+            Triple(0.06f, 1.16f, 0.50f),
+            Triple(-0.54f, 1.18f, 0.51f),
+            Triple(-1.10f, 0.99f, 0.53f),
+            Triple(-1.62f, 0.80f, 0.52f)
         )
         CarDetailAssembly.buildSculptedGreenhouse(
             mb = mb,
@@ -175,12 +200,12 @@ object Feratti250GtoBuilder {
             dividerMat = VertexMaterial.CHROME,
             trimCol = chrome,
             trimMat = VertexMaterial.CHROME,
-            bPillarFraction = 0.54f
+            bPillarFraction = 0.50f
         )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 4, frontLeadTowardPrev = 0.24f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
@@ -193,12 +218,12 @@ object Feratti250GtoBuilder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.58f, 0.755f, 0.60f),
-                    Vec3(sign * 0.50f, 1.035f, 0.20f),
-                    Vec3(sign * 0.46f, 1.175f, -0.28f),
-                    Vec3(sign * 0.465f, 1.13f, -0.78f),
-                    Vec3(sign * 0.485f, 0.96f, -1.32f),
-                    Vec3(sign * 0.50f, 0.78f, -1.80f)
+                    Vec3(sign * 0.58f, 0.755f, 0.62f),
+                    Vec3(sign * 0.505f, 0.965f, 0.36f),
+                    Vec3(sign * 0.46f, 1.125f, 0.06f),
+                    Vec3(sign * 0.465f, 1.145f, -0.54f),
+                    Vec3(sign * 0.485f, 0.96f, -1.10f),
+                    Vec3(sign * 0.50f, 0.78f, -1.60f)
                 ),
                 widths = listOf(0.040f, 0.036f, 0.038f, 0.046f, 0.054f, 0.060f),
                 thicknesses = listOf(0.030f, 0.028f, 0.028f, 0.030f, 0.032f, 0.034f),

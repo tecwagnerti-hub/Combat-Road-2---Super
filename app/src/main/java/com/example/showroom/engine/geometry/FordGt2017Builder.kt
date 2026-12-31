@@ -262,10 +262,11 @@ object FordGt2017Builder {
             mb.addLoft(vaneRings, carbon, VertexMaterial.CARBON_FIBER, closedRing = true, capStart = true, capEnd = true)
         }
 
-        // 3. Ultra-smooth 40-segment flush OEM stamped wheel lips
+        // 3. Carve real recessed wheel-well cavities & flush OEM stamped wheel lips + deep liners
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
+            mb.addWheelArchFlare(sign * 1.00f, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
+            mb.addWheelArchFlare(sign * 1.01f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
         }
 
         // Exterior panel shut-lines hugged tightly to the Forte GT-R's pinched waist (zero floating "macarrão" seams!)
@@ -276,7 +277,7 @@ object FordGt2017Builder {
             sillY = 0.26f,
             midY = 0.42f,
             beltY = 0.67f,
-            doorHalfW = 0.755f,
+            doorHalfW = 0.775f,
             hoodTipZ = 2.04f,
             hoodBaseZ = 0.96f,
             hoodTipY = 0.46f,
@@ -371,7 +372,7 @@ object FordGt2017Builder {
         val canopyStations = listOf(
             Triple(0.98f, 0.68f, 0.63f),
             Triple(0.68f, 0.89f, 0.57f),
-            Triple(0.36f, 1.055f, 0.52f),
+            Triple(0.36f, 1.065f, 0.52f),
             Triple(0.08f, 1.105f, 0.49f),
             Triple(-0.28f, 1.10f, 0.48f),
             Triple(-0.66f, 1.01f, 0.46f),
@@ -388,10 +389,10 @@ object FordGt2017Builder {
             endPad = 0.08f,
             bPillarFraction = 0.52f
         )
-        // Sleek watertight painted roof panel strictly over roof crown!
+        // Sleek watertight painted roof panel meeting top windshield crease cleanly (ZERO forehead!)
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(3, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 6, frontLeadTowardPrev = 0.22f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.95f),
@@ -399,11 +400,11 @@ object FordGt2017Builder {
             thickness = 0.038f,
             addAntennaFin = false
         )
-        // Twin black racing stripes seamlessly continuing across the solid roof panel!
+        // Twin black racing stripes seamlessly continuing across the full solid roof panel!
         for (sign in listOf(-1f, 1f)) {
             val lo = minOf(sign * stripeOffsetInner, sign * stripeOffsetOuter)
             val hi = maxOf(sign * stripeOffsetInner, sign * stripeOffsetOuter)
-            for (rIdx in 3..4) {
+            for (rIdx in 2..4) {
                 val (z0, y0, _) = canopyStations[rIdx]
                 val (z1, y1, _) = canopyStations[rIdx + 1]
                 mb.addQuad(

@@ -21,7 +21,12 @@ object CarWheelBuilder {
     fun buildWheel(config: CarBuildConfig): MeshData {
         val mb = MeshBuilder()
         val r = config.carId.wheelRadius
-        val halfWidth = 0.162f
+        val halfWidth = when (config.carId) {
+            ShowroomCarId.FERATTI_250_GTR,
+            ShowroomCarId.MERCEDEZ_300_SLX,
+            ShowroomCarId.BMV_507_ROADSTER -> 0.116f
+            else -> 0.132f
+        }
         val rimOuterR = r * 0.71f
         val rimInnerR = r * 0.59f
         val tireColor = Color4.fromHex(0x18191C)

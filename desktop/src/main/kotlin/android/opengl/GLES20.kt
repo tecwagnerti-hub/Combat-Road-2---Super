@@ -14,6 +14,7 @@ import java.nio.FloatBuffer
 object GLES20 {
     const val GL_ARRAY_BUFFER: Int = GL15.GL_ARRAY_BUFFER
     const val GL_STATIC_DRAW: Int = GL15.GL_STATIC_DRAW
+    const val GL_DYNAMIC_DRAW: Int = GL15.GL_DYNAMIC_DRAW
     const val GL_FLOAT: Int = GL11.GL_FLOAT
     const val GL_TRIANGLES: Int = GL11.GL_TRIANGLES
 
@@ -91,6 +92,15 @@ object GLES20 {
         when (data) {
             is FloatBuffer -> GL15.glBufferData(target, data, usage)
             null -> GL15.glBufferData(target, size.toLong(), usage)
+            else -> throw UnsupportedOperationException("Unsupported buffer type: ${data::class.java}")
+        }
+    }
+
+    @JvmStatic
+    fun glBufferSubData(target: Int, offset: Int, size: Int, data: Buffer?) {
+        when (data) {
+            is FloatBuffer -> GL15.glBufferSubData(target, offset.toLong(), data)
+            null -> Unit
             else -> throw UnsupportedOperationException("Unsupported buffer type: ${data::class.java}")
         }
     }

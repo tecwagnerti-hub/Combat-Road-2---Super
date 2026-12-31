@@ -321,6 +321,10 @@ private fun runDesktopGame() {
                 paintIdx = (paintIdx + 1) % SHOWROOM_PAINTS.size
                 sr?.updateCarConfig(currentConfig())
             }
+            "paint_prev" -> {
+                paintIdx = (paintIdx - 1 + SHOWROOM_PAINTS.size) % SHOWROOM_PAINTS.size
+                sr?.updateCarConfig(currentConfig())
+            }
             "rim" -> {
                 rimIdx = (rimIdx + 1) % rims.size
                 sr?.updateCarConfig(currentConfig())
@@ -527,7 +531,16 @@ private fun runDesktopGame() {
     var lastFrameNanos = System.nanoTime()
 
     var lastPadR1Down = false
+    var lastLeftDirX = 0
+    var lastLeftDirY = 0
+    var lastLeftNavNanos = 0L
     val padState = org.lwjgl.glfw.GLFWGamepadState.create()
+
+    fun shapeDesktopTrigger(raw: Float, dz: Float = 0.03f, exp: Float = 1.75f): Float {
+        if (raw <= dz) return 0f
+        val norm = ((raw - dz) / (1f - dz)).coerceIn(0f, 1f)
+        return norm.pow(exp)
+    }
 
     while (!GLFW.glfwWindowShouldClose(window)) {
         GLFW.glfwPollEvents()
@@ -549,13 +562,42 @@ private fun runDesktopGame() {
         if (screen == AppScreen.SHOWROOM) {
             val sr = activeShowroom()
             if (sr != null) {
-                if (hasPad) {
-                    val sx = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_X)
-                    val sy = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_Y)
-                    val dx = if (abs(sx) > 0.14f) sx else 0f
-                    val dy = if (abs(sy) > 0.14f) sy else 0f
+                if (hasPad && !showOptions) {
+                    // RIGHT analog stick rotates car & garage camera
+                    val rx = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_RIGHT_X)
+                    val ry = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_RIGHT_Y)
+                    val dx = if (abs(rx) > 0.14f) rx else 0f
+                    val dy = if (abs(ry) > 0.14f) ry else 0f
                     sr.setStickOrbit(dx, dy)
+
+                    // LEFT analog stick switches car (L/R) & paint color (U/D) directly on main screen
+                    val lx = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_X)
+                    val ly = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_Y)
+                    val dirX = when {
+                        lx > 0.55f -> 1
+                        lx < -0.55f -> -1
+                        else -> 0
+                    }
+                    val dirY = when {
+                        ly < -0.55f -> 1
+                        ly > 0.55f -> -1
+                        else -> 0
+                    }
+                    if (dirX != 0 || dirY != 0) {
+                        val edgeChanged = dirX != lastLeftDirX || dirY != lastLeftDirY
+                        if (edgeChanged || (now - lastLeftNavNanos) >= 260_000_000L) {
+                            if (dirX > 0) handleShowroomAction("car_next")
+                            else if (dirX < 0) handleShowroomAction("car_prev")
+                            if (dirY > 0) handleShowroomAction("paint")
+                            else if (dirY < 0) handleShowroomAction("paint_prev")
+                            lastLeftNavNanos = now
+                        }
+                    }
+                    lastLeftDirX = dirX
+                    lastLeftDirY = dirY
                 } else {
+                    lastLeftDirX = 0
+                    lastLeftDirY = 0
                     sr.setStickOrbit(0f, 0f)
                 }
             }
@@ -587,8 +629,10 @@ private fun runDesktopGame() {
                     val lx = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_X)
                     if (abs(lx) > 0.12f) lx else 0f
                 } else 0f
-                val padThrottle = if (hasPad) ((padState.axes(GLFW.GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER) + 1f) * 0.5f).coerceIn(0f, 1f) else 0f
-                val padBrake = if (hasPad) ((padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_TRIGGER) + 1f) * 0.5f).coerceIn(0f, 1f) else 0f
+                val rawPadThrottle = if (hasPad) ((padState.axes(GLFW.GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER) + 1f) * 0.5f).coerceIn(0f, 1f) else 0f
+                val rawPadBrake = if (hasPad) ((padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_TRIGGER) + 1f) * 0.5f).coerceIn(0f, 1f) else 0f
+                val padThrottle = shapeDesktopTrigger(rawPadThrottle, dz = 0.03f, exp = 1.75f)
+                val padBrake = shapeDesktopTrigger(rawPadBrake, dz = 0.03f, exp = 1.45f)
                 val padB = hasPad && padState.buttons(GLFW.GLFW_GAMEPAD_BUTTON_B).toInt() == GLFW.GLFW_PRESS
                 val padR1 = hasPad && padState.buttons(GLFW.GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER).toInt() == GLFW.GLFW_PRESS
                 if (padR1 && !lastPadR1Down) {
@@ -598,10 +642,10 @@ private fun runDesktopGame() {
 
                 val kbSteer = (if (right) 1f else 0f) - (if (left) 1f else 0f)
                 val steer = if (abs(padSteer) > 0.12f) padSteer else kbSteer
-                val brake = maxOf(if (down) 1f else 0f, if (padBrake > 0.08f) padBrake else 0f)
+                val brake = maxOf(if (down) 1f else 0f, padBrake)
                 val handbrake = if (space || padB) 1f else 0f
-                val throttle = maxOf(if (up) 1f else 0f, if (padThrottle > 0.08f) padThrottle else 0f)
-                val source = if (hasPad && (abs(padSteer) > 0.12f || padThrottle > 0.08f || padBrake > 0.08f)) {
+                val throttle = maxOf(if (up) 1f else 0f, padThrottle)
+                val source = if (hasPad && (abs(padSteer) > 0.12f || padThrottle > 0.01f || padBrake > 0.01f)) {
                     ActiveInputSource.GAMEPAD
                 } else {
                     ActiveInputSource.KEYBOARD

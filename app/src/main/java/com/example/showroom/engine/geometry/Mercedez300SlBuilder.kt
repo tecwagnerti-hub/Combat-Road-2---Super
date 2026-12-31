@@ -62,10 +62,11 @@ object Mercedez300SlBuilder {
         val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, chrome, VertexMaterial.CHROME, centerCrownBoost = 0.016f)
 
-        // Signature 300SL raised "eyebrow" fender strakes arching over front & rear wheels!
+        // Signature 300SL recessed wheel wells & raised "eyebrow" fender strakes
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.17f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
+            mb.addWheelArchFlare(sign * 0.89f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
+            mb.addWheelArchFlare(sign * 0.895f, rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
 
             // Raised eyebrow horizontal crease above each wheel arch
             mb.addChamferedPrism(Vec3(sign * 0.895f, 0.765f, zFront - 0.02f), 0.028f, 0.016f, 0.36f, 0.008f, paint.brighten(1.08f), paintMat)
@@ -80,6 +81,32 @@ object Mercedez300SlBuilder {
             mb.addStrut(Vec3(sign * 0.74f, 0.79f, 0.52f), Vec3(sign * 0.86f, 0.86f, 0.50f), 0.009f, 6, chrome, VertexMaterial.CHROME)
             mb.addStrut(Vec3(sign * 0.86f, 0.87f, 0.54f), Vec3(sign * 0.86f, 0.87f, 0.45f), 0.028f, 10, chrome, VertexMaterial.CHROME)
         }
+
+        // Crisp classic door shut-lines, chrome handles, hood seams & fuel cap
+        CarDetailAssembly.buildPanelLinesAndVents(
+            mb = mb,
+            doorFrontZ = 0.56f,
+            doorRearZ = -0.52f,
+            sillY = 0.30f,
+            midY = 0.52f,
+            beltY = 0.79f,
+            doorHalfW = 0.87f,
+            hoodTipZ = 1.94f,
+            hoodBaseZ = 0.72f,
+            hoodTipY = 0.58f,
+            hoodBaseY = 0.79f,
+            hoodHalfW = 0.52f,
+            fenderGillZ = 0.64f,
+            fenderGillY = 0.61f,
+            fenderGillHalfW = 0.89f,
+            fuelCapZ = -1.06f,
+            fuelCapY = 0.76f,
+            fuelCapHalfW = 0.92f,
+            addSideGills = false,
+            addSideIntakeSlash = false,
+            handleCol = chrome,
+            handleMat = VertexMaterial.CHROME
+        )
 
         // Wide horizontal oval chrome grille with bold spear bar & VARIANT 4-POINTED STAR emblem!
         mb.addChamferedPrism(Vec3(0f, 0.42f, 2.11f), 0.46f, 0.095f, 0.036f, 0.028f, darkTrim, VertexMaterial.DARK_PLASTIC)
@@ -124,14 +151,14 @@ object Mercedez300SlBuilder {
             mb.addStrut(Vec3(sign * 0.66f, 0.43f, 2.02f), Vec3(sign * 0.66f, 0.43f, 2.06f), 0.024f, 10, amberCol, VertexMaterial.EMISSIVE_STRONG)
         }
 
-        // Iconic domed Gullwing cabin with subtle crimson leather seats glimpsed inside
+        // Iconic Gullwing cabin with sleek SVJ-matched windshield header & crimson leather seats glimpsed inside
         val canopyStations = listOf(
-            Triple(0.64f, 0.79f, 0.62f),
-            Triple(0.24f, 1.12f, 0.56f),
-            Triple(-0.22f, 1.255f, 0.52f),
-            Triple(-0.70f, 1.215f, 0.53f),
-            Triple(-1.24f, 1.04f, 0.54f),
-            Triple(-1.74f, 0.76f, 0.53f)
+            Triple(0.66f, 0.79f, 0.62f),
+            Triple(0.38f, 1.03f, 0.56f),
+            Triple(0.08f, 1.20f, 0.52f),
+            Triple(-0.48f, 1.22f, 0.53f),
+            Triple(-1.04f, 1.04f, 0.54f),
+            Triple(-1.56f, 0.77f, 0.53f)
         )
         // Subtle crimson leather seat headrest hint
         for (sign in listOf(-1f, 1f)) {
@@ -149,12 +176,12 @@ object Mercedez300SlBuilder {
             dividerMat = VertexMaterial.CHROME,
             trimCol = chrome,
             trimMat = VertexMaterial.CHROME,
-            bPillarFraction = 0.56f
+            bPillarFraction = 0.50f
         )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = CarDetailAssembly.roofSpanWithHeader(canopyStations, 2, 4, frontLeadTowardPrev = 0.24f, widthScale = 0.96f),
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
@@ -167,12 +194,12 @@ object Mercedez300SlBuilder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.60f, 0.78f, 0.62f),
-                    Vec3(sign * 0.515f, 1.08f, 0.24f),
-                    Vec3(sign * 0.48f, 1.215f, -0.22f),
-                    Vec3(sign * 0.485f, 1.175f, -0.70f),
-                    Vec3(sign * 0.50f, 1.00f, -1.24f),
-                    Vec3(sign * 0.52f, 0.755f, -1.72f)
+                    Vec3(sign * 0.60f, 0.78f, 0.64f),
+                    Vec3(sign * 0.52f, 1.00f, 0.38f),
+                    Vec3(sign * 0.48f, 1.165f, 0.08f),
+                    Vec3(sign * 0.485f, 1.185f, -0.48f),
+                    Vec3(sign * 0.50f, 1.00f, -1.04f),
+                    Vec3(sign * 0.52f, 0.755f, -1.54f)
                 ),
                 widths = listOf(0.042f, 0.036f, 0.038f, 0.048f, 0.058f, 0.062f),
                 thicknesses = listOf(0.032f, 0.030f, 0.030f, 0.032f, 0.034f, 0.036f),

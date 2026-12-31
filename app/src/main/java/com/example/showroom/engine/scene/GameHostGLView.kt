@@ -133,6 +133,8 @@ class GameHostGLView(
     private var gamepadBrake = 0f
     private var gamepadL2Btn = false
     private var gamepadR2Btn = false
+    private var hasAnalogThrottle = false
+    private var hasAnalogBrake = false
     private var gamepadNitroHeld = false
     private var gamepadHandbrakeHeld = false
     private var gamepadStickUpHeld = false
@@ -256,6 +258,8 @@ class GameHostGLView(
         gamepadBrake = 0f
         gamepadL2Btn = false
         gamepadR2Btn = false
+        hasAnalogThrottle = false
+        hasAnalogBrake = false
         gamepadNitroHeld = false
         gamepadHandbrakeHeld = false
         gamepadStickUpHeld = false
@@ -1110,15 +1114,23 @@ class GameHostGLView(
         val gas = maxOf(
             event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
             event.getAxisValue(MotionEvent.AXIS_GAS)
-        )
+        ).coerceIn(0f, 1f)
         val brk = maxOf(
             event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
             event.getAxisValue(MotionEvent.AXIS_BRAKE)
-        )
-        gamepadThrottle = if (gas > 0.08f) gas.coerceIn(0f, 1f) else 0f
-        gamepadBrake = if (brk > 0.08f) brk.coerceIn(0f, 1f) else 0f
+        ).coerceIn(0f, 1f)
+        if (gas > 0.01f) hasAnalogThrottle = true
+        if (brk > 0.01f) hasAnalogBrake = true
+        gamepadThrottle = shapeTrigger(gas, dz = 0.03f, exp = 1.75f)
+        gamepadBrake = shapeTrigger(brk, dz = 0.03f, exp = 1.45f)
         pushInput()
         return true
+    }
+
+    private fun shapeTrigger(raw: Float, dz: Float, exp: Float): Float {
+        if (raw <= dz) return 0f
+        val norm = ((raw - dz) / (1f - dz)).coerceIn(0f, 1f)
+        return Math.pow(norm.toDouble(), exp.toDouble()).toFloat()
     }
 
     private fun pushInput() {
@@ -1140,12 +1152,12 @@ class GameHostGLView(
 
         val manualThrottle = maxOf(
             gamepadThrottle,
-            if (gamepadR2Btn || keyThrottle) 1f else 0f
+            if ((!hasAnalogThrottle && gamepadR2Btn) || keyThrottle) 1f else 0f
         )
 
         val brake = maxOf(
             gamepadBrake,
-            if (gamepadL2Btn || keyBrake || hudBrakeHeld) 1f else 0f
+            if ((!hasAnalogBrake && gamepadL2Btn) || keyBrake || hudBrakeHeld) 1f else 0f
         )
 
         val handbrake = if (gamepadHandbrakeHeld || hudHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f

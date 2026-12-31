@@ -154,6 +154,12 @@ class ShowroomViewModel : ViewModel() {
         }
     }
 
+    fun cyclePaint(step: Int) {
+        val currentIdx = SHOWROOM_PAINTS.indexOf(_uiState.value.carBuild.paint).coerceAtLeast(0)
+        val nextIdx = (currentIdx + step + SHOWROOM_PAINTS.size) % SHOWROOM_PAINTS.size
+        selectPaint(SHOWROOM_PAINTS[nextIdx])
+    }
+
     fun selectRim(rim: RimStyle) {
         _uiState.update { state ->
             state.copy(

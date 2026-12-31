@@ -222,9 +222,20 @@ object CarExteriorBuilder {
             ShowroomCarId.MONZA_RS -> 0.845f
             else -> 0.86f
         }
+        val frontArchX = when (car) {
+            ShowroomCarId.VULCAN_GT3 -> 0.98f
+            ShowroomCarId.MONZA_RS -> 1.01f
+            else -> 0.97f
+        }
+        val rearArchX = when (car) {
+            ShowroomCarId.VULCAN_GT3 -> 0.99f
+            ShowroomCarId.MONZA_RS -> 1.02f
+            else -> 0.98f
+        }
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
+            mb.addWheelArchFlare(sign * frontArchX, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
+            mb.addWheelArchFlare(sign * rearArchX, rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
 
             mb.addStrut(Vec3(sign * 0.88f, 0.71f, 0.56f), Vec3(sign * 1.04f, 0.81f, 0.50f), 0.015f, 5, carbon, VertexMaterial.CARBON_FIBER)
             mb.addChamferedPrism(
@@ -242,7 +253,7 @@ object CarExteriorBuilder {
             sillY = 0.27f,
             midY = 0.44f,
             beltY = if (car == ShowroomCarId.TITAN_V8) 0.80f else 0.72f,
-            doorHalfW = if (car == ShowroomCarId.TITAN_V8) 0.96f else 0.94f,
+            doorHalfW = if (car == ShowroomCarId.TITAN_V8) 0.98f else 0.96f,
             hoodTipZ = 2.02f,
             hoodBaseZ = 0.92f,
             hoodTipY = if (car == ShowroomCarId.TITAN_V8) 0.74f else 0.49f,

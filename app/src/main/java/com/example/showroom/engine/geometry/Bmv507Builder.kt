@@ -81,24 +81,49 @@ object Bmv507Builder {
             }
         )
 
-        // Wheel arch flares + iconic twin chrome side fender vents
+        // Wheel wells, arch flares + iconic twin chrome side fender vents
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.17f)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.765f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.014f, rWheel + 0.032f, 0.050f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
+            mb.addWheelArchFlare(sign * 0.89f, rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.765f)
+            mb.addWheelArchFlare(sign * 0.895f, rWheel, zRear, rWheel + 0.014f, rWheel + 0.032f, 0.050f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
 
             // Signature 507 recessed horizontal side fender vent w/ brushed chrome spears
             mb.addChamferedPrism(Vec3(sign * 0.875f, 0.61f, 0.64f), 0.012f, 0.064f, 0.165f, 0.006f, darkTrim, VertexMaterial.DARK_PLASTIC)
             for (row in -1..1 step 2) {
                 mb.addChamferedPrism(Vec3(sign * 0.888f, 0.61f + row * 0.020f, 0.64f), 0.010f, 0.009f, 0.155f, 0.004f, chrome, VertexMaterial.CHROME)
             }
-            // Chrome door trim & classic door handle
-            mb.addStrut(Vec3(sign * 0.845f, 0.665f, -0.22f), Vec3(sign * 0.845f, 0.665f, -0.34f), 0.010f, 6, chrome, VertexMaterial.CHROME)
             // Classic chrome bullet fender mirror
             mb.addStrut(Vec3(sign * 0.72f, 0.73f, 0.64f), Vec3(sign * 0.82f, 0.80f, 0.62f), 0.009f, 6, chrome, VertexMaterial.CHROME)
             mb.addStrut(Vec3(sign * 0.82f, 0.81f, 0.66f), Vec3(sign * 0.82f, 0.81f, 0.57f), 0.026f, 10, chrome, VertexMaterial.CHROME)
             // Subtle BMV diagonal roundel badge on side fender
             mb.addStrut(Vec3(sign * 0.880f, 0.68f, 0.82f), Vec3(sign * 0.890f, 0.68f, 0.82f), 0.024f, 12, Color4.fromHex(0x1E78C8), VertexMaterial.CHROME)
         }
+
+        // Crisp classic roadster door shut-lines, chrome handles, hood seams & fuel cap
+        CarDetailAssembly.buildPanelLinesAndVents(
+            mb = mb,
+            doorFrontZ = 0.52f,
+            doorRearZ = -0.44f,
+            sillY = 0.29f,
+            midY = 0.48f,
+            beltY = 0.69f,
+            doorHalfW = 0.855f,
+            hoodTipZ = 1.92f,
+            hoodBaseZ = 0.72f,
+            hoodTipY = 0.58f,
+            hoodBaseY = 0.74f,
+            hoodHalfW = 0.52f,
+            fenderGillZ = 0.68f,
+            fenderGillY = 0.61f,
+            fenderGillHalfW = 0.875f,
+            fuelCapZ = -1.04f,
+            fuelCapY = 0.72f,
+            fuelCapHalfW = 0.905f,
+            addSideGills = false,
+            addSideIntakeSlash = false,
+            handleCol = chrome,
+            handleMat = VertexMaterial.CHROME
+        )
 
         // Authentic OPEN-TOP saddle-tan leather cockpit!
         // Recessed floor & transmission tunnel

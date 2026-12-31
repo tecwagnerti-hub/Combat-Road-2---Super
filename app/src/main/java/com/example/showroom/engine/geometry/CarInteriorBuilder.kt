@@ -26,33 +26,33 @@ object CarInteriorBuilder {
         val canopyStations = when (car) {
             ShowroomCarId.VULCAN_GT3 -> listOf(
                 Triple(0.92f, 0.72f, 0.72f),
-                Triple(0.68f, 0.92f, 0.65f),
-                Triple(0.40f, 1.11f, 0.58f),
-                Triple(0.18f, 1.165f, 0.54f),
-                Triple(-0.22f, 1.17f, 0.53f),
-                Triple(-0.56f, 1.12f, 0.54f),
+                Triple(0.66f, 0.93f, 0.65f),
+                Triple(0.36f, 1.13f, 0.58f),
+                Triple(0.10f, 1.165f, 0.54f),
+                Triple(-0.26f, 1.165f, 0.53f),
+                Triple(-0.58f, 1.115f, 0.54f),
                 Triple(-1.08f, 0.94f, 0.60f),
-                Triple(-1.68f, 0.80f, 0.54f)
+                Triple(-1.66f, 0.80f, 0.54f)
             )
             ShowroomCarId.MONZA_RS -> listOf(
-                Triple(1.02f, 0.68f, 0.69f),
-                Triple(0.72f, 0.88f, 0.60f),
-                Triple(0.42f, 1.06f, 0.53f),
-                Triple(0.18f, 1.105f, 0.49f),
-                Triple(-0.18f, 1.105f, 0.48f),
-                Triple(-0.48f, 1.05f, 0.50f),
+                Triple(1.00f, 0.68f, 0.69f),
+                Triple(0.70f, 0.89f, 0.60f),
+                Triple(0.38f, 1.075f, 0.53f),
+                Triple(0.12f, 1.105f, 0.49f),
+                Triple(-0.22f, 1.105f, 0.48f),
+                Triple(-0.50f, 1.05f, 0.50f),
                 Triple(-0.98f, 0.90f, 0.54f),
-                Triple(-1.52f, 0.80f, 0.46f)
+                Triple(-1.50f, 0.80f, 0.46f)
             )
             else -> listOf(
-                Triple(0.66f, 0.82f, 0.74f),
-                Triple(0.48f, 1.01f, 0.68f),
-                Triple(0.28f, 1.19f, 0.62f),
-                Triple(0.08f, 1.24f, 0.59f),
-                Triple(-0.34f, 1.24f, 0.58f),
-                Triple(-0.66f, 1.19f, 0.59f),
+                Triple(0.68f, 0.82f, 0.74f),
+                Triple(0.48f, 1.02f, 0.68f),
+                Triple(0.24f, 1.21f, 0.62f),
+                Triple(0.00f, 1.24f, 0.59f),
+                Triple(-0.38f, 1.235f, 0.58f),
+                Triple(-0.68f, 1.185f, 0.59f),
                 Triple(-1.18f, 0.94f, 0.66f),
-                Triple(-1.62f, 0.84f, 0.63f)
+                Triple(-1.60f, 0.84f, 0.63f)
             )
         }
 
@@ -64,14 +64,19 @@ object CarInteriorBuilder {
             beltFloorY = 0.72f,
             sideOutPad = 0.16f,
             endPad = 0.08f,
-            addBPillar = false,
+            addBPillar = true,
+            bPillarFraction = 0.54f,
             addWindowTrim = true
         )
 
-        // Sleek sculpted watertight painted roof panel strictly over the flat roof span
-        val roofStations = canopyStations.subList(3, 6).map { (z, yTop, hw) ->
-            Triple(z, yTop, hw * 0.98f)
-        }
+        // Sleek sculpted watertight painted roof panel meeting the windshield top cleanly (ZERO forehead!)
+        val roofStations = CarDetailAssembly.roofSpanWithHeader(
+            canopy = canopyStations,
+            startIdx = 2,
+            endIdxExclusive = 6,
+            frontLeadTowardPrev = 0.22f,
+            widthScale = 0.98f
+        )
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
             stations = roofStations,
@@ -114,7 +119,7 @@ object CarInteriorBuilder {
             CarDetailAssembly.buildFlushPillar(mb, sign, spine, widths, thicks, paintColor, paintMat)
 
             // Flush matte-black B-pillar divider separating door glass from rear quarter glass
-            val bMidZ = (s3.first + s4.first) * 0.50f - 0.10f
+            val bMidZ = (s3.first + s4.first) * 0.50f - 0.06f
             val bBotX = sign * ((s4.third + 0.14f).coerceAtMost(0.82f))
             val bTopX = sign * (s4.third - 0.008f)
             CarDetailAssembly.buildFlushPillar(

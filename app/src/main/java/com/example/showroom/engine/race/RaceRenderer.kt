@@ -184,10 +184,34 @@ class RaceRenderer(
     private val combatEffects = CombatEffects3D(playerBuild.paint.hex)
     private val pendingCombatActions = ConcurrentLinkedQueue<() -> Unit>()
     private var lastCrashBounceSeq = 0
-    private val tireSmokePool = Array(72) { TireSmokePuff() }
+    private val tireSmokePool = Array(48) { TireSmokePuff() }
     private var tireSmokeCursor = 0
     private var tireSmokeAccum = 0f
     private var tireSmokeSeed = 1.37f
+
+    // Temporary 30-second tire skidmark ring-buffer (single zero-GC dynamic VBO!)
+    private var skidVboId: Int = 0
+    private val skidVerts = FloatArray(MAX_SKID_SEGMENTS * 6 * MeshData.FLOATS_PER_VERTEX)
+    private val skidFloatBuf = java.nio.ByteBuffer
+        .allocateDirect(skidVerts.size * 4)
+        .order(java.nio.ByteOrder.nativeOrder())
+        .asFloatBuffer()
+    private val skidSpawnTime = FloatArray(MAX_SKID_SEGMENTS)
+    private val skidBaseAlpha = FloatArray(MAX_SKID_SEGMENTS)
+    private val skidActive = BooleanArray(MAX_SKID_SEGMENTS)
+    private var skidCursor = 0
+    private var skidDirty = false
+    private var skidAnyActive = false
+    // Previous tire ground points for continuous ribbon segments (4 player wheels + up to 4 rivals x 2 rear wheels)
+    private val playerSkidPrevX = FloatArray(4)
+    private val playerSkidPrevY = FloatArray(4)
+    private val playerSkidPrevZ = FloatArray(4)
+    private val playerSkidPrevValid = BooleanArray(4)
+    private val rivalSkidPrevX = FloatArray(8)
+    private val rivalSkidPrevY = FloatArray(8)
+    private val rivalSkidPrevZ = FloatArray(8)
+    private val rivalSkidPrevValid = BooleanArray(8)
+    private val skidIdScratch = IntArray(1)
 
     private val chunkBounds = TrackMeshGenerator.computeChunkBounds(track, TrackMeshGenerator.NUM_CHUNKS)
     private val chunkVisible = BooleanArray(TrackMeshGenerator.NUM_CHUNKS)
@@ -495,6 +519,7 @@ class RaceRenderer(
             for (s in sparks) s.active = false
             for (ts in tireSmokePool) ts.active = false
             tireSmokeAccum = 0f
+            resetSkidMarks()
             sparkSpawnAccum = 0f
             lastCrashBounceSeq = 0
         }
@@ -519,6 +544,7 @@ class RaceRenderer(
             }
             updateSparks(physics.lastScaledDt)
             updateTireSmoke(physics.lastScaledDt)
+            updateSkidMarks()
         }
 
         updateCamera(camDt)
@@ -557,6 +583,11 @@ class RaceRenderer(
         tireSmokeQuadBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
+        if (skidVboId != 0) {
+            skidIdScratch[0] = skidVboId
+            GLES20.glDeleteBuffers(1, skidIdScratch, 0)
+            skidVboId = 0
+        }
 
         playerCarBundle?.release()
         playerCarBundle = null
@@ -648,6 +679,7 @@ class RaceRenderer(
             tireSmokeQuadBuffer = GlMeshBuffer(buildTireSmokeQuadMesh())
             scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
             mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
+            initSkidVbo()
             val bmvDriver = ready.bmvDriverMesh
             playerCarBundle = GlCarBundle(
                 ready.playerMeshes,
@@ -757,6 +789,11 @@ class RaceRenderer(
             if (!chunkVisible[i]) continue
             val chunk = activeChunkSlots[i] ?: continue
             chunk.roadDetails.draw(shader)
+        }
+        drawSkidMarks()
+        for (i in activeChunkSlots.indices) {
+            if (!chunkVisible[i]) continue
+            val chunk = activeChunkSlots[i] ?: continue
             chunk.props.draw(shader)
             chunk.emissives.draw(shader)
         }
@@ -783,7 +820,7 @@ class RaceRenderer(
             val rYaw = rival.prevYawDeg + wrapAngleDeg(rival.yawDeg - rival.prevYawDeg) * rAlpha
             val rPitch = rival.prevPitchDeg + (rival.pitchDeg - rival.prevPitchDeg) * rAlpha
             val rRoll = rival.prevRollDeg + (rival.rollDeg - rival.prevRollDeg) * rAlpha
-            val shadowDist = if (shadowLevel >= 3) 64f else 44f
+            val shadowDist = if (shadowLevel >= 3) 38f else 22f
             val nearCamera = distSq <= shadowDist * shadowDist
             drawCar(
                 bundle = bundle,
@@ -800,10 +837,10 @@ class RaceRenderer(
                 showNitro = rival.nitroActiveTimer > 0f,
                 isBraking = rival.isBraking,
                 useStencilShadow = !rival.isOnLoop && shadowLevel >= 2 && nearCamera && rival.airY < 3.5f,
-                drawContactShadow = !rival.isOnLoop && shadowLevel >= 1 && distSq <= 150f * 150f,
+                drawContactShadow = !rival.isOnLoop && shadowLevel >= 1 && distSq <= 135f * 135f,
                 tumbleWheelsWithBody = rival.isOnLoop || rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f,
-                drawCalipers = distSq <= 28f * 28f,
-                showDriver = physics.isRaceStarted && distSq <= 36f * 36f,
+                drawCalipers = distSq <= 20f * 20f,
+                showDriver = physics.isRaceStarted && distSq <= 26f * 26f,
                 useLoopBasis = rival.isOnLoop,
                 loopFwdX = rival.trackFwdX, loopFwdY = rival.trackFwdY, loopFwdZ = rival.trackFwdZ,
                 loopRightX = rival.trackRightX, loopRightY = rival.trackRightY, loopRightZ = rival.trackRightZ,
@@ -1842,13 +1879,14 @@ class RaceRenderer(
     private fun updateTireSmoke(dt: Float) {
         if (!physics.isCrashing) {
             val slipAbs = abs(physics.slipAngleDeg)
-            // Subtle asphalt wisps only on genuine deep drifts, heavy lock-up braking, or oil spin
-            val driftSmoke = if (physics.speedMs > 16f && slipAbs > 13.5f) ((slipAbs - 13.5f) / 22f).coerceIn(0f, 0.85f) else 0f
-            val brakeSmoke = if (physics.isBraking && physics.speedMs > 28f && slipAbs > 4.5f) ((physics.speedMs - 28f) / 36f).coerceIn(0f, 0.42f) else 0f
-            val oilSmoke = if (physics.oilSlipTimer > 0f && physics.speedMs > 6f) 0.52f else 0f
-            val playerIntensity = maxOf(driftSmoke, maxOf(brakeSmoke, oilSmoke))
-            if (playerIntensity > 0.10f) {
-                tireSmokeAccum += dt * (4f + playerIntensity * 8f)
+            // Light translucent asphalt wisps on drift, lock-up braking, hard launch wheelspin, or oil spin
+            val driftSmoke = if (physics.speedMs > 15f && slipAbs > 10.5f) ((slipAbs - 10.5f) / 22f).coerceIn(0f, 0.78f) else 0f
+            val brakeSmoke = if (physics.isBraking && physics.speedMs > 26f && slipAbs > 3.5f) ((physics.speedMs - 26f) / 36f).coerceIn(0f, 0.38f) else 0f
+            val launchSmoke = if (physics.wheelspinIntensity > 0.25f) (physics.wheelspinIntensity * 0.45f).coerceIn(0f, 0.42f) else 0f
+            val oilSmoke = if (physics.oilSlipTimer > 0f && physics.speedMs > 6f) 0.48f else 0f
+            val playerIntensity = maxOf(driftSmoke, maxOf(brakeSmoke, maxOf(launchSmoke, oilSmoke)))
+            if (playerIntensity > 0.12f) {
+                tireSmokeAccum += dt * (3.2f + playerIntensity * 6.0f)
                 while (tireSmokeAccum >= 1f) {
                     tireSmokeAccum -= 1f
                     emitRearTireSmoke(
@@ -1874,11 +1912,12 @@ class RaceRenderer(
                 val dz = r.position.z - physics.position.z
                 if (dx * dx + dz * dz > 75f * 75f) continue
                 val rInt = when {
-                    r.oilSlipTimer > 0f || r.spinTimer > 0f -> 0.48f
-                    abs(r.steerVisualDeg) > 19f && r.speedMs > 32f -> 0.26f
+                    r.oilSlipTimer > 0f || r.spinTimer > 0f -> 0.56f
+                    r.isDrifting -> ((abs(r.slipAngleDeg) - 7f) / 20f).coerceIn(0.28f, 0.72f)
+                    abs(r.steerVisualDeg) > 19f && r.speedMs > 30f -> 0.28f
                     else -> 0f
                 }
-                if (rInt > 0.12f && nextRand01() < dt * (2.5f + rInt * 4f)) {
+                if (rInt > 0.12f && nextRand01() < dt * (3.5f + rInt * 6.5f)) {
                     emitRearTireSmoke(
                         pos = r.position,
                         groundY = r.groundY,
@@ -2108,9 +2147,254 @@ class RaceRenderer(
         return a
     }
 
+    private fun initSkidVbo() {
+        GLES20.glGenBuffers(1, skidIdScratch, 0)
+        skidVboId = skidIdScratch[0]
+        if (skidVboId != 0) {
+            skidFloatBuf.position(0)
+            skidFloatBuf.put(skidVerts)
+            skidFloatBuf.position(0)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, skidVboId)
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, skidVerts.size * 4, skidFloatBuf, GLES20.GL_DYNAMIC_DRAW)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        }
+    }
+
+    private fun resetSkidMarks() {
+        skidVerts.fill(0f)
+        skidActive.fill(false)
+        skidSpawnTime.fill(0f)
+        skidBaseAlpha.fill(0f)
+        playerSkidPrevValid.fill(false)
+        rivalSkidPrevValid.fill(false)
+        skidCursor = 0
+        skidAnyActive = false
+        skidDirty = true
+    }
+
+    private fun writeSkidVertex(offset: Int, x: Float, y: Float, z: Float, alpha: Float) {
+        skidVerts[offset] = x
+        skidVerts[offset + 1] = y
+        skidVerts[offset + 2] = z
+        skidVerts[offset + 3] = 0f
+        skidVerts[offset + 4] = 1f
+        skidVerts[offset + 5] = 0f
+        skidVerts[offset + 6] = 0.032f
+        skidVerts[offset + 7] = 0.034f
+        skidVerts[offset + 8] = 0.040f
+        skidVerts[offset + 9] = alpha
+        skidVerts[offset + 10] = 0f
+        skidVerts[offset + 11] = 0.90f
+        skidVerts[offset + 12] = 0f
+        skidVerts[offset + 13] = 0f
+        skidVerts[offset + 14] = 0f
+        skidVerts[offset + 15] = 0f
+    }
+
+    private fun emitSkidSegment(
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        halfWidth: Float,
+        alpha: Float
+    ) {
+        val dx = x1 - x0
+        val dz = z1 - z0
+        val lenSq = dx * dx + dz * dz
+        if (lenSq < 0.04f || lenSq > 36f) return
+        val invLen = 1f / sqrt(lenSq)
+        val rx = -dz * invLen * halfWidth
+        val rz = dx * invLen * halfWidth
+        val seg = skidCursor
+        skidCursor = (skidCursor + 1) % MAX_SKID_SEGMENTS
+        skidActive[seg] = true
+        skidSpawnTime[seg] = elapsedTime
+        skidBaseAlpha[seg] = alpha
+        val base = seg * 6 * MeshData.FLOATS_PER_VERTEX
+        val fpv = MeshData.FLOATS_PER_VERTEX
+        val py0 = y0 + 0.045f
+        val py1 = y1 + 0.045f
+        // Two flat world-space triangles forming one rubber track segment
+        writeSkidVertex(base, x0 - rx, py0, z0 - rz, alpha)
+        writeSkidVertex(base + fpv, x0 + rx, py0, z0 + rz, alpha)
+        writeSkidVertex(base + fpv * 2, x1 + rx, py1, z1 + rz, alpha)
+        writeSkidVertex(base + fpv * 3, x0 - rx, py0, z0 - rz, alpha)
+        writeSkidVertex(base + fpv * 4, x1 + rx, py1, z1 + rz, alpha)
+        writeSkidVertex(base + fpv * 5, x1 - rx, py1, z1 - rz, alpha)
+        skidAnyActive = true
+        skidDirty = true
+    }
+
+    private fun updateSkidMarks() {
+        val slipAbs = abs(physics.slipAngleDeg)
+        val pOnGround = !physics.isCrashing && !physics.isPlayerOnLoop && physics.airY < 0.14f
+        val rearIntensity = if (!pOnGround || physics.speedMs < 2.2f) 0f else {
+            val driftMark = if (slipAbs > 6.5f) ((slipAbs - 6.5f) / 14f).coerceIn(0f, 0.72f) else 0f
+            val brakeMark = if (physics.isBraking && physics.speedMs > 10f) 0.56f else 0f
+            val launchMark = if (physics.wheelspinIntensity > 0.18f) (physics.wheelspinIntensity * 0.62f).coerceIn(0f, 0.62f) else 0f
+            val oilMark = if (physics.oilSlipTimer > 0f) 0.66f else 0f
+            maxOf(driftMark, maxOf(brakeMark, maxOf(launchMark, oilMark)))
+        }
+        val frontIntensity = if (!pOnGround || physics.speedMs < 8f) 0f else {
+            val fBrake = if (physics.isBraking && physics.speedMs > 14f) 0.52f else 0f
+            val fDrift = if (slipAbs > 12f) ((slipAbs - 12f) / 18f).coerceIn(0f, 0.45f) else 0f
+            maxOf(fBrake, fDrift)
+        }
+        val pYawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
+        val pFwdX = sin(pYawRad); val pFwdZ = cos(pYawRad)
+        val pRightX = -cos(pYawRad); val pRightZ = sin(pYawRad)
+        val pHalfWb = physics.playerCarId.wheelBase * 0.5f
+        val pTrack = physics.playerCarId.trackHalfWidth
+        val pTireW = 0.125f
+        val pPos = physics.renderPosition
+        val pGy = physics.renderGroundY
+
+        for (w in 0..3) {
+            val intensity = if (w < 2) rearIntensity else frontIntensity
+            if (intensity <= 0.08f) {
+                playerSkidPrevValid[w] = false
+                continue
+            }
+            val zOff = if (w < 2) -pHalfWb else pHalfWb
+            val side = if (w % 2 == 0) -1f else 1f
+            val wx = pPos.x + pFwdX * zOff + pRightX * (side * pTrack)
+            val wz = pPos.z + pFwdZ * zOff + pRightZ * (side * pTrack)
+            if (playerSkidPrevValid[w]) {
+                val dx = wx - playerSkidPrevX[w]
+                val dz = wz - playerSkidPrevZ[w]
+                if (dx * dx + dz * dz >= 0.42f * 0.42f) {
+                    emitSkidSegment(playerSkidPrevX[w], playerSkidPrevY[w], playerSkidPrevZ[w], wx, pGy, wz, pTireW, intensity)
+                    playerSkidPrevX[w] = wx; playerSkidPrevY[w] = pGy; playerSkidPrevZ[w] = wz
+                }
+            } else {
+                playerSkidPrevX[w] = wx; playerSkidPrevY[w] = pGy; playerSkidPrevZ[w] = wz
+                playerSkidPrevValid[w] = true
+            }
+        }
+
+        // Nearby AI rivals leave rear skidmarks when drifting, braking hard, or spinning on oil
+        val maxRivals = minOf(physics.rivals.size, 4)
+        for (i in 0 until maxRivals) {
+            val r = physics.rivals[i]
+            val slotBase = i * 2
+            val dxP = r.position.x - pPos.x
+            val dzP = r.position.z - pPos.z
+            val near = dxP * dxP + dzP * dzP <= 95f * 95f
+            val rInt = if (!near || r.respawnTimer > 0f || r.isOnLoop || r.airY > 0.14f || r.speedMs < 8f) 0f else {
+                when {
+                    r.oilSlipTimer > 0f || r.spinTimer > 0f -> 0.58f
+                    r.isDrifting -> ((abs(r.slipAngleDeg) - 6f) / 16f).coerceIn(0.28f, 0.62f)
+                    r.isBraking && r.speedMs > 18f -> 0.42f
+                    else -> 0f
+                }
+            }
+            if (rInt <= 0.08f) {
+                rivalSkidPrevValid[slotBase] = false
+                rivalSkidPrevValid[slotBase + 1] = false
+                continue
+            }
+            val rYawRad = r.yawDeg * (PI.toFloat() / 180f)
+            val rFwdX = sin(rYawRad); val rFwdZ = cos(rYawRad)
+            val rRightX = -cos(rYawRad); val rRightZ = sin(rYawRad)
+            val rRearZ = -r.carId.wheelBase * 0.5f
+            val rTrack = r.carId.trackHalfWidth
+            for (s in 0..1) {
+                val sl = slotBase + s
+                val side = if (s == 0) -1f else 1f
+                val wx = r.position.x + rFwdX * rRearZ + rRightX * (side * rTrack)
+                val wz = r.position.z + rFwdZ * rRearZ + rRightZ * (side * rTrack)
+                if (rivalSkidPrevValid[sl]) {
+                    val dx = wx - rivalSkidPrevX[sl]
+                    val dz = wz - rivalSkidPrevZ[sl]
+                    if (dx * dx + dz * dz >= 0.55f * 0.55f) {
+                        emitSkidSegment(rivalSkidPrevX[sl], rivalSkidPrevY[sl], rivalSkidPrevZ[sl], wx, r.groundY, wz, 0.12f, rInt)
+                        rivalSkidPrevX[sl] = wx; rivalSkidPrevY[sl] = r.groundY; rivalSkidPrevZ[sl] = wz
+                    }
+                } else {
+                    rivalSkidPrevX[sl] = wx; rivalSkidPrevY[sl] = r.groundY; rivalSkidPrevZ[sl] = wz
+                    rivalSkidPrevValid[sl] = true
+                }
+            }
+        }
+
+        // Smooth 30-second lifetime fade-out (full richness 0..22s, gentle fade 22..30s)
+        if (!skidAnyActive) return
+        val fpv = MeshData.FLOATS_PER_VERTEX
+        var stillActive = false
+        for (i in 0 until MAX_SKID_SEGMENTS) {
+            if (!skidActive[i]) continue
+            val age = elapsedTime - skidSpawnTime[i]
+            val base = i * 6 * fpv
+            if (age >= SKID_LIFETIME_SEC || age < 0f) {
+                skidActive[i] = false
+                for (v in 0..5) {
+                    skidVerts[base + v * fpv + 9] = 0f
+                }
+                skidDirty = true
+            } else {
+                stillActive = true
+                if (age > SKID_FADE_START_SEC) {
+                    val fade = (1f - (age - SKID_FADE_START_SEC) / (SKID_LIFETIME_SEC - SKID_FADE_START_SEC)).coerceIn(0f, 1f)
+                    val a = skidBaseAlpha[i] * fade
+                    for (v in 0..5) {
+                        skidVerts[base + v * fpv + 9] = a
+                    }
+                    skidDirty = true
+                }
+            }
+        }
+        skidAnyActive = stillActive
+    }
+
+    private fun drawSkidMarks() {
+        val vbo = skidVboId
+        if (vbo == 0 || (!skidAnyActive && !skidDirty)) return
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
+        if (skidDirty) {
+            skidFloatBuf.position(0)
+            skidFloatBuf.put(skidVerts)
+            skidFloatBuf.position(0)
+            GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, skidVerts.size * 4, skidFloatBuf)
+            skidDirty = false
+        }
+        if (!skidAnyActive) {
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            return
+        }
+        Matrix.setIdentityM(modelMatrix, 0)
+        uploadMatrices(modelMatrix)
+        GLES20.glDepthMask(false)
+        GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
+        GLES20.glPolygonOffset(-2.0f, -2.0f)
+        val stride = MeshData.FLOATS_PER_VERTEX * 4
+        GLES20.glEnableVertexAttribArray(shader.aPosition)
+        GLES20.glVertexAttribPointer(shader.aPosition, 3, GLES20.GL_FLOAT, false, stride, 0)
+        GLES20.glEnableVertexAttribArray(shader.aNormal)
+        GLES20.glVertexAttribPointer(shader.aNormal, 3, GLES20.GL_FLOAT, false, stride, 3 * 4)
+        GLES20.glEnableVertexAttribArray(shader.aColor)
+        GLES20.glVertexAttribPointer(shader.aColor, 4, GLES20.GL_FLOAT, false, stride, 6 * 4)
+        GLES20.glEnableVertexAttribArray(shader.aMaterial)
+        GLES20.glVertexAttribPointer(shader.aMaterial, 4, GLES20.GL_FLOAT, false, stride, 10 * 4)
+        if (shader.aTrackUV >= 0) {
+            GLES20.glEnableVertexAttribArray(shader.aTrackUV)
+            GLES20.glVertexAttribPointer(shader.aTrackUV, 2, GLES20.GL_FLOAT, false, stride, 14 * 4)
+        }
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, MAX_SKID_SEGMENTS * 6)
+        if (shader.aTrackUV >= 0) GLES20.glDisableVertexAttribArray(shader.aTrackUV)
+        GLES20.glDisableVertexAttribArray(shader.aPosition)
+        GLES20.glDisableVertexAttribArray(shader.aNormal)
+        GLES20.glDisableVertexAttribArray(shader.aColor)
+        GLES20.glDisableVertexAttribArray(shader.aMaterial)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)
+        GLES20.glDepthMask(true)
+    }
+
     companion object {
         private const val CHUNK_LOAD_RADIUS_SQ = 340f * 340f
         private const val CHUNK_UNLOAD_RADIUS_SQ = 480f * 480f
+        private const val MAX_SKID_SEGMENTS = 900
+        private const val SKID_LIFETIME_SEC = 30.0f
+        private const val SKID_FADE_START_SEC = 22.0f
         private const val GL_KEEP_VAL = GLES20.GL_KEEP
         const val MIRROR_LEFT_FRAC = 0.340f
         const val MIRROR_WIDTH_FRAC = 0.320f

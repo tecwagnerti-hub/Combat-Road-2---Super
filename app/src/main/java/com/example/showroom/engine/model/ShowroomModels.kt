@@ -44,7 +44,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.GT_WING,
         defaultRim = RimStyle.SPLIT_FIVE,
         wheelBase = 2.71f,
-        trackHalfWidth = 0.98f,
+        trackHalfWidth = 0.93f,
         wheelRadius = 0.36f
     ),
     AVENTADOR_SVJ(
@@ -64,7 +64,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.GT_WING,
         defaultRim = RimStyle.DEEP_MESH,
         wheelBase = 2.70f,
-        trackHalfWidth = 1.01f,
+        trackHalfWidth = 0.965f,
         wheelRadius = 0.368f
     ),
     VULCAN_GT3(
@@ -84,7 +84,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.GT_WING,
         defaultRim = RimStyle.SPLIT_FIVE,
         wheelBase = 2.74f,
-        trackHalfWidth = 0.96f,
+        trackHalfWidth = 0.93f,
         wheelRadius = 0.36f
     ),
     MONZA_RS(
@@ -104,7 +104,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.DUCKTAIL,
         defaultRim = RimStyle.TURBOFAN,
         wheelBase = 2.70f,
-        trackHalfWidth = 0.99f,
+        trackHalfWidth = 0.955f,
         wheelRadius = 0.365f
     ),
     TITAN_V8(
@@ -124,7 +124,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.CLEAN_LIP,
         defaultRim = RimStyle.DEEP_MESH,
         wheelBase = 2.82f,
-        trackHalfWidth = 0.95f,
+        trackHalfWidth = 0.92f,
         wheelRadius = 0.37f
     ),
     FERATTI_488_GTX(
@@ -144,7 +144,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.CLEAN_LIP,
         defaultRim = RimStyle.SPLIT_FIVE,
         wheelBase = 2.65f,
-        trackHalfWidth = 0.99f,
+        trackHalfWidth = 0.94f,
         wheelRadius = 0.356f
     ),
     PORSCHA_911_RS(
@@ -164,7 +164,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.GT_WING,
         defaultRim = RimStyle.SPLIT_FIVE,
         wheelBase = 2.46f,
-        trackHalfWidth = 0.97f,
+        trackHalfWidth = 0.915f,
         wheelRadius = 0.356f
     ),
     JAGUARD_FTYPE_R(
@@ -184,7 +184,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.DUCKTAIL,
         defaultRim = RimStyle.SPLIT_FIVE,
         wheelBase = 2.62f,
-        trackHalfWidth = 0.96f,
+        trackHalfWidth = 0.905f,
         wheelRadius = 0.358f
     ),
     FERATTI_250_GTR(
@@ -204,7 +204,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.CLEAN_LIP,
         defaultRim = RimStyle.DEEP_MESH,
         wheelBase = 2.42f,
-        trackHalfWidth = 0.87f,
+        trackHalfWidth = 0.825f,
         wheelRadius = 0.345f
     ),
     MERCEDEZ_300_SLX(
@@ -224,7 +224,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.CLEAN_LIP,
         defaultRim = RimStyle.DEEP_MESH,
         wheelBase = 2.44f,
-        trackHalfWidth = 0.88f,
+        trackHalfWidth = 0.83f,
         wheelRadius = 0.348f
     ),
     BMV_507_ROADSTER(
@@ -244,7 +244,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.CLEAN_LIP,
         defaultRim = RimStyle.DEEP_MESH,
         wheelBase = 2.48f,
-        trackHalfWidth = 0.88f,
+        trackHalfWidth = 0.83f,
         wheelRadius = 0.345f
     ),
     KORSEN_V10_LM(
@@ -264,7 +264,7 @@ enum class ShowroomCarId(
         defaultSpoiler = SpoilerStyle.GT_WING,
         defaultRim = RimStyle.TURBOFAN,
         wheelBase = 2.72f,
-        trackHalfWidth = 1.00f,
+        trackHalfWidth = 0.935f,
         wheelRadius = 0.362f
     )
 }

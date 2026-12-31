@@ -130,12 +130,12 @@ class CombatEffects3D(playerPaintHex: Long) {
                 if (!h.active || h.kind != HazardKind.OIL_SLICK) continue
                 if (!isWithinRange(h.position, camPos, 240f)) continue
                 val dryFrac = (h.lifeTimer / h.maxLife).coerceIn(0f, 1f)
-                val sc = 2.65f * (0.48f + 0.60f * sqrt(dryFrac))
-                setVfxParams(shader, 1f - dryFrac, (h.id * 0.37f) % 10f, 0.92f * dryFrac.coerceIn(0.25f, 1f), 0f)
+                val sc = 3.75f * (0.56f + 0.56f * sqrt(dryFrac))
+                setVfxParams(shader, 1f - dryFrac, (h.id * 0.37f) % 10f, 0.98f * dryFrac.coerceIn(0.42f, 1f), 0f)
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.055f, h.position.z)
+                Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.082f, h.position.z)
                 Matrix.rotateM(modelMatrix, 0, (h.id * 53f) % 360f, 0f, 1f, 0f)
-                Matrix.scaleM(modelMatrix, 0, sc, 1f, sc * 1.18f)
+                Matrix.scaleM(modelMatrix, 0, sc, 1f, sc * 1.24f)
                 upload(shader, vpMatrix)
                 gndQuad.draw(shader)
             }

@@ -76,6 +76,8 @@ data class AiRivalState(
     var omegaRad: Float = 0f,
     var steerSmoothed: Float = 0f,
     var isBraking: Boolean = false,
+    var isDrifting: Boolean = false,
+    var slipAngleDeg: Float = 0f,
     var wobbleTimer: Float = 0f,
     var wobblePhase: Float = 0f,
     var mistakeCooldown: Float = 4.5f,
@@ -315,6 +317,7 @@ class RacePhysicsEngine(
     var velZ: Float = 0f
         private set
     var slipAngleDeg: Float = 0f
+    var wheelspinIntensity: Float = 0f
         private set
     var driftFactor: Float = 0f
         private set
@@ -1101,33 +1104,35 @@ class RacePhysicsEngine(
             driftDir != 0f &&
             sign(rawSteer) != driftDir
 
-        // Snappy arcade-sim handbrake drift engagement (~0.15s build-up: instant effortless slide!)
+        // Responsive, rewarding drift: quick initiation, silky throttle-feathered hold, progressive grip recovery
         if (canDrift && handbrakeHeld && absSteer > 0.06f) {
             if (driftFactor < 0.18f && steerSign != 0f) {
                 driftDir = steerSign
             } else if (abs(vRight) < vFwd * 0.12f && steerSign != 0f && steerSign != driftDir && absSteer > 0.28f) {
                 driftDir = steerSign
             }
-            driftHoldTimer = 0.36f
-            val speedScale = (vFwd / 40f).coerceIn(0.85f, 1.25f)
-            driftFactor = (driftFactor + dt * (6.2f * speedScale)).coerceAtMost(1f)
+            driftHoldTimer = 0.52f
+            val speedScale = (vFwd / 38f).coerceIn(0.88f, 1.30f)
+            driftFactor = (driftFactor + dt * (6.4f * speedScale)).coerceAtMost(1f)
         } else if (canDrift && handbrakeHeld && driftFactor > 0.05f) {
-            driftHoldTimer = 0.30f
-            driftFactor = (driftFactor + dt * 2.8f).coerceAtMost(1f)
-        } else if (canDrift && !steeringOpposite && throttleInput > 0.35f && absSteer > 0.15f && driftFactor > 0.22f && driftHoldTimer > 0f) {
-            driftHoldTimer -= dt
-            driftFactor = (driftFactor - dt * 0.52f).coerceAtLeast(0f)
+            driftHoldTimer = 0.42f
+            driftFactor = (driftFactor + dt * 3.0f).coerceAtMost(1f)
+        } else if (canDrift && !steeringOpposite && throttleInput > 0.22f && absSteer > 0.10f && driftFactor > 0.20f && driftHoldTimer > 0f) {
+            // Feathering analog throttle smoothly sustains the drift arc around sweeping bends!
+            driftHoldTimer -= dt * (1.0f - (throttleInput * 0.42f))
+            val sustainTarget = (0.42f + throttleInput * 0.42f).coerceIn(0.42f, 0.84f)
+            driftFactor += (sustainTarget - driftFactor) * (dt * 1.6f).coerceAtMost(1f)
         } else {
-            // Releasing handbrake or counter-steering IMMEDIATELY & smoothly straightens the car!
-            val wasDrifting = driftFactor > 0.45f
+            // Progressive grip recovery without harsh snap-back when exiting or counter-steering
+            val wasDrifting = driftFactor > 0.40f
             val recoverRate = when {
-                steeringOpposite -> 5.8f
-                absSteer < 0.12f -> 4.6f
-                else -> 3.4f
+                steeringOpposite -> 4.2f
+                absSteer < 0.12f -> 3.6f
+                else -> 2.7f
             }
             driftFactor = (driftFactor - dt * recoverRate).coerceAtLeast(0f)
-            if (wasDrifting && driftFactor < 0.14f && throttleInput > 0.45f && vFwd > 20f) {
-                exitBoostTimer = 0.45f
+            if (wasDrifting && driftFactor < 0.16f && throttleInput > 0.40f && vFwd > 18f) {
+                exitBoostTimer = 0.52f
             }
             if (driftFactor < 0.04f) driftDir = 0f
         }
@@ -1190,9 +1195,17 @@ class RacePhysicsEngine(
         val driftExitAccel = if (exitBoostTimer > 0f) 2.2f else 0f
 
         var aFwd = gravFwdAccel
+        var rawWheelspin = 0f
         if (throttleInput > 0.01f) {
             if (vFwd >= -0.8f) {
-                val limitedDriveN = minOf(wheelDriveForceN * throttleInput, maxTractionForceN) * shiftScale * oilLowSpeedStruggle
+                val requestedDriveN = wheelDriveForceN * throttleInput
+                val limitedDriveN = minOf(requestedDriveN, maxTractionForceN) * shiftScale * oilLowSpeedStruggle
+                if (requestedDriveN > maxTractionForceN * 0.96f && vFwd < 28f && !isFinished) {
+                    rawWheelspin = ((requestedDriveN / maxTractionForceN.coerceAtLeast(1f)) - 0.92f).coerceIn(0f, 1f)
+                } else if (currentGearIndex == 0 && throttleInput > 0.78f && vFwd in 0.6f..22f && !isFinished) {
+                    rawWheelspin = ((throttleInput - 0.72f) / 0.28f).coerceIn(0f, 0.75f)
+                }
+                if (onOil && throttleInput > 0.2f) rawWheelspin = maxOf(rawWheelspin, 0.85f)
                 // Smooth governor fade only right at aerodynamic/gearbox limiter
                 val revLimiter = (1f - ((vFwd / (maxSpeedMs * (if (nitroActive) 1.12f else 1.03f))).coerceIn(0f, 1.05f) - 0.96f).coerceAtLeast(0f) / 0.08f).coerceIn(0f, 1f)
                 aFwd += (limitedDriveN / massKg) * revLimiter + (nitroForceN / massKg) + driftExitAccel
@@ -1202,6 +1215,7 @@ class RacePhysicsEngine(
         } else if (nitroActive && vFwd >= -0.5f) {
             aFwd += nitroForceN / massKg
         }
+        wheelspinIntensity += (rawWheelspin - wheelspinIntensity) * (dt * 12f).coerceAtMost(1f)
 
         if (brakeInput > 0.01f) {
             if (vFwd > 1.2f) {
@@ -1310,19 +1324,19 @@ class RacePhysicsEngine(
             impactActive -> (5.2f + (1f - impactSlideSeverity) * 4.5f).coerceIn(5.0f, 10.0f)
             isOffTrack -> 6.8f
             handbrakeHeld && driftFactor > 0.05f -> {
-                1.95f + (1f - driftFactor) * 4.2f
+                1.75f + (1f - driftFactor) * 3.8f
             }
             driftFactor > 0.08f -> {
-                if (steeringOpposite) 8.5f else 3.8f
+                if (steeringOpposite) 6.2f else (3.2f - throttleInput * 0.9f).coerceAtLeast(2.1f)
             }
-            else -> 22.0f
+            else -> 21.0f
         }
-        vRight *= exp(-dt * lateralDamp).toFloat()
+        vRight *= exp(-dt * lateralDamp)
         // Generous slip ceiling for effortless sweeping drifts, restrained during light car bumps!
         val maxAllowedSlipSpeed = abs(vFwd) * (when {
             onOil -> 0.85f
             impactActive -> (0.28f + impactSlideSeverity * 0.30f).coerceAtMost(0.58f)
-            driftFactor > 0.06f -> (0.68f * driftFactor + 0.12f).coerceAtMost(0.76f)
+            driftFactor > 0.06f -> (0.72f * driftFactor + 0.12f).coerceAtMost(0.80f)
             else -> 0.08f
         }) + 0.30f
         vRight = vRight.coerceIn(-maxAllowedSlipSpeed, maxAllowedSlipSpeed)

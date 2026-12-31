@@ -147,7 +147,7 @@ class RaceAiController(
             } else if (k < 0.0012f) {
                 maxStraightSpeed
             } else {
-                sqrt((aLatMax * 0.86f) / k).coerceIn(16f, maxStraightSpeed)
+                sqrt((aLatMax * 0.82f) / k).coerceIn(13.5f, maxStraightSpeed)
             }
             val reachable = sqrt(cornerSpeed * cornerSpeed + 2f * effectiveBrake * distAccum)
             if (reachable < bestAllowed) bestAllowed = reachable
@@ -221,8 +221,9 @@ class RaceAiController(
             val carTopSpeedMs = (car.topSpeedKmh / 3.6f) * effectivePace * skillPaceScale
             val powerToWeight = (car.horsepower.toFloat() / car.weightKg.toFloat()).coerceIn(0.11f, 0.65f)
             val carAccelMs2 = (7.8f + powerToWeight * 24.5f) * aiDifficulty.accelUsage.coerceAtMost(1.04f) * (0.95f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
-            val carBrakeMs2 = (12.2f + car.gripScore * 6.8f) * aiDifficulty.brakePrecision.coerceAtMost(1.02f) * brakeAgg
-            val carLatMax = (18.5f + car.gripScore * 16.5f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.06f)
+            val carBrakeMs2 = (11.6f + car.gripScore * 6.2f) * aiDifficulty.brakePrecision.coerceAtMost(1.02f) * brakeAgg
+            // Realistic GT/supercar lateral grip (~1.5–1.9G) so bots cannot snap-corner at absurd speeds!
+            val carLatMax = (11.8f + car.gripScore * 6.8f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.04f)
 
             if (rival.respawnTimer > 0f) {
                 rival.respawnTimer = (rival.respawnTimer - dt).coerceAtLeast(0f)
@@ -582,15 +583,17 @@ class RaceAiController(
             val cte = rival.lateralOffset - rival.plannedLane
             val stanleyRad = -atan2(cte * 1.15f, speedNow + 16f)
 
-            val kBlend = kappa[idx] * 0.52f + kappa[lookIdx] * 0.48f
-            val maxYawRate = (2.45f / (1f + speedNow * 0.020f)).coerceIn(0.80f, 2.30f)
+            val kBlend = kappa[idx] * 0.56f + kappa[lookIdx] * 0.44f
+            // Physical lateral-G yaw-rate limit: high speed MUST take wider arcs, NEVER impossible snap turns!
+            val physMaxOmega = (carLatMax * 1.06f / speedNow.coerceAtLeast(9.0f)).coerceIn(0.24f, 1.85f)
+            val maxYawRate = if (rival.wobbleTimer > 0f) maxOf(physMaxOmega, 1.15f) else physMaxOmega
             val ffOmega = -kBlend * speedNow
             val wobbleOmega = if (rival.wobbleTimer > 0f) sin(rival.wobblePhase) * 0.85f else 0f
-            val fbOmega = (aimErrRad * 2.45f + stanleyRad * 1.90f) * (1.12f + (speedNow / 46f).coerceIn(0f, 0.52f))
+            val fbOmega = (aimErrRad * 2.15f + stanleyRad * 1.55f) * (1.02f + (speedNow / 68f).coerceIn(0f, 0.28f))
             val targetOmega = (ffOmega + fbOmega + wobbleOmega).coerceIn(-maxYawRate, maxYawRate)
 
             val rawSteerVisual = (targetOmega / maxYawRate.coerceAtLeast(0.2f)).coerceIn(-1f, 1f)
-            rival.steerSmoothed += (rawSteerVisual - rival.steerSmoothed) * (1f - exp(-dt * 11.5).toFloat())
+            rival.steerSmoothed += (rawSteerVisual - rival.steerSmoothed) * (1f - exp(-dt * 10.5).toFloat())
 
             // 6. Independent per-pilot nitro usage!
             // - FACIL: rarely uses nitro when player is trailing
@@ -670,27 +673,38 @@ class RaceAiController(
             if (isRaceStarted && fwdSpeed < 4.5f && accelCmd > 0.2f) fwdSpeed += (6.5f * accelCmd) * dt
             fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed * 1.04f, 25f))
 
-            // Controlled hairpin braking & drift for tight bends (Shanghai, Catalunya, Monaco)
-            val inHairpinDrift = abs(kBlend) > 0.0068f && speedNow > 20f &&
-                (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL || driftStyle > 0.48f)
+            // Genuine power-oversteer drifting when entering medium/tight bends hot!
+            val latAccelDemand = abs(kBlend) * speedNow * speedNow
+            val driftThreshold = carLatMax * (0.68f - driftStyle * 0.16f)
+            val inCornerDrift = abs(kBlend) > 0.0044f && speedNow > 18f && latAccelDemand > driftThreshold && rival.oilSlipTimer <= 0f
             val latGrip = when {
-                rival.oilSlipTimer > 0f -> 1.8f
-                rival.wobbleTimer > 0f -> (2.2f + (1f - (rival.wobbleTimer / 1.2f).coerceIn(0f, 1f)) * 2.6f)
-                inHairpinDrift -> (5.2f + (1f - driftStyle) * 3.8f)
-                abs(kBlend) > 0.009f && speedNow > 28f -> 9.0f + car.gripScore * 3.0f
-                else -> 16.5f + car.gripScore * 3.2f
+                rival.oilSlipTimer > 0f -> 1.55f
+                rival.wobbleTimer > 0f -> (2.0f + (1f - (rival.wobbleTimer / 1.2f).coerceIn(0f, 1f)) * 2.4f)
+                inCornerDrift -> (2.8f + (1f - driftStyle) * 1.7f)
+                abs(kBlend) > 0.0075f && speedNow > 24f -> 6.8f + car.gripScore * 2.6f
+                else -> 12.8f + car.gripScore * 3.0f
+            }
+            // Gently kick rear outward during committed corner drift so slip angle & lateral slide look authentic!
+            if (inCornerDrift && fwdSpeed > 15f) {
+                val slipKick = -sign(kBlend) * ((latAccelDemand - driftThreshold) / carLatMax).coerceIn(0f, 0.85f) * (4.2f + driftStyle * 3.4f)
+                latSpeed += slipKick * dt
+                // Slight natural drift speed scrub
+                fwdSpeed = (fwdSpeed - abs(latSpeed) * 0.14f * dt).coerceAtLeast(10f)
             }
             latSpeed *= exp(-dt * latGrip).toFloat()
 
             // When recently hit sideways (wobbleTimer > 0), soften AI steering snap so impact torque genuinely spins the car!
-            val yawBlendRate = if (rival.wobbleTimer > 0f) {
-                (2.4 + (1.0 - (rival.wobbleTimer / 1.2).coerceIn(0.0, 1.0)) * 4.2)
-            } else {
-                11.5
+            val yawBlendRate = when {
+                rival.wobbleTimer > 0f -> (2.4 + (1.0 - (rival.wobbleTimer / 1.2).coerceIn(0.0, 1.0)) * 4.2)
+                inCornerDrift -> 7.8
+                else -> 9.5
             }
             rival.omegaRad += (targetOmega - rival.omegaRad) * (1f - exp(-dt * yawBlendRate).toFloat())
-            val driftYawLead = if (inHairpinDrift) -sign(kBlend) * driftStyle * 0.28f else 0f
-            rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg - (rival.omegaRad + driftYawLead) * dt * RAD_TO_DEG)
+            // Cap actual heading rotation strictly to physical yaw limit outside collisions
+            if (rival.wobbleTimer <= 0f && rival.oilSlipTimer <= 0f) {
+                rival.omegaRad = rival.omegaRad.coerceIn(-physMaxOmega, physMaxOmega)
+            }
+            rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg - rival.omegaRad * dt * RAD_TO_DEG)
 
             val newYawRad = rival.headingYawDeg * DEG_TO_RAD
             val nfX = sin(newYawRad)
@@ -700,6 +714,11 @@ class RaceAiController(
             rival.velX = nfX * fwdSpeed + nrX * latSpeed
             rival.velZ = nfZ * fwdSpeed + nrZ * latSpeed
             rival.speedMs = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
+
+            rival.slipAngleDeg = if (rival.speedMs > 10f) {
+                (atan2(latSpeed, fwdSpeed.coerceAtLeast(1f)) * RAD_TO_DEG).coerceIn(-34f, 34f)
+            } else 0f
+            rival.isDrifting = abs(rival.slipAngleDeg) > 8.5f && rival.speedMs > 16f && rival.oilSlipTimer <= 0f
 
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
@@ -777,7 +796,9 @@ class RaceAiController(
             rival.pitchDeg += (rival.roadPitchDeg + bodyPitch + rival.flipPitchDeg - rival.pitchDeg) * suspDamp
             rival.rollDeg += (rival.roadBankDeg + bodyRoll + rival.flipRollDeg - rival.rollDeg) * suspDamp
 
-            val targetSteerDeg = (-rival.steerSmoothed * 24f).coerceIn(-24f, 24f)
+            // Counter-steer front wheels visually against the rear slide during AI drifts!
+            val counterSteer = if (rival.isDrifting) (rival.slipAngleDeg * 0.92f) else 0f
+            val targetSteerDeg = (-rival.steerSmoothed * 22f + counterSteer).coerceIn(-28f, 28f)
             rival.steerVisualDeg += (targetSteerDeg - rival.steerVisualDeg) * suspDamp
             val circ = (2.0 * PI * car.wheelRadius).toFloat()
             rival.wheelSpinDeg = (rival.wheelSpinDeg + (fwdSpeed / circ) * 360f * dt) % 360f

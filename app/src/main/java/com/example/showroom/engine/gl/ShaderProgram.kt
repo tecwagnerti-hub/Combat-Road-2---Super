@@ -371,31 +371,39 @@ class ShaderProgram {
                 return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(max(1.0 - cosTheta, 0.0001), 5.0);
             }
 
-            // --- Clean studio & sky environment reflection (matches original sleek GRID 2 showroom) ---
+            // --- High-contrast sky, horizon & studio environment reflection (fast single lookup for 60 FPS) ---
             vec3 sampleSkyAndLightsEnv(vec3 R, float rough, float roadMode) {
-                float ry = R.y;
-                float horizonMask = smoothstep(0.24, -0.02, abs(ry - 0.03));
+                vec3 Rn = normalize(R);
+                float ry = Rn.y;
+                float horizonMask = smoothstep(0.26, -0.02, abs(ry - 0.02));
 
-                vec3 zenithCol = mix(uFillColor.rgb * 0.45, vec3(0.10, 0.14, 0.24), 0.55);
-                vec3 horizonCol = mix(uRimColor.rgb * 1.10, uKeyColor.rgb * 0.90, 0.46);
-                vec3 groundCol = vec3(0.045, 0.050, 0.068);
+                vec3 zenithCol = mix(uFillColor.rgb * 0.56, vec3(0.11, 0.20, 0.38), 0.62);
+                vec3 horizonCol = mix(uRimColor.rgb * 1.24, uKeyColor.rgb * 1.05, 0.50);
+                vec3 lowerSkyCol = mix(vec3(0.16, 0.18, 0.24), horizonCol * 0.52, 0.45);
+                vec3 groundCol = vec3(0.038, 0.044, 0.060);
 
-                vec3 sky = mix(groundCol, horizonCol, smoothstep(-0.10, 0.04, ry));
-                sky = mix(sky, zenithCol, smoothstep(0.03, 0.48, ry));
+                vec3 sky = mix(groundCol, lowerSkyCol, smoothstep(-0.22, -0.02, ry));
+                sky = mix(sky, horizonCol, smoothstep(-0.04, 0.05, ry));
+                sky = mix(sky, zenithCol, smoothstep(0.04, 0.44, ry));
 
-                vec3 sunDir = normalize(vec3(0.38, 0.24, 0.89));
-                float sunDot = max(dot(normalize(R), sunDir), 0.0001);
-                float sunTight = mix(120.0, 16.0, rough);
-                float sunGlow = pow(sunDot, sunTight) * (1.18 - rough * 0.72) + pow(sunDot, 12.0) * 0.30;
-                sky += mix(uRimColor.rgb, uKeyColor.rgb, 0.55) * sunGlow * (0.60 + 0.50 * horizonMask);
+                // Subtle rolling cloud/building silhouette band right along car doors for crisp realism!
+                float bandWave = 0.5 + 0.5 * sin(Rn.x * 5.2 + Rn.z * 3.1);
+                float bandMask = smoothstep(0.01, 0.10, ry) * (1.0 - smoothstep(0.11, 0.24, ry));
+                sky = mix(sky, zenithCol * 0.62, bandMask * bandWave * 0.34 * (1.0 - roadMode));
 
-                // Overhead studio LED light-bars (clean reflections on garage paint & metals)
-                float stripLeft = smoothstep(0.91, 0.992, 1.0 - abs(R.x + 0.38)) * smoothstep(0.14, 0.65, ry);
-                float stripRight = smoothstep(0.91, 0.992, 1.0 - abs(R.x - 0.38)) * smoothstep(0.14, 0.65, ry);
-                float stripCross = smoothstep(0.92, 0.99, 1.0 - abs(R.z)) * smoothstep(0.35, 0.78, ry);
-                float studioMask = clamp((stripLeft + stripRight) * 0.90 + stripCross * 0.45, 0.0, 1.0);
-                float stripBlur = mix(1.0, 0.16, rough);
-                sky = mix(sky, mix(uKeyColor.rgb, vec3(1.0), 0.58) * 1.4, studioMask * stripBlur * (1.0 - roadMode));
+                vec3 sunDir = normalize(vec3(0.38, 0.26, 0.89));
+                float sunDot = max(dot(Rn, sunDir), 0.0001);
+                float sunTight = mix(160.0, 18.0, rough);
+                float sunGlow = pow(sunDot, sunTight) * (1.38 - rough * 0.78) + pow(sunDot, 10.0) * 0.34;
+                sky += mix(uRimColor.rgb, vec3(1.0, 0.96, 0.88), 0.48) * sunGlow * (0.64 + 0.56 * horizonMask);
+
+                // Overhead studio LED light-bars (crisp mirror ribbons across car paint & glass)
+                float stripLeft = smoothstep(0.90, 0.992, 1.0 - abs(Rn.x + 0.38)) * smoothstep(0.12, 0.64, ry);
+                float stripRight = smoothstep(0.90, 0.992, 1.0 - abs(Rn.x - 0.38)) * smoothstep(0.12, 0.64, ry);
+                float stripCross = smoothstep(0.91, 0.99, 1.0 - abs(Rn.z)) * smoothstep(0.30, 0.76, ry);
+                float studioMask = clamp((stripLeft + stripRight) * 0.95 + stripCross * 0.52, 0.0, 1.0);
+                float stripBlur = mix(1.0, 0.18, rough);
+                sky = mix(sky, mix(uKeyColor.rgb, vec3(1.0), 0.64) * 1.52, studioMask * stripBlur * (1.0 - roadMode));
 
                 return sky;
             }
@@ -695,24 +703,31 @@ class ShaderProgram {
                 // Mode 8: Ground Quad — Organic Iridescent Oil Slick (extra < 0.5) OR Soft Neon Light Spill (extra >= 0.5)
                 if (mode < 8.5) {
                     if (extra < 0.5) {
-                        // Organic domain-warped petroleum puddle melting smoothly into asphalt
-                        float n1 = fbm3(uv * 2.2 + vec2(seed * 5.7, seed * 2.3));
-                        float n2 = fbm3(uv * 4.4 - vec2(seed * 3.1, -seed * 4.9));
-                        float blob = r + (n1 - 0.5) * 0.44 + (n2 - 0.5) * 0.16;
-                        float mask = smoothstep(0.86, 0.52, blob);
+                        // Organic domain-warped glossy petroleum slick with vivid thin-film rainbow sheen
+                        float n1 = fbm3(uv * 2.1 + vec2(seed * 5.7, seed * 2.3));
+                        float n2 = fbm3(uv * 4.2 - vec2(seed * 3.1, -seed * 4.9));
+                        float blob = r + (n1 - 0.5) * 0.38 + (n2 - 0.5) * 0.14;
+                        float mask = smoothstep(0.90, 0.58, blob);
                         if (mask < 0.01) discard;
-                        // Subtle thin-film rainbow iridescent oil sheen reacting to view angle
+                        // Strong iridescent thin-film petroleum sheen + crisp wet specular glint
                         vec3 Vg = normalize(uCameraPos - vWorldPos);
-                        float film = n2 * 6.2831 + dot(Vg, vec3(0.0, 1.0, 0.0)) * 5.5 + uv.x * 2.5;
+                        float film = n2 * 7.8 + dot(Vg, vec3(0.0, 1.0, 0.0)) * 6.5 + uv.x * 3.4 - uv.y * 2.2;
                         vec3 rainbow = vec3(
                             0.5 + 0.5 * sin(film),
                             0.5 + 0.5 * sin(film + 2.094),
                             0.5 + 0.5 * sin(film + 4.188)
                         );
-                        float fres = pow(max(1.0 - max(Vg.y, 0.0), 0.0001), 2.2);
-                        vec3 oilCol = mix(vec3(0.018, 0.020, 0.024), rainbow * 0.36 + vec3(0.06, 0.08, 0.10), fres * 0.72 + n2 * 0.24);
-                        float alpha = mask * (0.78 + 0.20 * smoothstep(0.55, 0.15, blob)) * intensity;
-                        return vec4(oilCol, clamp(alpha, 0.0, 0.94));
+                        float ndvOil = max(Vg.y, 0.02);
+                        float fres = pow(max(1.0 - ndvOil, 0.0001), 1.8);
+                        float wetRim = smoothstep(0.88, 0.62, blob) * (1.0 - smoothstep(0.56, 0.34, blob));
+                        // Glossy sky/sun reflection pool right on the thick oil surface
+                        vec3 H_oil = normalize(normalize(vec3(0.42, 0.65, 0.62)) + Vg);
+                        float specGlint = pow(max(H_oil.y, 0.0001), 28.0) * 0.85;
+                        vec3 tarCore = vec3(0.010, 0.012, 0.016);
+                        vec3 sheenCol = rainbow * (0.48 + 0.42 * wetRim) + vec3(0.18, 0.24, 0.32) * (0.35 + specGlint);
+                        vec3 oilCol = mix(tarCore, sheenCol, clamp(fres * 0.78 + n2 * 0.34 + wetRim * 0.45, 0.0, 0.92)) + vec3(specGlint * 0.36);
+                        float alpha = mask * (0.86 + 0.14 * smoothstep(0.58, 0.16, blob)) * intensity;
+                        return vec4(oilCol, clamp(alpha, 0.0, 0.96));
                     } else {
                         // Soft Gaussian neon light reflection pool on asphalt beneath pickups/mines/bolts
                         float pool = exp(-r * r * 3.8) * (1.0 - smoothstep(0.82, 1.0, r));
@@ -796,23 +811,27 @@ class ShaderProgram {
                     float distFadeDetail = 1.0 - smoothstep(32.0, 125.0, distToCam);
                     float distFadeMicro = 1.0 - smoothstep(14.0, 52.0, distToCam);
 
-                    // Broad tonal tarmac variation + distance-gated mineral aggregate grit (fast on mobile GPUs!)
+                    // Broad tonal tarmac variation + irregular asphalt repair patches + distance-gated grit
                     float macroPatch = valueNoise2D(vec2(uv.x * 0.065, uv.y * 0.024) + vec2(2.4, -1.7));
                     float medGrain = distFadeDetail > 0.02
-                        ? valueNoise2D(vec2(uv.x * 0.90, uv.y * 0.45) + vec2(9.1, 4.3))
+                        ? valueNoise2D(vec2(uv.x * 0.95, uv.y * 0.48) + vec2(9.1, 4.3))
                         : 0.5;
-                    float aggregateTone = (macroPatch - 0.5) * 0.030 + (medGrain - 0.5) * 0.024 * distFadeDetail;
+                    float patchNoise = distFadeDetail > 0.04
+                        ? valueNoise2D(vec2(uv.x * 0.16, uv.y * 0.055) + vec2(-6.3, 12.1))
+                        : 0.5;
+                    float repairPatch = smoothstep(0.68, 0.72, patchNoise) * distFadeDetail;
+                    float aggregateTone = (macroPatch - 0.5) * 0.036 + (medGrain - 0.5) * 0.028 * distFadeDetail - repairPatch * 0.026;
 
                     // Dual tire-track rubberized racing line + weathered outer shoulders
                     float txL = (uv.x + 2.95) * 0.42;
                     float txR = (uv.x - 2.95) * 0.42;
                     float tireGroove = clamp(exp(-txL * txL) + exp(-txR * txR), 0.0, 1.0);
                     float edgeShade = smoothstep(5.4, 11.4, abs(uv.x));
-                    float grooveTone = -tireGroove * 0.036 + edgeShade * 0.020;
+                    float grooveTone = -tireGroove * 0.042 + edgeShade * 0.024;
 
                     // Subtle expansion joints every ~18m for convincing speed parallax
                     float slabPhase = fract(uv.y * 0.055);
-                    float slabJoint = (1.0 - smoothstep(0.0, 0.040, min(slabPhase, 1.0 - slabPhase))) * -0.015;
+                    float slabJoint = (1.0 - smoothstep(0.0, 0.040, min(slabPhase, 1.0 - slabPhase))) * -0.018;
 
                     // Only sample puddle noise when track is actually damp/wet!
                     float puddleMask = 0.0;
@@ -821,20 +840,30 @@ class ShaderProgram {
                         puddleMask = smoothstep(0.46, 0.78, puddleNoise + tireGroove * 0.16) * roadWet;
                     }
 
+                    // Lightweight analytic micro-bump normal perturbation when close to camera (2 taps, zero texture!)
                     vec3 N = Ngeom;
+                    if (distFadeMicro > 0.05 && puddleMask < 0.75) {
+                        float nxG = valueNoise2D(vec2(uv.x * 1.95 + 0.14, uv.y * 1.05) + vec2(9.1, 4.3));
+                        float nzG = valueNoise2D(vec2(uv.x * 1.95, uv.y * 1.05 + 0.14) + vec2(9.1, 4.3));
+                        float bumpStrength = 0.095 * distFadeMicro * (1.0 - puddleMask * 0.85);
+                        N = normalize(N + vec3((nxG - medGrain) * bumpStrength, 0.0, (nzG - medGrain) * bumpStrength));
+                    }
 
-                    // Clean rich asphalt base (darkens authentically where rubberized or damp)
-                    vec3 asphaltBase = max(baseColor * vec3(1.04, 1.06, 1.12), vec3(0.090, 0.098, 0.118));
+                    // Clean rich asphalt base (darkens authentically where rubberized, patched or damp)
+                    vec3 asphaltBase = max(baseColor * vec3(1.04, 1.06, 1.12), vec3(0.088, 0.096, 0.116));
                     asphaltBase *= (1.0 - roadWet * 0.24 - puddleMask * 0.16);
                     vec3 asphaltCol = clamp(
                         asphaltBase + vec3(aggregateTone + grooveTone + slabJoint * distFadeDetail),
-                        vec3(0.042, 0.048, 0.060),
+                        vec3(0.032, 0.036, 0.048),
                         vec3(0.32, 0.34, 0.38)
                     );
 
-                    // Physically grounded roughness: matte aggregate outside, satin rubber line, mirror puddles when wet
-                    float dryRough = clamp(0.76 - tireGroove * 0.26 + (medGrain - 0.5) * 0.10 * distFadeDetail, 0.38, 0.90);
-                    float roadRough = mix(dryRough, mix(0.28, 0.12, puddleMask), roadWet);
+                    // Physically grounded roughness: matte aggregate, smooth repair tar, satin rubber line & glossy puddles
+                    float dryRough = clamp(
+                        0.76 - tireGroove * 0.28 - repairPatch * 0.12 + (medGrain - 0.5) * 0.12 * distFadeDetail,
+                        0.26, 0.90
+                    );
+                    float roadRough = mix(dryRough, mix(0.26, 0.10, puddleMask), roadWet);
 
                     vec3 Lsun = normalize(vec3(0.46, 0.62, 0.63));
                     vec3 Llow = normalize(vec3(0.32, 0.18, 0.93));
@@ -849,7 +878,7 @@ class ShaderProgram {
                     vec3 specSun = vec3(0.0);
                     vec3 specLow = vec3(0.0);
                     vec3 fresnelBounce = vec3(0.0);
-                    if (distToCam < 200.0) {
+                    if (distToCam < 130.0) {
                         vec3 F0 = vec3(mix(0.048, 0.068, puddleMask));
                         vec3 Hsun = normalize(Lsun + V);
                         vec3 Hlow = normalize(Llow + V);
@@ -864,15 +893,17 @@ class ShaderProgram {
                         specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.62) * lowSheen * (0.26 + 0.48 * NdotLlow) * (1.0 + roadWet * 0.45);
 
                         // Grounded Fresnel sky/light reflection on asphalt, racing groove & rain puddles
-                        vec3 R = reflect(-V, N);
-                        vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
-                        vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
-                        float grazingLift = 0.28 + 0.78 * pow(max(1.0 - NdotV, 0.0001), 2.6);
-                        fresnelBounce = envRoad * Fenv * (0.72 + tireGroove * 0.58 + puddleMask * 1.15) * (1.0 - roadRough * 0.56) * grazingLift;
+                        if (distToCam < 105.0 || roadWet > 0.08) {
+                            vec3 R = reflect(-V, N);
+                            vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
+                            vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
+                            float grazingLift = 0.32 + 0.84 * pow(max(1.0 - NdotV, 0.0001), 2.4);
+                            fresnelBounce = envRoad * Fenv * (0.80 + tireGroove * 0.68 + puddleMask * 1.25) * (1.0 - roadRough * 0.54) * grazingLift;
+                        }
                     }
 
                     vec3 brakeSpill = vec3(0.0);
-                    if (distToCam < 95.0) {
+                    if (distToCam < 58.0) {
                         if (uBrakePos0.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos0, uBrakeFwd0);
                         if (uBrakePos1.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos1, uBrakeFwd1);
                         if (uBrakePos2.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2);
@@ -880,11 +911,10 @@ class ShaderProgram {
                     }
 
                     vec3 headlightBeam = vec3(0.0);
-                    if (uHeadlightStrength > 0.05 && distToCam < 85.0) {
+                    if (uHeadlightStrength > 0.05 && distToCam < 72.0) {
                         headlightBeam =
                             evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos0, uBrakeFwd0, uHeadlightStrength) +
-                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.72) +
-                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos2, uBrakeFwd2, uHeadlightStrength * 0.65);
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.68);
                     }
 
                     // Subtle electric cyan aerodynamic road shimmer behind player car during Nitro
@@ -912,7 +942,7 @@ class ShaderProgram {
                         + headlightBeam
                         + nitroRoadWash;
 
-                    lit = lit / (lit + vec3(0.76)) * 1.42;
+                    lit = lit / (lit + vec3(0.68)) * 1.44;
                     float fogArgR = distToCam * uFogDensity;
                     float fogR = clamp(exp(-(fogArgR * fogArgR)), 0.0, 1.0);
                     fragColor = vec4(mix(uFogColor, lit, fogR), 1.0);
@@ -981,7 +1011,7 @@ class ShaderProgram {
 
                     if (rad > 0.25 && rad < 0.42) {
                         if (abs(ln.x) < 0.58) {
-                            float xNorm = vLocalPos.x / 0.165;
+                            float xNorm = vLocalPos.x / 0.132;
                             float groove = smoothstep(0.038, 0.010, abs(abs(xNorm) - 0.36))
                                          + smoothstep(0.032, 0.008, abs(xNorm));
                             float chevPhase = fract((ang * 3.0 - abs(xNorm) * 0.65) * 3.183098);
@@ -1048,10 +1078,27 @@ class ShaderProgram {
                         evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.50);
                 }
 
-                // Fast path for matte dielectrics (concrete, grass, trees, buildings, grandstands, barriers)
+                // Fast path for matte dielectrics with rich lightweight procedural terrain texture (grass/dirt/gravel/rock)
                 vec3 color;
                 if (metallic < 0.05 && clearCoat < 0.02 && effRough > 0.78) {
-                    color = effAlbedo * (diffuseFactor + dynamicCarLight * 0.55);
+                    vec3 matAlbedo = effAlbedo;
+                    if (effRough > 0.855 && effRough < 0.935) {
+                        vec2 wp = vWorldPos.xz;
+                        float tMacro = valueNoise2D(wp * 0.075 + vec2(3.2, 8.7));
+                        float tFade = 1.0 - smoothstep(26.0, 120.0, distToCam);
+                        float tMid = tFade > 0.04 ? valueNoise2D(wp * 0.52 + vec2(-4.1, 6.3)) : 0.5;
+                        float tFine = tFade > 0.16 ? hash21(floor(wp * 3.8) + vec2(1.9, 5.4)) : 0.5;
+                        float bladeVar = (tMacro - 0.5) * 0.24 + (tMid - 0.5) * 0.20 * tFade + (tFine - 0.5) * 0.10 * tFade;
+                        // Subtle sunlit warm/dry vs shaded cool/lush shift makes grass & dirt look genuinely natural
+                        float dryPatch = smoothstep(0.56, 0.88, tMacro);
+                        float isGrassLike = smoothstep(0.02, 0.10, effAlbedo.g - max(effAlbedo.r * 0.92, effAlbedo.b));
+                        vec3 earthTint = vec3(effAlbedo.r * 1.22 + 0.05, effAlbedo.g * 1.06 + 0.02, effAlbedo.b * 0.82);
+                        vec3 soilBlend = mix(effAlbedo, earthTint, dryPatch * 0.42 * isGrassLike);
+                        // Gravel / dirt pebbles get slightly crisper tonal grit
+                        float pebbleVar = mix(1.0, 1.38, 1.0 - isGrassLike);
+                        matAlbedo = clamp(soilBlend * (1.0 + bladeVar * pebbleVar), vec3(0.015), vec3(0.95));
+                    }
+                    color = matAlbedo * (diffuseFactor + dynamicCarLight * 0.55);
                 } else {
                     // Cook-Torrance GGX specular with metallic-tinted Schlick Fresnel
                     vec3 F0 = mix(vec3(0.04), effAlbedo, metallic);
@@ -1063,7 +1110,7 @@ class ShaderProgram {
                     vec3 specKey = (Dk * Gk * Fk) / max(4.0 * NdotV * NdotLkey, 0.001) * diffKey;
 
                     vec3 specular = uKeyColor.rgb * uKeyColor.a * specKey;
-                    if (effRough <= 0.60 || metallic >= 0.08) {
+                    if ((effRough <= 0.56 || metallic >= 0.08) && (uCarBodyPass > 0.5 || distToCam < 55.0)) {
                         vec3 Hfill = normalize(Lfill + V);
                         vec3 Hrim = normalize(Lrim + V);
                         float NdotLfill = max(dot(N, Lfill), 0.001);
@@ -1083,24 +1130,27 @@ class ShaderProgram {
                             + uRimColor.rgb * uRimColor.a * specRim;
                     }
 
-                    // Clean Fresnel studio/sky environment reflection (skipped on unreflective rough non-metals!)
+                    // Clean Fresnel studio/sky environment reflection (shared env lookup on clearcoat saves 50% ALU!)
                     vec3 envMetal = vec3(0.0);
                     vec3 clearCoatTerm = vec3(0.0);
                     if (uReflectionPass < 0.5) {
-                        vec3 R = reflect(-V, N);
-                        if (metallic > 0.04 || effRough < 0.62) {
-                            vec3 FenvBase = F_SchlickRough(NdotV, F0, effRough);
-                            vec3 envBase = sampleSkyAndLightsEnv(R, effRough, 0.0);
-                            envMetal = envBase * FenvBase * (0.20 + 0.80 * metallic) * (1.0 - effRough * 0.65);
-                        }
-                        if (clearCoat > 0.02) {
-                            float Fcoat = 0.05 + 0.95 * pow(max(1.0 - NdotV, 0.0001), 4.2);
-                            vec3 envCoat = sampleSkyAndLightsEnv(R, 0.05, 0.0);
-                            // Crisp solar clearcoat glint so cars vividly catch sunlight during race!
-                            vec3 Hcoat = normalize(Lkey + V);
-                            float sunGlint = pow(max(dot(N, Hcoat), 0.0001), 52.0) * diffKey * 1.38;
-                            clearCoatTerm = envCoat * (clearCoat * (0.26 + 1.15 * Fcoat))
-                                + uKeyColor.rgb * uKeyColor.a * sunGlint * clearCoat;
+                        bool needEnvBase = (metallic > 0.04 || effRough < 0.62) && (uCarBodyPass > 0.5 || distToCam < 75.0);
+                        bool needCoat = clearCoat > 0.02;
+                        if (needEnvBase || needCoat) {
+                            vec3 R = reflect(-V, N);
+                            vec3 envSample = sampleSkyAndLightsEnv(R, needCoat ? 0.06 : effRough, 0.0);
+                            if (needEnvBase) {
+                                vec3 FenvBase = F_SchlickRough(NdotV, F0, effRough);
+                                envMetal = envSample * FenvBase * (0.20 + 0.80 * metallic) * (1.0 - effRough * 0.65);
+                            }
+                            if (needCoat) {
+                                float Fcoat = 0.06 + 0.94 * pow(max(1.0 - NdotV, 0.0001), 3.8);
+                                vec3 Hcoat = normalize(Lkey + V);
+                                float sunGlint = pow(max(dot(N, Hcoat), 0.0001), 68.0) * diffKey * 1.62;
+                                float sunBloom = pow(max(dot(N, Hcoat), 0.0001), 16.0) * diffKey * 0.24;
+                                clearCoatTerm = envSample * (clearCoat * (0.30 + 1.32 * Fcoat))
+                                    + uKeyColor.rgb * uKeyColor.a * (sunGlint + sunBloom) * clearCoat;
+                            }
                         }
                     } else if (clearCoat > 0.02 || metallic > 0.35) {
                         vec3 R = reflect(-V, N);
