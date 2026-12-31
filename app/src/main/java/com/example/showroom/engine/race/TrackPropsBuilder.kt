@@ -54,93 +54,215 @@ internal object TrackPropsBuilder {
         }
     }
 
-    fun buildBiomeTree(mb: MeshBuilder, base: Vec3, biome: TrackBiome, scale: Float, seed: Int) {
-        val trunk = Color4.fromHex(0x4E3622)
-        val matte = VertexMaterial.CONCRETE_MATTE
-        if (biome != TrackBiome.MONACO_HARBOR && biome != TrackBiome.SILVERSTONE_METRO) {
-            val sr = if (biome == TrackBiome.MEDITERRANEAN) 3.4f * scale else 5.2f * scale
-            addGroundShadowDisc(mb, base, sr * 1.32f, sr * 1.06f)
+    private fun pickTrees9Species(biome: TrackBiome, seed: Int): Trees9Species {
+        val idx = (seed and 0x7FFFFFFF)
+        return when (biome) {
+            TrackBiome.INTERLAGOS_SP -> when (idx % 6) {
+                0 -> Trees9Species.MOSSY_GIANT
+                1 -> Trees9Species.JUNGLE_CANOPY
+                2 -> Trees9Species.SPRUCE
+                3 -> Trees9Species.WALNUT
+                4 -> Trees9Species.OAK_SHRUB
+                else -> Trees9Species.SONNERAT
+            }
+            TrackBiome.MONZA_ROYAL_PARK -> when (idx % 5) {
+                0 -> Trees9Species.MOSSY_GIANT
+                1 -> Trees9Species.WALNUT
+                2 -> Trees9Species.REDWOOD
+                3 -> Trees9Species.SPRUCE
+                else -> Trees9Species.OAK_SHRUB
+            }
+            TrackBiome.MEDITERRANEAN -> when (idx % 5) {
+                0 -> Trees9Species.POPLAR
+                1 -> Trees9Species.SONNERAT
+                2 -> Trees9Species.SPRUCE
+                3 -> Trees9Species.WALNUT
+                else -> Trees9Species.OAK_SHRUB
+            }
+            TrackBiome.TROPICAL_JUNGLE -> when (idx % 5) {
+                0 -> Trees9Species.JUNGLE_CANOPY
+                1 -> Trees9Species.MOSSY_GIANT
+                2 -> Trees9Species.SONNERAT
+                3 -> Trees9Species.REDWOOD
+                else -> Trees9Species.OAK_SHRUB
+            }
+            TrackBiome.SUZUKA_JAPAN -> when (idx % 5) {
+                0 -> Trees9Species.SPRUCE
+                1 -> Trees9Species.REDWOOD
+                2 -> Trees9Species.WALNUT
+                3 -> Trees9Species.POPLAR
+                else -> Trees9Species.OAK_SHRUB
+            }
+            TrackBiome.TEXAS_HILLS -> when (idx % 5) {
+                0 -> Trees9Species.SONNERAT
+                1 -> Trees9Species.WALNUT
+                2 -> Trees9Species.OAK_SHRUB
+                3 -> Trees9Species.MOSSY_GIANT
+                else -> Trees9Species.POPLAR
+            }
+            TrackBiome.MODERN_SHANGHAI -> when (idx % 5) {
+                0 -> Trees9Species.SPRUCE
+                1 -> Trees9Species.MOSSY_GIANT
+                2 -> Trees9Species.POPLAR
+                3 -> Trees9Species.WALNUT
+                else -> Trees9Species.OAK_SHRUB
+            }
+            else -> Trees9Species.MOSSY_GIANT
         }
-        when (biome) {
-            TrackBiome.MEDITERRANEAN -> {
-                // Tall slender Mediterranean cypress trees
-                val col = if (seed % 2 == 0) Color4.fromHex(0x2B4F2C) else Color4.fromHex(0x366033)
-                mb.addLatheY(base, listOf(0.32f * scale to 0f, 0.20f * scale to 2.8f * scale), 5, trunk, matte)
-                mb.addLatheY(
-                    base + Vec3(0f, 2.2f * scale, 0f),
-                    listOf(1.6f * scale to 0f, 1.9f * scale to 4.5f * scale, 0.9f * scale to 10.5f * scale, 0.1f to 13.0f * scale),
-                    6, col, matte, capTop = true
-                )
+    }
+
+    private fun tintColor(c: Color4, mulR: Float, mulG: Float, mulB: Float): Color4 = Color4(
+        (c.r * mulR).coerceIn(0f, 1f),
+        (c.g * mulG).coerceIn(0f, 1f),
+        (c.b * mulB).coerceIn(0f, 1f),
+        1f
+    )
+
+    private fun addTaperedBranch(
+        mb: MeshBuilder,
+        p0: Vec3,
+        r0: Float,
+        p1: Vec3,
+        r1: Float,
+        sides: Int,
+        color: Color4,
+        mat: VertexMaterial
+    ) {
+        val dir = p1 - p0
+        val len = dir.length()
+        if (len < 0.05f) return
+        val axis = dir * (1f / len)
+        val ref = if (kotlin.math.abs(axis.y) < 0.85f) Vec3.UP else Vec3(1f, 0f, 0f)
+        val sideU = axis.cross(ref).normalized()
+        val sideV = axis.cross(sideU).normalized()
+
+        val ring0 = Array(sides) { Vec3.ZERO }
+        val ring1 = Array(sides) { Vec3.ZERO }
+        val norms = Array(sides) { Vec3.ZERO }
+        for (i in 0 until sides) {
+            val a = (i * 2.0 * PI / sides).toFloat()
+            val n = sideU * cos(a) + sideV * sin(a)
+            norms[i] = n
+            ring0[i] = p0 + n * r0
+            ring1[i] = p1 + n * r1
+        }
+        val darkBase = tintColor(color, 0.78f, 0.76f, 0.74f)
+        for (i in 0 until sides) {
+            val j = (i + 1) % sides
+            mb.addVertex(ring0[i], norms[i], darkBase, mat)
+            mb.addVertex(ring0[j], norms[j], darkBase, mat)
+            mb.addVertex(ring1[j], norms[j], color, mat)
+
+            mb.addVertex(ring0[i], norms[i], darkBase, mat)
+            mb.addVertex(ring1[j], norms[j], color, mat)
+            mb.addVertex(ring1[i], norms[i], color, mat)
+        }
+    }
+
+    /** Organic 12-triangle faceted foliage cluster with sunlit crown & shaded underside AO. */
+    private fun addFoliagePuff(
+        mb: MeshBuilder,
+        center: Vec3,
+        rx: Float,
+        ry: Float,
+        rz: Float,
+        color: Color4,
+        mat: VertexMaterial,
+        phaseAngle: Float
+    ) {
+        val segs = 6
+        val topPos = Vec3(center.x, center.y + ry, center.z)
+        val botPos = Vec3(center.x, center.y - ry * 0.86f, center.z)
+        val topCol = tintColor(color, 1.13f, 1.12f, 1.06f)
+        val botCol = tintColor(color, 0.68f, 0.72f, 0.70f)
+        val topNorm = Vec3.UP
+        val botNorm = Vec3(0f, -1f, 0f)
+
+        val eqPos = Array(segs) { Vec3.ZERO }
+        val eqNorm = Array(segs) { Vec3.ZERO }
+        val eqCol = Array(segs) { color }
+        for (i in 0 until segs) {
+            val a = phaseAngle + (i * 2.0 * PI / segs).toFloat()
+            val ca = cos(a)
+            val sa = sin(a)
+            val yBob = if (i % 2 == 0) 0.14f * ry else -0.10f * ry
+            eqPos[i] = Vec3(center.x + ca * rx, center.y + yBob, center.z + sa * rz)
+            eqNorm[i] = Vec3(ca, 0.34f + (if (i % 2 == 0) 0.12f else -0.08f), sa).normalized()
+            val shade = if (i % 2 == 0) 1.02f else 0.90f
+            eqCol[i] = tintColor(color, shade, shade, shade)
+        }
+        for (i in 0 until segs) {
+            val j = (i + 1) % segs
+            // Upper sunlit cap triangle
+            mb.addVertex(topPos, topNorm, topCol, mat)
+            mb.addVertex(eqPos[j], eqNorm[j], eqCol[j], mat)
+            mb.addVertex(eqPos[i], eqNorm[i], eqCol[i], mat)
+            // Lower shaded bowl triangle
+            mb.addVertex(botPos, botNorm, botCol, mat)
+            mb.addVertex(eqPos[i], eqNorm[i], eqCol[i], mat)
+            mb.addVertex(eqPos[j], eqNorm[j], eqCol[j], mat)
+        }
+    }
+
+    fun buildBiomeTree(mb: MeshBuilder, base: Vec3, biome: TrackBiome, scale: Float, seed: Int) {
+        if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.SILVERSTONE_METRO) {
+            // Urban tracks use buildings/skyscrapers instead of forest trees
+            return
+        }
+        val species = pickTrees9Species(biome, seed)
+        val model = Trees9Catalog.get(species)
+        val matte = VertexMaterial.CONCRETE_MATTE
+
+        // Golden-angle yaw rotation & subtle size/tone variation make every forest tree feel unique
+        val rotY = (seed * 2.399963f)
+        val cy = cos(rotY)
+        val sy = sin(rotY)
+        val instScale = scale * (0.90f + ((seed * 7 and 0x7FFFFFFF) % 5) * 0.055f)
+        val sr = (model.canopyRadius * instScale).coerceAtLeast(2.4f)
+        addGroundShadowDisc(mb, base, sr * 1.18f, sr * 0.96f)
+
+        val barkCol = Color4.fromHex(model.barkHex)
+        val isSakura = biome == TrackBiome.SUZUKA_JAPAN && (seed and 0x7FFFFFFF) % 5 == 0
+        val jitter = 0.92f + ((seed * 13 and 0x7FFFFFFF) % 7) * 0.025f
+
+        fun xf(x: Float, y: Float, z: Float): Vec3 {
+            val sx = x * instScale
+            val sz = z * instScale
+            return Vec3(
+                base.x + sx * cy - sz * sy,
+                base.y + y * instScale,
+                base.z + sx * sy + sz * cy
+            )
+        }
+
+        // Branching 3D trunk & limbs extracted from trees9.obj
+        for (bi in model.branches.indices) {
+            val br = model.branches[bi]
+            val p0 = xf(br.x0, br.y0, br.z0)
+            val p1 = xf(br.x1, br.y1, br.z1)
+            val sides = if (bi == 0) 6 else 4
+            addTaperedBranch(mb, p0, br.r0 * instScale, p1, br.r1 * instScale, sides, barkCol, matte)
+        }
+
+        // Asymmetric multi-cluster foliage crown sampled from Texture/*.jpg
+        for (pi in model.puffs.indices) {
+            val pf = model.puffs[pi]
+            val rawCol = if (isSakura) {
+                if (pi % 2 == 0) Color4.fromHex(0xE89BB5) else Color4.fromHex(0xF5C2D4)
+            } else {
+                Color4.fromHex(pf.colorHex)
             }
-            TrackBiome.TROPICAL_JUNGLE -> {
-                // Tropical palm / canopy cluster
-                val palmLeaf = if (seed % 2 == 0) Color4.fromHex(0x226635) else Color4.fromHex(0x307A3D)
-                mb.addLatheY(
-                    base,
-                    listOf(0.42f * scale to 0f, 0.26f * scale to 6.5f * scale, 0.18f * scale to 10.2f * scale),
-                    5, Color4.fromHex(0x6E563B), matte
-                )
-                mb.addLatheY(
-                    base + Vec3(0f, 9.2f * scale, 0f),
-                    listOf(4.6f * scale to -0.6f * scale, 3.2f * scale to 1.4f * scale, 0.2f to 2.4f * scale),
-                    7, palmLeaf, matte, capTop = true
-                )
-            }
-            TrackBiome.SUZUKA_JAPAN -> {
-                // Mix of deep cedar pines and cherry blossom (sakura) trees!
-                val isSakura = seed % 4 == 0
-                val c1 = if (isSakura) Color4.fromHex(0xE89BB5) else Color4.fromHex(0x1D442B)
-                val c2 = if (isSakura) Color4.fromHex(0xF5BDD0) else Color4.fromHex(0x2B5E37)
-                mb.addLatheY(base, listOf(0.44f * scale to 0f, 0.28f * scale to 5.2f * scale), 5, trunk, matte)
-                mb.addLatheY(
-                    base + Vec3(0f, 4.2f * scale, 0f),
-                    listOf(3.8f * scale to 0f, 2.5f * scale to 2.0f * scale, 0.1f to 3.8f * scale),
-                    7, c1, matte, capTop = true
-                )
-                mb.addLatheY(
-                    base + Vec3(0f, 6.4f * scale, 0f),
-                    listOf(2.7f * scale to 0f, 1.5f * scale to 1.8f * scale, 0.1f to 3.0f * scale),
-                    7, c2, matte, capTop = true
-                )
-            }
-            TrackBiome.TEXAS_HILLS -> {
-                // Warm dry Texas scrub oak & golden foliage
-                val c1 = if (seed % 2 == 0) Color4.fromHex(0x4E5B2D) else Color4.fromHex(0x666832)
-                mb.addLatheY(base, listOf(0.46f * scale to 0f, 0.30f * scale to 4.0f * scale), 5, trunk, matte)
-                mb.addLatheY(
-                    base + Vec3(0f, 3.2f * scale, 0f),
-                    listOf(4.1f * scale to 0f, 2.8f * scale to 2.4f * scale, 0.2f to 4.0f * scale),
-                    6, c1, matte, capTop = true
-                )
-            }
-            TrackBiome.MONACO_HARBOR, TrackBiome.SILVERSTONE_METRO -> {
-                // Urban tracks use buildings/skyscrapers instead of forest trees
-                return
-            }
-            TrackBiome.INTERLAGOS_SP -> {
-                // Brazilian lush Atlantic forest oaks & occasional palms around São Paulo hills
-                val isPalm = seed % 5 == 0
-                if (isPalm) {
-                    val palmLeaf = if (seed % 2 == 0) Color4.fromHex(0x216E39) else Color4.fromHex(0x2E8540)
-                    mb.addLatheY(base, listOf(0.40f * scale to 0f, 0.24f * scale to 6.0f * scale, 0.16f * scale to 9.5f * scale), 5, Color4.fromHex(0x6E563B), matte)
-                    mb.addLatheY(base + Vec3(0f, 8.6f * scale, 0f), listOf(4.2f * scale to -0.5f * scale, 2.8f * scale to 1.3f * scale, 0.2f to 2.2f * scale), 7, palmLeaf, matte, capTop = true)
-                } else {
-                    val leafDark = Color4.fromHex(0x1E5629)
-                    val leafLight = Color4.fromHex(0x2E7837)
-                    mb.addLatheY(base, listOf(0.46f * scale to 0f, 0.28f * scale to 5.4f * scale), 5, trunk, matte)
-                    mb.addLatheY(base + Vec3(0f, 4.4f * scale, 0f), listOf(4.0f * scale to 0f, 2.4f * scale to 2.2f * scale, 0.1f to 3.8f * scale), 7, leafDark, matte, capTop = true)
-                    mb.addLatheY(base + Vec3(0f, 6.8f * scale, 0f), listOf(2.8f * scale to 0f, 1.5f * scale to 1.8f * scale, 0.1f to 3.0f * scale), 7, leafLight, matte, capTop = true)
-                }
-            }
-            else -> {
-                // Monza royal park tall oaks / Shanghai greenway
-                val leafDark = Color4.fromHex(0x1E4B28)
-                val leafLight = Color4.fromHex(0x2D6A35)
-                val s = if (biome == TrackBiome.MONZA_ROYAL_PARK) scale * 1.25f else scale
-                mb.addLatheY(base, listOf(0.48f * s to 0f, 0.30f * s to 6.2f * s), 5, trunk, matte)
-                mb.addLatheY(base + Vec3(0f, 5.2f * s, 0f), listOf(4.2f * s to 0f, 2.4f * s to 2.4f * s, 0.1f to 4.2f * s), 7, leafDark, matte, capTop = true)
-                mb.addLatheY(base + Vec3(0f, 7.8f * s, 0f), listOf(3.0f * s to 0f, 1.6f * s to 1.9f * s, 0.1f to 3.2f * s), 7, leafLight, matte, capTop = true)
-            }
+            val puffCol = tintColor(rawCol, jitter, jitter * 1.01f, jitter * 0.98f)
+            addFoliagePuff(
+                mb = mb,
+                center = xf(pf.cx, pf.cy, pf.cz),
+                rx = pf.rx * instScale,
+                ry = pf.ry * instScale,
+                rz = pf.rz * instScale,
+                color = puffCol,
+                mat = matte,
+                phaseAngle = rotY + pi * 0.55f
+            )
         }
     }
 
