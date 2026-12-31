@@ -2009,7 +2009,7 @@ class RaceRenderer(
 
         GLES20.glUniform3f(shader.uCameraPos, camPos.x, camPos.y, camPos.z)
         GLES20.glUniform4f(shader.uKeyColor, key.r, key.g, key.b, theme.keyIntensity * (0.85f + reflScale * 0.15f))
-        GLES20.glUniform4f(shader.uFillColor, fill.r, fill.g, fill.b, 0.56f * (0.75f + reflScale * 0.25f))
+        GLES20.glUniform4f(shader.uFillColor, fill.r, fill.g, fill.b, 0.64f * (0.75f + reflScale * 0.25f))
         GLES20.glUniform4f(shader.uRimColor, rim.r, rim.g, rim.b, 1.18f * (0.7f + graphicsSettings.bloomGlowStrength * 0.35f))
         GLES20.glUniform3f(shader.uFogColor, fog.r, fog.g, fog.b)
         GLES20.glUniform1f(shader.uFogDensity, theme.fogDensity * theme.weather.fogDensityScale)
@@ -2034,8 +2034,18 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uRevIntensity, if (nitroOn) 0.9f else 0f)
         if (shader.uNitroActive >= 0) GLES20.glUniform1f(shader.uNitroActive, if (nitroOn) 1f else 0f)
 
-        // Headlights turn on automatically at night/dusk tracks OR inside tunnels
-        val headlightOn = if (theme.isNightOrDusk || physics.isPlayerInTunnel) 1.0f else 0.0f
+        // Headlights activate automatically at night/dusk, inside tunnels, in rain/wetness, or in heavy fog
+        val weatherBeam = maxOf(
+            if (theme.weather.wetness > 0.15f) (theme.weather.wetness * 1.15f).coerceIn(0.48f, 1.0f) else 0f,
+            if (theme.weather.fogDensityScale > 1.05f) ((theme.weather.fogDensityScale - 0.90f) * 1.25f).coerceIn(0.42f, 1.0f) else 0f
+        )
+        val headlightOn = if (theme.isNightOrDusk || physics.isPlayerInTunnel) {
+            1.0f
+        } else if (weatherBeam > 0f) {
+            weatherBeam
+        } else {
+            0.24f
+        }
         if (shader.uHeadlightStrength >= 0) GLES20.glUniform1f(shader.uHeadlightStrength, headlightOn)
 
         // Real physical taillight spill (strictly when actually braking!) + headlight origin slots

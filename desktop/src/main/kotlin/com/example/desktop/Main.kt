@@ -29,15 +29,17 @@ import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.Date
+import javax.swing.JOptionPane
+import kotlin.math.abs
 import kotlin.math.pow
 
 private enum class AppScreen { SHOWROOM, RACE }
 
-private fun writeCrashLog(throwable: Throwable) {
+private fun writeCrashLog(throwable: Throwable): File? {
     val sw = StringWriter()
     throwable.printStackTrace(PrintWriter(sw))
     val log = buildString {
-        appendLine("Combat Road 2 - Super 1.6.0 buld28 (Windows Desktop)")
+        appendLine("Combat Road 2 - Super 1.6.0 (Windows Desktop)")
         appendLine("Enviar log para: tecwagnerti@gmail.com")
         appendLine("Data: ${Date()}")
         appendLine("OS: ${System.getProperty("os.name")} ${System.getProperty("os.arch")}")
@@ -46,20 +48,45 @@ private fun writeCrashLog(throwable: Throwable) {
         appendLine(sw.toString())
     }
     System.err.println(log)
+    val candidates = listOf(
+        File("combat_road_crash_log.txt"),
+        File(System.getProperty("user.home"), "combat_road_crash_log.txt"),
+        File(System.getProperty("java.io.tmpdir"), "combat_road_crash_log.txt")
+    )
+    for (target in candidates) {
+        try {
+            target.writeText(log)
+            return target
+        } catch (_: Throwable) {
+        }
+    }
+    return null
+}
+
+private fun showStartupError(throwable: Throwable, logFile: File?) {
     try {
-        File("combat_road_crash_log.txt").writeText(log)
+        val loc = logFile?.absolutePath ?: "console"
+        val msg = buildString {
+            appendLine("Não foi possível iniciar o Combat Road 2 - Super.")
+            appendLine()
+            appendLine("Erro: ${throwable.message ?: throwable.javaClass.simpleName}")
+            appendLine("Log salvo em: $loc")
+        }
+        JOptionPane.showMessageDialog(null, msg, "Combat Road 2 - Super", JOptionPane.ERROR_MESSAGE)
     } catch (_: Throwable) {
     }
 }
 
 fun main() {
     Thread.setDefaultUncaughtExceptionHandler { _, t ->
-        writeCrashLog(t)
+        val saved = writeCrashLog(t)
+        showStartupError(t, saved)
     }
     try {
         runDesktopGame()
     } catch (t: Throwable) {
-        writeCrashLog(t)
+        val saved = writeCrashLog(t)
+        showStartupError(t, saved)
         throw t
     }
 }
@@ -70,21 +97,12 @@ private fun runDesktopGame() {
         throw IllegalStateException("Unable to initialize GLFW")
     }
 
-    GLFW.glfwDefaultWindowHints()
-    GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE)
-    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_TRUE)
-    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 2)
-    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 1)
-    GLFW.glfwWindowHint(GLFW.GLFW_DEPTH_BITS, 24)
-    GLFW.glfwWindowHint(GLFW.GLFW_STENCIL_BITS, 8)
-    GLFW.glfwWindowHint(GLFW.GLFW_SAMPLES, 4)
-
     val initialW = 1280
     val initialH = 720
-    val window = GLFW.glfwCreateWindow(initialW, initialH, "Combat Road 2 - Super 1.6.0", MemoryUtil.NULL, MemoryUtil.NULL)
+    val window = tryCreateDesktopWindow(initialW, initialH, "Combat Road 2 - Super 1.6.0")
     if (window == MemoryUtil.NULL) {
         GLFW.glfwTerminate()
-        throw IllegalStateException("Failed to create GLFW window (OpenGL 2.1 required)")
+        throw IllegalStateException("Falha ao criar janela OpenGL. Atualize o driver de vídeo e tente novamente.")
     }
 
     val vidMode = GLFW.glfwGetVideoMode(GLFW.glfwGetPrimaryMonitor())
@@ -452,13 +470,12 @@ private fun runDesktopGame() {
             when (key) {
                 GLFW.GLFW_KEY_ESCAPE -> GLFW.glfwSetWindowShouldClose(window, true)
                 GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> startRace()
-                GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_A -> handleShowroomAction("car_next")
-                GLFW.GLFW_KEY_LEFT -> handleShowroomAction("car_prev")
+                GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_D -> handleShowroomAction("car_next")
+                GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_A -> handleShowroomAction("car_prev")
                 GLFW.GLFW_KEY_P -> handleShowroomAction("paint")
                 GLFW.GLFW_KEY_W -> handleShowroomAction("rim")
                 GLFW.GLFW_KEY_S -> handleShowroomAction("spoiler")
                 GLFW.GLFW_KEY_K -> handleShowroomAction("skirt")
-                GLFW.GLFW_KEY_D -> handleShowroomAction("decal")
                 GLFW.GLFW_KEY_L -> handleShowroomAction("light")
                 GLFW.GLFW_KEY_C -> handleShowroomAction("cam")
                 GLFW.GLFW_KEY_T -> handleShowroomAction("track")
@@ -466,6 +483,7 @@ private fun runDesktopGame() {
                 GLFW.GLFW_KEY_I -> handleShowroomAction("diff")
                 GLFW.GLFW_KEY_O -> if (sr != null) sr.autoOrbit = !sr.autoOrbit
                 GLFW.GLFW_KEY_R -> handleShowroomAction("rev")
+                GLFW.GLFW_KEY_V -> handleShowroomAction("decal")
             }
         } else {
             val renderer = activeRace() ?: return@glfwSetKeyCallback
@@ -497,6 +515,9 @@ private fun runDesktopGame() {
                     val downHeld = isPressed(window, GLFW.GLFW_KEY_DOWN) || isPressed(window, GLFW.GLFW_KEY_S)
                     renderer.firePowerUp(isForward = upHeld, explicitBack = downHeld)
                 }
+                GLFW.GLFW_KEY_LEFT_SHIFT, GLFW.GLFW_KEY_RIGHT_SHIFT, GLFW.GLFW_KEY_N -> {
+                    renderer.requestNitro()
+                }
                 GLFW.GLFW_KEY_G -> renderer.firePowerUp(isForward = false, explicitBack = true)
             }
         }
@@ -504,6 +525,9 @@ private fun runDesktopGame() {
 
     GLFW.glfwShowWindow(window)
     var lastFrameNanos = System.nanoTime()
+
+    var lastPadR1Down = false
+    val padState = org.lwjgl.glfw.GLFWGamepadState.create()
 
     while (!GLFW.glfwWindowShouldClose(window)) {
         GLFW.glfwPollEvents()
@@ -519,8 +543,22 @@ private fun runDesktopGame() {
             fpsFrames = 0
         }
 
+        val hasPad = GLFW.glfwJoystickIsGamepad(GLFW.GLFW_JOYSTICK_1) &&
+            GLFW.glfwGetGamepadState(GLFW.GLFW_JOYSTICK_1, padState)
+
         if (screen == AppScreen.SHOWROOM) {
             val sr = activeShowroom()
+            if (sr != null) {
+                if (hasPad) {
+                    val sx = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_X)
+                    val sy = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_Y)
+                    val dx = if (abs(sx) > 0.14f) sx else 0f
+                    val dy = if (abs(sy) > 0.14f) sy else 0f
+                    sr.setStickOrbit(dx, dy)
+                } else {
+                    sr.setStickOrbit(0f, 0f)
+                }
+            }
             sceneManager.updateAndRender(dt)
             val trackName = TrackCatalog.getDefinition(trackIds[trackIdx % trackIds.size]).name
             hudOverlay.drawShowroomHud(
@@ -544,14 +582,30 @@ private fun runDesktopGame() {
                 val up = isPressed(window, GLFW.GLFW_KEY_UP) || isPressed(window, GLFW.GLFW_KEY_W)
                 val down = isPressed(window, GLFW.GLFW_KEY_DOWN) || isPressed(window, GLFW.GLFW_KEY_S)
                 val space = isPressed(window, GLFW.GLFW_KEY_SPACE) || isPressed(window, GLFW.GLFW_KEY_B)
-                val nitro = isPressed(window, GLFW.GLFW_KEY_LEFT_SHIFT) ||
-                    isPressed(window, GLFW.GLFW_KEY_RIGHT_SHIFT) ||
-                    isPressed(window, GLFW.GLFW_KEY_N)
 
-                val steer = (if (right) 1f else 0f) - (if (left) 1f else 0f)
-                val brake = if (down) 1f else 0f
-                val handbrake = if (space) 1f else 0f
-                val throttle = if (up) 1f else 0f
+                val padSteer = if (hasPad) {
+                    val lx = padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_X)
+                    if (abs(lx) > 0.12f) lx else 0f
+                } else 0f
+                val padThrottle = if (hasPad) ((padState.axes(GLFW.GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER) + 1f) * 0.5f).coerceIn(0f, 1f) else 0f
+                val padBrake = if (hasPad) ((padState.axes(GLFW.GLFW_GAMEPAD_AXIS_LEFT_TRIGGER) + 1f) * 0.5f).coerceIn(0f, 1f) else 0f
+                val padB = hasPad && padState.buttons(GLFW.GLFW_GAMEPAD_BUTTON_B).toInt() == GLFW.GLFW_PRESS
+                val padR1 = hasPad && padState.buttons(GLFW.GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER).toInt() == GLFW.GLFW_PRESS
+                if (padR1 && !lastPadR1Down) {
+                    renderer.requestNitro()
+                }
+                lastPadR1Down = padR1
+
+                val kbSteer = (if (right) 1f else 0f) - (if (left) 1f else 0f)
+                val steer = if (abs(padSteer) > 0.12f) padSteer else kbSteer
+                val brake = maxOf(if (down) 1f else 0f, if (padBrake > 0.08f) padBrake else 0f)
+                val handbrake = if (space || padB) 1f else 0f
+                val throttle = maxOf(if (up) 1f else 0f, if (padThrottle > 0.08f) padThrottle else 0f)
+                val source = if (hasPad && (abs(padSteer) > 0.12f || padThrottle > 0.08f || padBrake > 0.08f)) {
+                    ActiveInputSource.GAMEPAD
+                } else {
+                    ActiveInputSource.KEYBOARD
+                }
                 renderer.updateInput(
                     RaceInput(
                         steer = steer,
@@ -559,9 +613,9 @@ private fun runDesktopGame() {
                         brake = brake,
                         handbrake = handbrake,
                         autoThrottle = false,
-                        nitroHeld = nitro,
-                        nitroHoldControl = true,
-                        inputSource = ActiveInputSource.KEYBOARD
+                        nitroHeld = false,
+                        nitroHoldControl = false,
+                        inputSource = source
                     )
                 )
                 sceneManager.updateAndRender(dt)
@@ -582,12 +636,37 @@ private fun runDesktopGame() {
         GLFW.glfwSwapBuffers(window)
     }
 
+    padState.free()
     hudOverlay.dispose()
     sceneManager.activeScene?.dispose()
     audioEngine.release()
     Callbacks.glfwFreeCallbacks(window)
     GLFW.glfwDestroyWindow(window)
     GLFW.glfwTerminate()
+}
+
+private fun tryCreateDesktopWindow(width: Int, height: Int, title: String): Long {
+    val profiles = listOf(
+        Triple(24, 8, 4), // Crisp 4x MSAA + 24-bit depth
+        Triple(24, 8, 0), // No MSAA fallback for older Windows GPUs
+        Triple(16, 8, 0), // 16-bit depth fallback
+        Triple(-1, -1, 0) // Default driver context hints
+    )
+    for ((depth, stencil, samples) in profiles) {
+        GLFW.glfwDefaultWindowHints()
+        GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE)
+        GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_TRUE)
+        if (depth > 0) {
+            GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 2)
+            GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 1)
+            GLFW.glfwWindowHint(GLFW.GLFW_DEPTH_BITS, depth)
+            GLFW.glfwWindowHint(GLFW.GLFW_STENCIL_BITS, stencil)
+            GLFW.glfwWindowHint(GLFW.GLFW_SAMPLES, samples)
+        }
+        val win = GLFW.glfwCreateWindow(width, height, title, MemoryUtil.NULL, MemoryUtil.NULL)
+        if (win != MemoryUtil.NULL) return win
+    }
+    return MemoryUtil.NULL
 }
 
 private fun isPressed(window: Long, key: Int): Boolean {

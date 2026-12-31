@@ -54,7 +54,7 @@ object KorsenV10Builder {
             BodyStation(-1.92f, 0.18f, 0.88f, 0.34f, 0.96f, 0.52f, 0.96f, 0.74f, 0.88f, 0.70f, 0.60f, 0.68f),
             BodyStation(-2.28f, 0.24f, 0.78f, 0.38f, 0.86f, 0.52f, 0.88f, 0.68f, 0.80f, 0.67f, 0.56f, 0.66f)
         )
-        val smoothed = CarLoftSupport.smoothStations(raw, 3)
+        val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, carbon, VertexMaterial.CARBON_FIBER, centerCrownBoost = 0.012f)
 
         // 2. Sculpted Front Fascia: extended carbon splitter, dive-plane canards, deep intakes & Korsen emblem!
@@ -123,8 +123,8 @@ object KorsenV10Builder {
 
         // 3. Flush wheel arches + sculpted side pods & carbon aero skirts
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 32, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 32, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
             // Side intake blade recessed smoothly ahead of rear haunch
             mb.addChamferedPrism(Vec3(sign * 0.86f, 0.44f, -0.58f), 0.045f, 0.16f, 0.12f, 0.010f, Color4.fromHex(0x06080B), VertexMaterial.MATTE_RUBBER)
             mb.addChamferedPrism(Vec3(sign * 0.905f, 0.44f, -0.56f), 0.018f, 0.17f, 0.09f, 0.005f, carbon, VertexMaterial.CARBON_FIBER)
@@ -133,7 +133,7 @@ object KorsenV10Builder {
             mb.addChamferedPrism(Vec3(sign * 0.92f, 0.80f, 0.39f), 0.068f, 0.028f, 0.045f, 0.010f, carbon, VertexMaterial.CARBON_FIBER, rotY = sign * 0.18f)
         }
 
-        // 4. Teardrop fighter-jet LMP canopy + roof snorkel + dorsal shark fin!
+        // 4. Sculpted LMP hypercar cockpit: glass windshield & side glazing framed by SOLID painted roof, A/C-pillars, flying buttresses & louvered V10 engine cover!
         val canopyStations = listOf(
             Triple(0.86f, 0.69f, 0.62f),
             Triple(0.40f, 1.04f, 0.56f),
@@ -157,9 +157,61 @@ object KorsenV10Builder {
         }
         mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
 
-        // Roof air intake snorkel
-        mb.addChamferedPrism(Vec3(0f, 1.165f, -0.08f), 0.105f, 0.058f, 0.28f, 0.020f, carbon, VertexMaterial.CARBON_FIBER)
-        mb.addChamferedPrism(Vec3(0f, 1.165f, 0.21f), 0.078f, 0.036f, 0.020f, 0.006f, Color4.fromHex(0x040608), VertexMaterial.MATTE_RUBBER)
+        // Solid sculpted LMP painted roof panel + dark carbon side rails (eliminates giant glass bubble!)
+        CarDetailAssembly.buildSolidRoofCap(
+            mb = mb,
+            stations = canopyStations.subList(1, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
+            paint = paint,
+            paintMat = paintMat,
+            railColor = carbon,
+            railMat = VertexMaterial.CARBON_FIBER,
+            thickness = 0.058f,
+            addAntennaFin = false
+        )
+
+        // Continuous flush painted A-pillars -> roof rail -> sculpted C-pillar buttresses
+        for (sign in listOf(-1f, 1f)) {
+            CarDetailAssembly.buildFlushPillar(
+                mb = mb,
+                sideSign = sign,
+                spinePoints = listOf(
+                    Vec3(sign * 0.66f, 0.70f, 0.84f),
+                    Vec3(sign * 0.56f, 1.02f, 0.40f),
+                    Vec3(sign * 0.50f, 1.12f, -0.14f),
+                    Vec3(sign * 0.48f, 1.05f, -0.68f),
+                    Vec3(sign * 0.46f, 0.85f, -1.26f),
+                    Vec3(sign * 0.42f, 0.72f, -1.72f)
+                ),
+                widths = listOf(0.058f, 0.048f, 0.044f, 0.054f, 0.068f, 0.062f),
+                thicknesses = listOf(0.036f, 0.032f, 0.030f, 0.034f, 0.040f, 0.038f),
+                color = paint,
+                material = paintMat
+            )
+            // Solid painted engine shroud haunch fairing flanking the cockpit rear & shark fin
+            mb.addExtrudedYZ(
+                polygonYZ = listOf(1.04f to -0.62f, 0.92f to -1.16f, 0.76f to -1.80f, 0.68f to -1.80f, 0.69f to -0.62f),
+                x0 = sign * 0.42f, x1 = sign * 0.64f,
+                color = paint, material = paintMat, bevelScale = 0.84f
+            )
+        }
+
+        // Solid dark carbon rear engine deck cover with twin heat-extractor louver banks flanking dorsal fin
+        mb.addChamferedPrism(Vec3(0f, 0.82f, -1.32f), 0.44f, 0.024f, 0.56f, 0.012f, darkTrim, VertexMaterial.DARK_PLASTIC, rotX = -0.22f)
+        for (i in 0..4) {
+            val z = -0.82f - i * 0.21f
+            val y = 0.97f - i * 0.044f
+            for (sign in listOf(-1f, 1f)) {
+                mb.addChamferedPrism(
+                    Vec3(sign * 0.21f, y, z),
+                    0.16f, 0.012f, 0.040f, 0.004f,
+                    carbon, VertexMaterial.CARBON_FIBER, rotX = -0.22f
+                )
+            }
+        }
+
+        // Roof air intake snorkel seated solidly on the painted roof panel
+        mb.addChamferedPrism(Vec3(0f, 1.15f, -0.08f), 0.105f, 0.058f, 0.28f, 0.020f, carbon, VertexMaterial.CARBON_FIBER)
+        mb.addChamferedPrism(Vec3(0f, 1.15f, 0.21f), 0.078f, 0.036f, 0.020f, 0.006f, Color4.fromHex(0x040608), VertexMaterial.MATTE_RUBBER)
         // LMP Dorsal Shark Fin running smoothly down the rear engine spine
         mb.addExtrudedYZ(
             polygonYZ = listOf(1.13f to -0.32f, 1.11f to -1.10f, 0.96f to -1.96f, 0.72f to -1.96f, 0.74f to -0.32f),

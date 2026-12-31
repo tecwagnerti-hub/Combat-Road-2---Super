@@ -135,12 +135,17 @@ object TrackMeshGenerator {
 
         val wetness = theme.weather.wetness
         val roadMat = VertexMaterial(
-            metallic = (wetness * 0.14f).coerceIn(0f, 0.18f),
-            roughness = (0.98f - wetness * 0.42f).coerceIn(0.45f, 0.98f),
+            metallic = (wetness * 0.16f).coerceIn(0f, 0.20f),
+            roughness = (0.96f - wetness * 0.46f).coerceIn(0.40f, 0.96f),
             emissive = 0f,
-            clearCoat = (wetness * 0.55f).coerceIn(0f, 0.45f)
+            clearCoat = (wetness * 0.85f).coerceIn(0f, 0.85f)
         )
-        val kerbMat = VertexMaterial(metallic = 0f, roughness = 0.84f, emissive = 0f, clearCoat = 0f)
+        val kerbMat = VertexMaterial(
+            metallic = 0f,
+            roughness = (0.76f - wetness * 0.34f).coerceIn(0.32f, 0.80f),
+            emissive = 0f,
+            clearCoat = (wetness * 0.45f).coerceIn(0f, 0.40f)
+        )
         val grassMat = VertexMaterial(
             metallic = if (biome == TrackBiome.MONACO_HARBOR) 0.18f else 0f,
             roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else 0.96f,

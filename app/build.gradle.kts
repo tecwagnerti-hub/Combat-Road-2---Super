@@ -21,7 +21,7 @@ android {
     versionCode = ciVersionCode ?: 10
     versionName = ciVersionName ?: "1.6.0"
 
-    buildConfigField("String", "APP_DISPLAY_NAME", "\"Apex Garage\"")
+    buildConfigField("String", "APP_DISPLAY_NAME", "\"Combat Road 2 - Super\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

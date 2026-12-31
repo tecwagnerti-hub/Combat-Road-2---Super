@@ -55,13 +55,13 @@ object JaguardFTypeBuilder {
             BodyStation(-2.06f, 0.26f, 0.78f, 0.39f, 0.87f, 0.54f, 0.91f, 0.79f, 0.89f, 0.78f, 0.62f, 0.77f),
             BodyStation(-2.24f, 0.31f, 0.68f, 0.42f, 0.79f, 0.54f, 0.83f, 0.74f, 0.80f, 0.74f, 0.56f, 0.73f)
         )
-        val smoothed = CarLoftSupport.smoothStations(raw, 4)
+        val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, carbon, VertexMaterial.CARBON_FIBER, centerCrownBoost = 0.016f)
 
         // Wheel arch flares + twin clamshell hood vents + side fender vents
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 40, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 40, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)
             // Long hood twin recessed R-spec heat extractors
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.745f, 1.38f), 0.095f, 0.010f, 0.16f, 0.004f, matteBlack, VertexMaterial.DARK_PLASTIC, rotX = 0.12f)
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.752f, 1.38f), 0.082f, 0.005f, 0.012f, 0.002f, chrome, VertexMaterial.CHROME, rotX = 0.12f)
@@ -141,12 +141,12 @@ object JaguardFTypeBuilder {
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
+            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
             railMat = VertexMaterial.CHROME,
-            thickness = 0.048f
+            thickness = 0.058f
         )
 
         for (sign in listOf(-1f, 1f)) {
@@ -154,30 +154,30 @@ object JaguardFTypeBuilder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.70f, 0.80f, 0.74f),
-                    Vec3(sign * 0.60f, 1.06f, 0.32f),
-                    Vec3(sign * 0.55f, 1.22f, -0.18f),
-                    Vec3(sign * 0.55f, 1.19f, -0.70f),
-                    Vec3(sign * 0.58f, 1.03f, -1.24f),
-                    Vec3(sign * 0.62f, 0.85f, -1.70f)
+                    Vec3(sign * 0.65f, 0.785f, 0.74f),
+                    Vec3(sign * 0.555f, 1.035f, 0.32f),
+                    Vec3(sign * 0.515f, 1.195f, -0.18f),
+                    Vec3(sign * 0.515f, 1.165f, -0.70f),
+                    Vec3(sign * 0.535f, 1.01f, -1.24f),
+                    Vec3(sign * 0.545f, 0.84f, -1.70f)
                 ),
-                widths = listOf(0.052f, 0.044f, 0.042f, 0.048f, 0.056f, 0.062f),
-                thicknesses = listOf(0.030f, 0.028f, 0.028f, 0.028f, 0.032f, 0.034f),
+                widths = listOf(0.056f, 0.046f, 0.044f, 0.050f, 0.058f, 0.064f),
+                thicknesses = listOf(0.034f, 0.032f, 0.032f, 0.032f, 0.036f, 0.038f),
                 color = paint,
                 material = paintMat
             )
         }
 
-        // Sharp slim swept-back J-blade LED headlights
+        // Sharp slim swept-back J-blade LED headlights seated cleanly proud onto the fender/hood slope!
         for (sign in listOf(-1f, 1f)) {
             CarDetailAssembly.buildSculptedHeadlight(
                 mb = mb,
                 sideSign = sign,
-                center = Vec3(sign * 0.66f, 0.605f, 1.94f),
-                halfW = 0.165f,
-                halfH = 0.020f,
-                halfD = 0.095f,
-                rotX = 0.24f,
+                center = Vec3(sign * 0.67f, 0.648f, 1.99f),
+                halfW = 0.168f,
+                halfH = 0.028f,
+                halfD = 0.110f,
+                rotX = 0.30f,
                 rotY = sign * -0.26f,
                 projectorCount = 2,
                 drlStyle = CarDetailAssembly.HeadlightDrlStyle.STACKED_BLADE,

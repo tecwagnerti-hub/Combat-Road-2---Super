@@ -1,4 +1,4 @@
-name: Build Release (APK + Windows EXE)
+name: Build Release (APK + Windows Portable)
 
 on:
   push:
@@ -59,8 +59,8 @@ jobs:
             fi
           fi
           TAG_NAME="v${VERSION_NAME}-build.${BUILD_NUMBER}"
-          APK_FILE_NAME="Combat Road 2 - Super ${VERSION_NAME} buld${BUILD_NUMBER}.apk"
-          EXE_FILE_NAME="Combat Road 2 - Super ${VERSION_NAME} buld${BUILD_NUMBER}.exe"
+          APK_FILE_NAME="Combat Road 2 - Super ${VERSION_NAME} build${BUILD_NUMBER}.apk"
+          EXE_FILE_NAME="Combat Road 2 - Super ${VERSION_NAME} build${BUILD_NUMBER}-windows-portable.zip"
 
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
@@ -174,17 +174,6 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Ensure WiX Toolset is available for single EXE installer
-        shell: pwsh
-        run: |
-          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
-            choco install wixtoolset -y --no-progress
-            $wixBin = "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin"
-            if (Test-Path $wixBin) {
-              "$wixBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
-          }
-
       - name: Build Windows desktop JAR & runtime dependencies
         env:
           APP_VERSION_NAME: ${{ needs.prepare-version.outputs.version_name }}
@@ -208,7 +197,7 @@ jobs:
           }
           "has_icon=$hasIcon" >> $env:GITHUB_OUTPUT
 
-      - name: Package standalone Windows .exe (bundled JVM)
+      - name: Package portable Windows executable folder (no installer, bundled JVM)
         shell: pwsh
         env:
           APP_VERSION: ${{ needs.prepare-version.outputs.app_version }}
@@ -216,23 +205,21 @@ jobs:
           HAS_ICON: ${{ steps.icon.outputs.has_icon }}
         run: |
           if (Test-Path "dist-win") { Remove-Item -Recurse -Force "dist-win" }
+          if (Test-Path "dist-win-zip") { Remove-Item -Recurse -Force "dist-win-zip" }
           New-Item -ItemType Directory -Force -Path "dist-win" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist-win-zip" | Out-Null
 
           $argsList = @(
-            "--type", "exe",
-            "--name", "CombatRoad2Super",
+            "--type", "app-image",
+            "--name", "Combat Road 2 - Super",
             "--app-version", $env:APP_VERSION,
             "--input", "desktop/build/jpackage-input",
-            "--main-jar", "apex-garage-desktop.jar",
+            "--main-jar", "combat-road-2-super-desktop.jar",
             "--main-class", "com.example.desktop.MainKt",
             "--dest", "dist-win",
             "--vendor", "Combat Road 2",
-            "--win-shortcut",
-            "--win-menu",
-            "--win-menu-group", "Combat Road 2 - Super",
-            "--win-per-user-install",
-            "--win-dir-chooser",
-            "--java-options", "-Dorg.lwjgl.util.NoChecks=true"
+            "--java-options", "-Dorg.lwjgl.util.NoChecks=true",
+            "--java-options", "-Dfile.encoding=UTF-8"
           )
 
           if ($env:HAS_ICON -eq "true" -and (Test-Path "desktop/app_icon.ico")) {
@@ -242,21 +229,20 @@ jobs:
           & jpackage @argsList
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $generated = Get-ChildItem "dist-win" -Filter "*.exe" | Select-Object -First 1
-          if (-not $generated) {
-            throw "No .exe installer was produced by jpackage."
+          $appDir = "dist-win/Combat Road 2 - Super"
+          if (-not (Test-Path "$appDir/Combat Road 2 - Super.exe")) {
+            throw "Portable .exe was not produced by jpackage."
           }
-          $targetPath = Join-Path "dist-win" $env:EXE_FILE_NAME
-          if ($generated.FullName -ne (Resolve-Path -LiteralPath "dist-win").Path + "\" + $env:EXE_FILE_NAME) {
-            Move-Item -Force $generated.FullName $targetPath
-          }
-          Get-ChildItem "dist-win" | Format-Table Name, Length
 
-      - name: Upload Windows EXE artifact
+          $zipPath = Join-Path "dist-win-zip" $env:EXE_FILE_NAME
+          Compress-Archive -Path "$appDir" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          Get-ChildItem "dist-win-zip" | Format-Table Name, Length
+
+      - name: Upload Windows Portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-windows-exe
-          path: dist-win/*.exe
+          path: dist-win-zip/*.zip
           retention-days: 30
 
   publish-release:
@@ -296,7 +282,7 @@ jobs:
             echo ""
             echo "### Downloads simultâneos nesta release"
             echo "- **Android APK:** \`${APK_FILE_NAME}\`"
-            echo "- **Windows EXE:** \`${EXE_FILE_NAME}\`"
+            echo "- **Windows Portátil (sem instalador):** \`${EXE_FILE_NAME}\` (extraia e abra \`Combat Road 2 - Super.exe\`)"
             echo ""
             if [ -n "$MANUAL_NOTES" ]; then
               echo "### Notas desta Atualização"
@@ -304,12 +290,12 @@ jobs:
               echo ""
             fi
             echo "### Controles Windows"
-            echo "- **Garagem/Showroom:** Botões clicáveis na tela + Mouse (girar/zoom) + \`Enter\` (correr)"
-            echo "- **Corrida:** \`WASD/Setas\` (dirigir), \`Espaço/B\` (drift), \`Shift/N\` (nitro), \`Q/E\` (item), \`F/G\` (disparar), \`U\` (música)"
+            echo "- **Garagem/Showroom:** Botões clicáveis na tela + Mouse ou analógico esquerdo (girar/zoom) + \`Enter\` (correr)"
+            echo "- **Corrida:** \`WASD/Setas\` (dirigir), \`Espaço/B\` (drift), \`Shift/N/R1\` (ligar/desligar nitro), \`Q/E\` (item), \`F/G\` (disparar), \`U\` (música)"
             echo "- **Suporte de falhas:** \`tecwagnerti@gmail.com\`"
           } > RELEASE_NOTES.md
 
-      - name: Publish SINGLE unified GitHub Release (APK + EXE together!)
+      - name: Publish SINGLE unified GitHub Release (APK + Windows Portable together!)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare-version.outputs.tag_name }}
@@ -320,4 +306,4 @@ jobs:
           make_latest: "true"
           files: |
             release-files/*.apk
-            release-files/*.exe
+            release-files/*.zip

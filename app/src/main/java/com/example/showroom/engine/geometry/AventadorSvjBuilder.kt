@@ -77,7 +77,7 @@ object AventadorSvjBuilder {
             Station(-2.36f, 0.31f, 0.72f, 0.40f, 0.80f, 0.51f, 0.84f, 0.70f, 0.83f, 0.72f, 0.60f, 0.71f)
         )
 
-        val subDivs = 4
+        val subDivs = 10
         val smoothedStations = ArrayList<Station>()
         for (i in 0 until rawStations.size - 1) {
             val s0 = rawStations[(i - 1).coerceAtLeast(0)]
@@ -138,8 +138,8 @@ object AventadorSvjBuilder {
 
         // 2. Ultra-smooth 40-segment flush OEM stamped fender lips (just like the real Aventador photo!)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
         }
 
         // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
@@ -221,12 +221,12 @@ object AventadorSvjBuilder {
         // Real, thick, sculpted, watertight painted SVJ roof panel!
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
+            stations = canopyStations.subList(2, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = carbon,
             railMat = VertexMaterial.CARBON_FIBER,
-            thickness = 0.050f,
+            thickness = 0.058f,
             addAntennaFin = false
         )
 
@@ -236,14 +236,14 @@ object AventadorSvjBuilder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.77f, 0.69f, 1.01f),
-                    Vec3(sign * 0.67f, 0.88f, 0.68f),
-                    Vec3(sign * 0.58f, 1.06f, 0.32f),
-                    Vec3(sign * 0.55f, 1.11f, -0.08f),
-                    Vec3(sign * 0.56f, 1.08f, -0.48f)
+                    Vec3(sign * 0.72f, 0.68f, 1.01f),
+                    Vec3(sign * 0.625f, 0.865f, 0.68f),
+                    Vec3(sign * 0.54f, 1.045f, 0.32f),
+                    Vec3(sign * 0.515f, 1.09f, -0.08f),
+                    Vec3(sign * 0.525f, 1.065f, -0.48f)
                 ),
-                widths = listOf(0.056f, 0.046f, 0.042f, 0.038f, 0.048f),
-                thicknesses = listOf(0.034f, 0.030f, 0.028f, 0.026f, 0.030f),
+                widths = listOf(0.060f, 0.048f, 0.044f, 0.042f, 0.052f),
+                thicknesses = listOf(0.038f, 0.034f, 0.032f, 0.030f, 0.034f),
                 color = paint,
                 material = paintMat
             )

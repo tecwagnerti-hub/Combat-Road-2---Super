@@ -436,8 +436,7 @@ class RaceGLView(
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
                 activeSource = ActiveInputSource.GAMEPAD
-                gamepadNitroHeld = true
-                pushInput()
+                if (!isRepeat) triggerNitro()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L2 -> {
@@ -519,8 +518,6 @@ class RaceGLView(
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
-                gamepadNitroHeld = false
-                pushInput()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L2 -> {
@@ -618,8 +615,8 @@ class RaceGLView(
                 brake = brake,
                 handbrake = handbrake,
                 autoThrottle = autoThrottleEnabled,
-                nitroHeld = nitroHeld,
-                nitroHoldControl = true,
+                nitroHeld = false,
+                nitroHoldControl = false,
                 inputSource = activeSource
             )
         )

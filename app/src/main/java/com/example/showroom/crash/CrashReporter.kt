@@ -106,7 +106,7 @@ object CrashReporter {
         throwable.printStackTrace(PrintWriter(sw))
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         return buildString {
-            appendLine("=== APEX GARAGE CRASH LOG ===")
+            appendLine("=== COMBAT ROAD 2 - SUPER CRASH LOG ===")
             appendLine("Versão: $version")
             appendLine("Data/Hora: $stamp")
             appendLine("Thread: ${thread.name} (id=${thread.id})")

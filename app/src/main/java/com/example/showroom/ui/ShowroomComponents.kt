@@ -260,23 +260,23 @@ fun BrandHeaderBadge(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "APEX",
+                    text = "COMBAT ROAD 2",
                     style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 21.sp,
-                        letterSpacing = 2.5.sp
+                        fontSize = 18.sp,
+                        letterSpacing = 1.8.sp
                     ),
                     color = TelemetryWhite
                 )
                 Text(
                     text = "//",
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp),
                     color = RaceOrange
                 )
                 Text(
-                    text = "GARAGE",
+                    text = "SUPER",
                     style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 21.sp,
-                        letterSpacing = 2.2.sp
+                        fontSize = 18.sp,
+                        letterSpacing = 1.8.sp
                     ),
                     color = RaceAmber
                 )

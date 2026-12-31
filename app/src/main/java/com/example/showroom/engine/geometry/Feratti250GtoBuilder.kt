@@ -57,13 +57,13 @@ object Feratti250GtoBuilder {
             BodyStation(-1.94f, 0.27f, 0.69f, 0.40f, 0.77f, 0.54f, 0.80f, 0.74f, 0.78f, 0.74f, 0.56f, 0.75f),
             BodyStation(-2.12f, 0.31f, 0.60f, 0.42f, 0.69f, 0.54f, 0.72f, 0.76f, 0.70f, 0.76f, 0.52f, 0.76f)
         )
-        val smoothed = CarLoftSupport.smoothStations(raw, 4)
+        val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, paint.brighten(0.84f), paintMat, centerCrownBoost = 0.018f)
 
         // Subtle vintage wheel arch rolled lips
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 40, paint.brighten(1.04f), paintMat, maxTopY = 0.765f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.014f, rWheel + 0.034f, 0.052f, 40, paint.brighten(1.04f), paintMat, maxTopY = 0.825f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.765f)
+            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.014f, rWheel + 0.034f, 0.052f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.825f)
 
             // Signature TRIPLE vertical curved front-fender extractor gills (250 GTO trademark!)
             for (g in 0..2) {
@@ -148,7 +148,9 @@ object Feratti250GtoBuilder {
                 tiltBackRad = -0.34f,
                 yawRad = sign * 0.14f,
                 bezelColor = chrome,
-                bulbColor = Color4.fromHex(0xFFF2CC)
+                bulbColor = Color4.fromHex(0xFFF2CC),
+                podColor = paint,
+                podMat = paintMat
             )
         }
 
@@ -178,12 +180,12 @@ object Feratti250GtoBuilder {
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.98f) },
+            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
             railMat = VertexMaterial.CHROME,
-            thickness = 0.044f
+            thickness = 0.058f
         )
 
         for (sign in listOf(-1f, 1f)) {
@@ -191,15 +193,15 @@ object Feratti250GtoBuilder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.63f, 0.76f, 0.60f),
-                    Vec3(sign * 0.55f, 1.06f, 0.20f),
-                    Vec3(sign * 0.50f, 1.20f, -0.28f),
-                    Vec3(sign * 0.50f, 1.15f, -0.78f),
-                    Vec3(sign * 0.53f, 0.98f, -1.32f),
-                    Vec3(sign * 0.56f, 0.79f, -1.80f)
+                    Vec3(sign * 0.58f, 0.755f, 0.60f),
+                    Vec3(sign * 0.50f, 1.035f, 0.20f),
+                    Vec3(sign * 0.46f, 1.175f, -0.28f),
+                    Vec3(sign * 0.465f, 1.13f, -0.78f),
+                    Vec3(sign * 0.485f, 0.96f, -1.32f),
+                    Vec3(sign * 0.50f, 0.78f, -1.80f)
                 ),
-                widths = listOf(0.036f, 0.032f, 0.034f, 0.042f, 0.050f, 0.056f),
-                thicknesses = listOf(0.026f, 0.024f, 0.024f, 0.026f, 0.028f, 0.030f),
+                widths = listOf(0.040f, 0.036f, 0.038f, 0.046f, 0.054f, 0.060f),
+                thicknesses = listOf(0.030f, 0.028f, 0.028f, 0.030f, 0.032f, 0.034f),
                 color = paint,
                 material = paintMat
             )

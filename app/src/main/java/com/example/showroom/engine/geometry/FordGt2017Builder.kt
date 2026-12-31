@@ -82,7 +82,7 @@ object FordGt2017Builder {
         )
 
         val smoothedStations = ArrayList<Station>()
-        val subDivs = 7
+        val subDivs = 14
         for (i in 0 until stations.size - 1) {
             val s0 = stations[(i - 1).coerceAtLeast(0)]
             val s1 = stations[i]
@@ -264,8 +264,8 @@ object FordGt2017Builder {
 
         // 3. Ultra-smooth 40-segment flush OEM stamped wheel lips
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
         }
 
         // Exterior panel shut-lines hugged tightly to the Forte GT-R's pinched waist (zero floating "macarrão" seams!)
@@ -406,12 +406,12 @@ object FordGt2017Builder {
         // Real, thick, sculpted, watertight painted roof panel!
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.98f) },
+            stations = canopyStations.subList(2, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.95f),
             railMat = paintMat,
-            thickness = 0.048f,
+            thickness = 0.058f,
             addAntennaFin = false
         )
         // Twin black racing stripes seamlessly continuing across the solid roof panel!
@@ -422,10 +422,10 @@ object FordGt2017Builder {
                 val (z0, y0, _) = canopyStations[rIdx]
                 val (z1, y1, _) = canopyStations[rIdx + 1]
                 mb.addQuad(
-                    Vec3(lo, y0 + 0.058f, z0),
-                    Vec3(hi, y0 + 0.058f, z0),
-                    Vec3(hi, y1 + 0.058f, z1),
-                    Vec3(lo, y1 + 0.058f, z1),
+                    Vec3(lo, y0 + 0.048f, z0),
+                    Vec3(hi, y0 + 0.048f, z0),
+                    Vec3(hi, y1 + 0.048f, z1),
+                    Vec3(lo, y1 + 0.048f, z1),
                     stripeCol, stripeMat
                 )
             }
@@ -436,14 +436,14 @@ object FordGt2017Builder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.70f, 0.68f, 0.97f),
-                    Vec3(sign * 0.60f, 0.88f, 0.68f),
-                    Vec3(sign * 0.52f, 1.045f, 0.36f),
-                    Vec3(sign * 0.49f, 1.095f, 0.08f),
-                    Vec3(sign * 0.48f, 1.088f, -0.28f)
+                    Vec3(sign * 0.65f, 0.67f, 0.97f),
+                    Vec3(sign * 0.555f, 0.865f, 0.68f),
+                    Vec3(sign * 0.485f, 1.025f, 0.36f),
+                    Vec3(sign * 0.455f, 1.075f, 0.08f),
+                    Vec3(sign * 0.445f, 1.068f, -0.28f)
                 ),
-                widths = listOf(0.052f, 0.044f, 0.040f, 0.038f, 0.044f),
-                thicknesses = listOf(0.032f, 0.028f, 0.026f, 0.025f, 0.028f),
+                widths = listOf(0.056f, 0.048f, 0.044f, 0.042f, 0.048f),
+                thicknesses = listOf(0.036f, 0.032f, 0.030f, 0.029f, 0.032f),
                 color = paint,
                 material = paintMat
             )

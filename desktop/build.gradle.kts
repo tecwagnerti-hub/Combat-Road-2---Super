@@ -89,7 +89,7 @@ application {
 }
 
 tasks.named<Jar>("jar") {
-    archiveBaseName.set("apex-garage-desktop")
+    archiveBaseName.set("combat-road-2-super-desktop")
     archiveVersion.set("")
     manifest {
         attributes["Main-Class"] = "com.example.desktop.MainKt"

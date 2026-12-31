@@ -13,6 +13,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.SurfaceHolder
 import com.example.showroom.engine.gl.ShowroomRenderer
 import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.CameraPreset
@@ -38,7 +39,10 @@ import kotlin.math.abs
  * generating any procedural data for the next scene.
  */
 @SuppressLint("ViewConstructor")
-class GameHostGLView(context: Context) : GLSurfaceView(context) {
+class GameHostGLView(
+    context: Context,
+    initialGraphicsSettings: GraphicsSettings = GraphicsSettings()
+) : GLSurfaceView(context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     val sceneManager = SceneManager(runOnGlThread = { block -> queueEvent(block) })
@@ -138,8 +142,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var activeSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
     private var nativeLayoutWidth: Int = 0
     private var nativeLayoutHeight: Int = 0
+    private var currentSurfaceWidth: Int = 0
+    private var currentSurfaceHeight: Int = 0
+    private var isSurfaceLive: Boolean = false
+    private var isHostResumed: Boolean = false
     private var appliedResolutionScale: Float = -1f
-    private var latestGraphicsSettings: GraphicsSettings = GraphicsSettings()
+    private var latestGraphicsSettings: GraphicsSettings = initialGraphicsSettings
     private var latestAudioSettings: com.example.showroom.engine.model.AudioSettings =
         com.example.showroom.engine.model.AudioSettings()
     private var latestControlSettings: com.example.showroom.engine.model.ControlSettings =
@@ -443,7 +451,26 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
 
     // --- Lifecycle ---
 
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        isSurfaceLive = true
+        super.surfaceCreated(holder)
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+        currentSurfaceWidth = w
+        currentSurfaceHeight = h
+        super.surfaceChanged(holder, format, w, h)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        isSurfaceLive = false
+        currentSurfaceWidth = 0
+        currentSurfaceHeight = 0
+        super.surfaceDestroyed(holder)
+    }
+
     override fun onResume() {
+        isHostResumed = true
         super.onResume()
         val paused = activeRace()?.isPaused ?: true
         raceAudioEngine?.setPaused(paused || !isRaceSceneActive)
@@ -451,6 +478,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     }
 
     override fun onPause() {
+        isHostResumed = false
         raceHaptics?.cancelAll()
         raceAudioEngine?.setPaused(true)
         gameMusicPlayer.setPaused(true)
@@ -495,7 +523,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && h > 0) {
+        if (w > 0 && h > 0 && (w != nativeLayoutWidth || h != nativeLayoutHeight)) {
             nativeLayoutWidth = w
             nativeLayoutHeight = h
             appliedResolutionScale = -1f
@@ -508,12 +536,26 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         if (nativeLayoutWidth <= 0 || nativeLayoutHeight <= 0) return
         if (kotlin.math.abs(scale - appliedResolutionScale) < 0.01f) return
         appliedResolutionScale = scale
-        if (scale in 0.98f..1.02f) {
-            holder.setSizeFromLayout()
-        } else {
-            val targetW = (nativeLayoutWidth * scale).toInt().coerceAtLeast(320)
-            val targetH = (nativeLayoutHeight * scale).toInt().coerceAtLeast(240)
-            holder.setFixedSize(targetW, targetH)
+        val useNative = scale in 0.98f..1.02f
+        val targetW = if (useNative) nativeLayoutWidth else (nativeLayoutWidth * scale).toInt().coerceAtLeast(320)
+        val targetH = if (useNative) nativeLayoutHeight else (nativeLayoutHeight * scale).toInt().coerceAtLeast(240)
+        if (currentSurfaceWidth == targetW && currentSurfaceHeight == targetH) return
+        // Pause GLThread synchronously before changing SurfaceHolder fixed size so EGL destroys
+        // the old-sized surface and BLASTBufferQueue never rejects an in-flight buffer of the previous size.
+        val shouldBounceGl = isSurfaceLive && isHostResumed
+        if (shouldBounceGl) {
+            super.onPause()
+        }
+        try {
+            if (useNative) {
+                holder.setSizeFromLayout()
+            } else {
+                holder.setFixedSize(targetW, targetH)
+            }
+        } finally {
+            if (shouldBounceGl) {
+                super.onResume()
+            }
         }
     }
 
@@ -827,9 +869,14 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 pushInput()
                 return true
             }
-            // Keyboard hold-to-use Nitro
-            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
+            // Keyboard toggle Nitro (press once to activate, press again to deactivate)
+            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
             KeyEvent.KEYCODE_N -> {
+                activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
+                if (!isRepeat) triggerNitro()
+                return true
+            }
+            KeyEvent.KEYCODE_SPACE -> {
                 activeSource = if (isGamepad) ActiveInputSource.GAMEPAD else ActiveInputSource.KEYBOARD
                 pressedKeys.add(keyCode)
                 pushInput()
@@ -882,11 +929,10 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 if (!isRepeat) rr.cycleCameraMode()
                 return true
             }
-            // Joystick R1 = hold Nitro while pressed (release stops)
+            // Joystick R1 = toggle Nitro on/off
             KeyEvent.KEYCODE_BUTTON_R1 -> {
                 activeSource = ActiveInputSource.GAMEPAD
-                gamepadNitroHeld = true
-                pushInput()
+                if (!isRepeat) triggerNitro()
                 return true
             }
             // Joystick L2 = brake
@@ -971,8 +1017,6 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
-                gamepadNitroHeld = false
-                pushInput()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L2 -> {
@@ -996,6 +1040,10 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (handleRaceJoystickMotion(event)) return true
         return super.onGenericMotionEvent(event)
+    }
+
+    fun setShowroomStickOrbit(x: Float, y: Float) {
+        activeShowroom()?.setStickOrbit(x, y)
     }
 
     fun handleMenuJoystickMotion(event: MotionEvent): Boolean {
@@ -1114,8 +1162,8 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 brake = brake,
                 handbrake = handbrake,
                 autoThrottle = autoThrottleEnabled,
-                nitroHeld = nitroHeld,
-                nitroHoldControl = true,
+                nitroHeld = false,
+                nitroHoldControl = false,
                 inputSource = activeSource
             )
         )

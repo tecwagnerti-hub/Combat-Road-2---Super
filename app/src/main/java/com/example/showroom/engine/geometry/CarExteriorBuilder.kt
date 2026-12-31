@@ -110,7 +110,7 @@ object CarExteriorBuilder {
         }
 
         val smoothedStations = ArrayList<BodyStation>()
-        val subDivs = 4
+        val subDivs = 8
         for (i in 0 until stations.size - 1) {
             val s0 = stations[(i - 1).coerceAtLeast(0)]
             val s1 = stations[i]
@@ -123,7 +123,7 @@ object CarExteriorBuilder {
         smoothedStations.add(stations.last())
 
         val rings = smoothedStations.map { st ->
-            listOf(
+            val base = listOf(
                 Vec3(0f, st.bottomY, st.z),
                 Vec3(st.halfWBottom, st.bottomY, st.z),
                 Vec3(st.halfWSill, st.sillY, st.z),
@@ -139,6 +139,21 @@ object CarExteriorBuilder {
                 Vec3(-st.halfWSill, st.sillY, st.z),
                 Vec3(-st.halfWBottom, st.bottomY, st.z)
             )
+            val n = base.size
+            val smoothRing = ArrayList<Vec3>(n * 2)
+            for (idx in 0 until n) {
+                val p0 = base[(idx - 1 + n) % n]
+                val p1 = base[idx]
+                val p2 = base[(idx + 1) % n]
+                val p3 = base[(idx + 2) % n]
+                smoothRing.add(p1)
+                val isFlatEdge = (idx == 0 || idx == n - 1)
+                smoothRing.add(
+                    if (isFlatEdge) (p1 + p2) * 0.5f
+                    else Vec3(catmull(p0.x, p1.x, p2.x, p3.x, 0.5f), catmull(p0.y, p1.y, p2.y, p3.y, 0.5f), p1.z)
+                )
+            }
+            smoothRing
         }
 
         mb.addLoft(
@@ -149,14 +164,16 @@ object CarExteriorBuilder {
             capStart = true,
             capEnd = true,
             ringColorFn = { _, segIdx ->
+                val baseSeg = segIdx / 2
                 when {
-                    segIdx == 0 || segIdx == 13 || segIdx == 1 || segIdx == 12 -> darkTrim
+                    baseSeg == 0 || baseSeg == 13 || baseSeg == 1 || baseSeg == 12 -> darkTrim
                     else -> paintColor
                 }
             },
             ringMaterialFn = { _, segIdx ->
+                val baseSeg = segIdx / 2
                 when {
-                    segIdx == 0 || segIdx == 13 || segIdx == 1 || segIdx == 12 -> VertexMaterial.DARK_PLASTIC
+                    baseSeg == 0 || baseSeg == 13 || baseSeg == 1 || baseSeg == 12 -> VertexMaterial.DARK_PLASTIC
                     else -> paintMat
                 }
             }
@@ -192,8 +209,8 @@ object CarExteriorBuilder {
             else -> 0.86f
         }
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 40, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 40, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 64, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
 
             mb.addStrut(Vec3(sign * 0.88f, 0.71f, 0.56f), Vec3(sign * 1.04f, 0.81f, 0.50f), 0.015f, 5, carbon, VertexMaterial.CARBON_FIBER)
             mb.addChamferedPrism(
@@ -268,12 +285,23 @@ object CarExteriorBuilder {
                 mb.addPipeZ(Vec3(sign * 0.44f, 0.27f, -2.24f), 0.036f, 0.048f, 0.18f, 14, chrome, darkTrim, VertexMaterial.CHROME, -0.015f)
                 mb.addPipeZ(Vec3(sign * 0.56f, 0.27f, -2.23f), 0.036f, 0.048f, 0.18f, 14, chrome, darkTrim, VertexMaterial.CHROME, -0.015f)
             }
+        } else if (car == ShowroomCarId.MONZA_RS) {
+            // Sculpted proud carbon twin-exit exhaust surround pod cleanly centered BELOW taillights & ABOVE diffuser
+            mb.addChamferedPrism(Vec3(0f, 0.455f, -2.266f), 0.21f, 0.078f, 0.038f, 0.016f, carbon, VertexMaterial.CARBON_FIBER)
+            mb.addChamferedPrism(Vec3(0f, 0.455f, -2.290f), 0.175f, 0.058f, 0.016f, 0.008f, darkTrim, VertexMaterial.MATTE_RUBBER)
+            for (sign in listOf(-1f, 1f)) {
+                mb.addPipeZ(
+                    Vec3(sign * 0.088f, 0.455f, -2.275f),
+                    0.038f, 0.052f, 0.20f, 20,
+                    titaniumBlue, darkTrim, VertexMaterial.CHROME, -0.012f
+                )
+            }
         } else {
             for (sign in listOf(-1f, 1f)) {
                 mb.addPipeZ(
-                    Vec3(sign * if (car == ShowroomCarId.MONZA_RS) 0.10f else 0.38f, if (car == ShowroomCarId.MONZA_RS) 0.56f else 0.30f, -2.22f),
-                    0.044f, 0.058f, 0.20f, 14,
-                    titaniumBlue, darkTrim, VertexMaterial.CHROME, -0.02f
+                    Vec3(sign * 0.38f, 0.30f, -2.25f),
+                    0.044f, 0.058f, 0.20f, 20,
+                    titaniumBlue, darkTrim, VertexMaterial.CHROME, -0.015f
                 )
             }
         }
@@ -286,7 +314,8 @@ object CarExteriorBuilder {
             halfW = if (car == ShowroomCarId.TITAN_V8) 0.76f else 0.74f,
             paint = paintColor,
             paintMat = paintMat,
-            badgeColor = chrome
+            badgeColor = chrome,
+            skipPlatePocket = (car == ShowroomCarId.MONZA_RS)
         )
 
         // Properly seated, visible multi-projector headlights aligned strictly OUTSIDE the front surface

@@ -53,7 +53,7 @@ enum class LoadingSituation(
     val accentHex: Long
 ) {
     GARAGE_STARTUP(
-        title = "APEX GARAGE",
+        title = "COMBAT ROAD 2 - SUPER",
         subtitle = "PREPARANDO SHOWROOM 3D",
         imageResId = R.drawable.img_load_pack_race_1798647312435,
         tip = "Use a garagem para personalizar pintura, rodas e aerofólio antes de ir à pista.",
@@ -102,11 +102,7 @@ fun LoadingTransitionScreen(
         animationSpec = tween(durationMillis = 220),
         label = "loading_bar"
     )
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(situation.imageResId)
-    } else {
-        null
-    }
+    val artworkPainter = painterResource(situation.imageResId)
 
     Box(
         modifier = modifier
@@ -114,27 +110,27 @@ fun LoadingTransitionScreen(
             .background(AsphaltObsidian)
             .testTag("loading_transition_screen")
     ) {
-        // Fullscreen cinematic race / explosion / crash artwork decoded asynchronously via Coil 2
+        // Fullscreen cinematic race / explosion / crash artwork rendered immediately with zero blank flash
         AsyncImage(
             model = situation.imageResId,
             contentDescription = situation.title,
-            placeholder = previewPainter,
-            error = previewPainter,
+            placeholder = artworkPainter,
+            error = artworkPainter,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Modern GRID 2 dramatic dark vignette & lower gradient scrim for razor-sharp readability
+        // Subtle dark vignette & lower scrim so center artwork stays crisp and solid
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to AsphaltObsidian.copy(alpha = 0.62f),
-                            0.35f to AsphaltObsidian.copy(alpha = 0.16f),
-                            0.68f to AsphaltObsidian.copy(alpha = 0.68f),
-                            1.0f to AsphaltObsidian.copy(alpha = 0.96f)
+                            0.0f to AsphaltObsidian.copy(alpha = 0.42f),
+                            0.35f to AsphaltObsidian.copy(alpha = 0.05f),
+                            0.68f to AsphaltObsidian.copy(alpha = 0.45f),
+                            1.0f to AsphaltObsidian.copy(alpha = 0.90f)
                         )
                     )
                 )

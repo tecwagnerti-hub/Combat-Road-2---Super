@@ -35,7 +35,7 @@ object CarLoftSupport {
         return 0.5f * ((2f * p1) + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
     }
 
-    fun smoothStations(raw: List<BodyStation>, subDivs: Int = 6): List<BodyStation> {
+    fun smoothStations(raw: List<BodyStation>, subDivs: Int = 8): List<BodyStation> {
         val out = ArrayList<BodyStation>((raw.size - 1) * subDivs + 1)
         for (i in 0 until raw.size - 1) {
             val s0 = raw[(i - 1).coerceAtLeast(0)]
@@ -66,6 +66,32 @@ object CarLoftSupport {
         return out
     }
 
+    private fun subdivideClosedRing(base: List<Vec3>): List<Vec3> {
+        val n = base.size
+        val out = ArrayList<Vec3>(n * 2)
+        for (i in 0 until n) {
+            val p0 = base[(i - 1 + n) % n]
+            val p1 = base[i]
+            val p2 = base[(i + 1) % n]
+            val p3 = base[(i + 2) % n]
+            out.add(p1)
+            // Keep sharp underbody/sill crease crisp on segments 0 and n-1; smoothly curve sides/fenders/hood
+            val isFlatEdge = (i == 0 || i == n - 1)
+            out.add(
+                if (isFlatEdge) {
+                    (p1 + p2) * 0.5f
+                } else {
+                    Vec3(
+                        catmull(p0.x, p1.x, p2.x, p3.x, 0.5f),
+                        catmull(p0.y, p1.y, p2.y, p3.y, 0.5f),
+                        p1.z
+                    )
+                }
+            )
+        }
+        return out
+    }
+
     fun emitBodyLoft(
         mb: MeshBuilder,
         smoothed: List<BodyStation>,
@@ -79,7 +105,7 @@ object CarLoftSupport {
         extraMatFn: ((rIdx: Int, segIdx: Int) -> VertexMaterial?)? = null
     ) {
         val rings = smoothed.map { st ->
-            listOf(
+            val base = listOf(
                 Vec3(0f, st.bottomY, st.z),
                 Vec3(st.hwBottom, st.bottomY, st.z),
                 Vec3(st.hwSill, st.sillY, st.z),
@@ -95,6 +121,7 @@ object CarLoftSupport {
                 Vec3(-st.hwSill, st.sillY, st.z),
                 Vec3(-st.hwBottom, st.bottomY, st.z)
             )
+            subdivideClosedRing(base)
         }
         mb.addLoft(
             rings = rings,
@@ -104,14 +131,16 @@ object CarLoftSupport {
             capStart = true,
             capEnd = true,
             ringColorFn = { rIdx, segIdx ->
-                extraColorFn?.invoke(rIdx, segIdx) ?: when (segIdx) {
+                val baseSeg = segIdx / 2
+                extraColorFn?.invoke(rIdx, baseSeg) ?: when (baseSeg) {
                     0, 13 -> darkTrim
                     1, 12 -> sillColor
                     else -> paint
                 }
             },
             ringMaterialFn = { rIdx, segIdx ->
-                extraMatFn?.invoke(rIdx, segIdx) ?: when (segIdx) {
+                val baseSeg = segIdx / 2
+                extraMatFn?.invoke(rIdx, baseSeg) ?: when (baseSeg) {
                     0, 13 -> VertexMaterial.DARK_PLASTIC
                     1, 12 -> sillMat
                     else -> paintMat
@@ -121,7 +150,8 @@ object CarLoftSupport {
     }
 
     /**
-     * Sculpted round classic/911 chrome-bezel headlight with recessed reflector dish & clear/warm bulb.
+     * Deep 3D sculpted round classic/911 headlamp pod with solid painted rear fender bucket/cowl,
+     * recessed dark reflector dish, inner projector barrel, chrome bezel ring, and optional 4-point LED DRLs.
      */
     fun buildRoundHeadlight(
         mb: MeshBuilder,
@@ -131,44 +161,119 @@ object CarLoftSupport {
         yawRad: Float,
         bezelColor: Color4 = Color4.fromHex(0xD4DCE6),
         bulbColor: Color4 = Color4.fromHex(0xFFF6DC),
-        addHaloRing: Boolean = false
+        addHaloRing: Boolean = false,
+        fourPointDrl: Boolean = false,
+        podColor: Color4? = null,
+        podMat: VertexMaterial = VertexMaterial.PAINT_TOOL
     ) {
         fun xform(local: Vec3): Vec3 = local.rotateX(tiltBackRad).rotateY(yawRad) + center
-        val segs = 16
+        val segs = 28
+        val darkHousing = Color4.fromHex(0x10151C)
+        val reflectorChrome = Color4.fromHex(0xB8C4D4)
+
+        // 1. Solid deep 3D rear housing barrel / painted fender cowl so headlight NEVER looks like a flat coin!
+        if (podColor != null) {
+            val cowlDepth = radius * 3.1f
+            val cowlStations = listOf(
+                Triple(0.012f, radius * 1.07f, 0f),
+                Triple(-radius * 0.65f, radius * 1.13f, -radius * 0.04f),
+                Triple(-radius * 1.65f, radius * 1.16f, -radius * 0.14f),
+                Triple(-cowlDepth, radius * 0.96f, -radius * 0.28f)
+            )
+            val cowlRings = cowlStations.map { (lz, lr, ly) ->
+                (0 until segs).map { i ->
+                    val a = (i.toFloat() / segs) * (PI * 2.0).toFloat()
+                    xform(Vec3(cos(a) * lr, sin(a) * lr * 0.94f + ly, lz))
+                }
+            }
+            mb.addLoft(cowlRings, podColor, podMat, closedRing = true, capStart = false, capEnd = true)
+        } else {
+            // Solid dark anodized bucket extending deep into the fender cavity
+            mb.addStrut(
+                xform(Vec3(0f, 0f, -radius * 1.85f)),
+                xform(Vec3(0f, 0f, 0.010f)),
+                radius = radius * 1.04f, sides = segs,
+                color = darkHousing, material = VertexMaterial.DARK_PLASTIC
+            )
+        }
+
+        // 2. Stepped recessed inner reflector bowl (dark rim -> curved silvered dish -> deep projector recess)
+        val bowlStations = listOf(
+            radius * 0.98f to 0.012f,
+            radius * 0.88f to -0.018f,
+            radius * 0.72f to -radius * 0.42f,
+            radius * 0.48f to -radius * 0.62f,
+            radius * 0.24f to -radius * 0.68f
+        )
+        val bowlRings = bowlStations.map { (lr, lz) ->
+            (0 until segs).map { i ->
+                val a = (i.toFloat() / segs) * (PI * 2.0).toFloat()
+                xform(Vec3(cos(a) * lr, sin(a) * lr, lz))
+            }
+        }
+        mb.addLoft(
+            rings = bowlRings,
+            color = reflectorChrome,
+            material = VertexMaterial.CHROME,
+            closedRing = true,
+            capStart = false,
+            capEnd = true,
+            ringColorFn = { rIdx, _ -> if (rIdx == 0) darkHousing else reflectorChrome },
+            ringMaterialFn = { rIdx, _ -> if (rIdx == 0) VertexMaterial.DARK_PLASTIC else VertexMaterial.CHROME }
+        )
+
+        // 3. Outer sculpted chrome bezel ring (28 segments, silky round!)
         for (i in 0 until segs) {
             val a0 = (i.toFloat() / segs) * (PI * 2.0).toFloat()
             val a1 = ((i + 1).toFloat() / segs) * (PI * 2.0).toFloat()
             val c0 = cos(a0); val s0 = sin(a0)
             val c1 = cos(a1); val s1 = sin(a1)
             mb.addStrut(
-                xform(Vec3(c0 * radius, s0 * radius, 0.012f)),
-                xform(Vec3(c1 * radius, s1 * radius, 0.012f)),
-                radius = radius * 0.14f, sides = 5,
+                xform(Vec3(c0 * radius * 0.99f, s0 * radius * 0.99f, 0.014f)),
+                xform(Vec3(c1 * radius * 0.99f, s1 * radius * 0.99f, 0.014f)),
+                radius = radius * 0.11f, sides = 8,
                 color = bezelColor, material = VertexMaterial.CHROME
             )
-            if (addHaloRing) {
+            if (addHaloRing && !fourPointDrl) {
                 mb.addStrut(
-                    xform(Vec3(c0 * radius * 0.72f, s0 * radius * 0.72f, 0.020f)),
-                    xform(Vec3(c1 * radius * 0.72f, s1 * radius * 0.72f, 0.020f)),
-                    radius = radius * 0.07f, sides = 4,
+                    xform(Vec3(c0 * radius * 0.72f, s0 * radius * 0.72f, 0.016f)),
+                    xform(Vec3(c1 * radius * 0.72f, s1 * radius * 0.72f, 0.016f)),
+                    radius = radius * 0.055f, sides = 6,
                     color = Color4.fromHex(0xF6FBFF), material = VertexMaterial.EMISSIVE_STRONG
                 )
             }
         }
-        // Dark housing dish
+
+        // 4. Deep central bi-LED projector barrel + chrome shroud + bright convex glass lens
         mb.addStrut(
-            xform(Vec3(0f, 0f, -0.022f)),
-            xform(Vec3(0f, 0f, 0.008f)),
-            radius = radius * 0.90f, sides = 16,
-            color = Color4.fromHex(0x161B23), material = VertexMaterial.DARK_PLASTIC
+            xform(Vec3(0f, 0f, -radius * 0.64f)),
+            xform(Vec3(0f, 0f, -0.004f)),
+            radius = radius * 0.44f, sides = 20,
+            color = darkHousing, material = VertexMaterial.DARK_PLASTIC
         )
-        // Bright projector/glass reflector center
         mb.addStrut(
-            xform(Vec3(0f, 0f, 0.002f)),
-            xform(Vec3(0f, 0f, 0.026f)),
-            radius = radius * 0.64f, sides = 14,
+            xform(Vec3(0f, 0f, -radius * 0.12f)),
+            xform(Vec3(0f, 0f, 0.010f)),
+            radius = radius * 0.40f, sides = 20,
+            color = bezelColor, material = VertexMaterial.CHROME
+        )
+        mb.addStrut(
+            xform(Vec3(0f, 0f, -0.002f)),
+            xform(Vec3(0f, 0f, 0.022f)),
+            radius = radius * 0.32f, sides = 20,
             color = bulbColor, material = VertexMaterial.EMISSIVE_STRONG
         )
+
+        // 5. Optional Porscha 911 signature 4-point matrix LED DRLs around the central projector
+        if (fourPointDrl) {
+            val drlColor = Color4.fromHex(0xF6FBFF)
+            for (angDeg in listOf(45f, 135f, 225f, 315f)) {
+                val a = angDeg * (PI / 180.0).toFloat()
+                val pIn = xform(Vec3(cos(a) * radius * 0.46f, sin(a) * radius * 0.46f, 0.004f))
+                val pOut = xform(Vec3(cos(a) * radius * 0.72f, sin(a) * radius * 0.72f, 0.018f))
+                mb.addStrut(pIn, pOut, radius = radius * 0.095f, sides = 8, color = drlColor, material = VertexMaterial.EMISSIVE_STRONG)
+            }
+        }
     }
 
     /**
@@ -182,10 +287,10 @@ object CarLoftSupport {
         ringColor: Color4 = Color4.fromHex(0xFF1A2A),
         innerColor: Color4 = Color4.fromHex(0x2B090E)
     ) {
-        val segs = 16
+        val segs = 28
         mb.addStrut(
-            center + Vec3(0f, 0f, 0.020f),
-            center + Vec3(0f, 0f, -0.018f),
+            center + Vec3(0f, 0f, 0.032f),
+            center + Vec3(0f, 0f, -0.020f),
             radius = outerR * 1.08f, sides = segs,
             color = bezelColor, material = VertexMaterial.DARK_PLASTIC
         )
@@ -193,16 +298,16 @@ object CarLoftSupport {
             val a0 = (i.toFloat() / segs) * (PI * 2.0).toFloat()
             val a1 = ((i + 1).toFloat() / segs) * (PI * 2.0).toFloat()
             mb.addStrut(
-                center + Vec3(cos(a0) * outerR * 0.80f, sin(a0) * outerR * 0.80f, -0.020f),
-                center + Vec3(cos(a1) * outerR * 0.80f, sin(a1) * outerR * 0.80f, -0.020f),
-                radius = outerR * 0.22f, sides = 5,
+                center + Vec3(cos(a0) * outerR * 0.80f, sin(a0) * outerR * 0.80f, -0.022f),
+                center + Vec3(cos(a1) * outerR * 0.80f, sin(a1) * outerR * 0.80f, -0.022f),
+                radius = outerR * 0.22f, sides = 6,
                 color = ringColor, material = VertexMaterial.EMISSIVE_STRONG
             )
         }
         mb.addStrut(
-            center + Vec3(0f, 0f, 0.005f),
-            center + Vec3(0f, 0f, -0.022f),
-            radius = outerR * 0.50f, sides = 12,
+            center + Vec3(0f, 0f, 0.008f),
+            center + Vec3(0f, 0f, -0.024f),
+            radius = outerR * 0.50f, sides = 18,
             color = innerColor, material = VertexMaterial.DARK_PLASTIC
         )
     }

@@ -158,10 +158,18 @@ class ShowroomRenderer(
         targetFov = preset.fovDeg
     }
 
+    private var stickOrbitX = 0f
+    private var stickOrbitY = 0f
+
     fun onOrbitDrag(deltaX: Float, deltaY: Float) {
         autoOrbit = false
         targetYaw -= deltaX * 0.28f
         targetPitch = (targetPitch + deltaY * 0.20f).coerceIn(3.5f, 68f)
+    }
+
+    fun setStickOrbit(x: Float, y: Float) {
+        stickOrbitX = x.coerceIn(-1f, 1f)
+        stickOrbitY = y.coerceIn(-1f, 1f)
     }
 
     fun onZoom(scaleFactor: Float) {
@@ -232,8 +240,12 @@ class ShowroomRenderer(
         val clampedDt = dt.coerceIn(0.001f, 0.05f)
         elapsedTime += clampedDt
 
-        // Smooth camera damping & cinematic showroom auto-orbit
-        if (autoOrbit) {
+        // Smooth left-analog stick orbit (mirrors touch drag in garage/showroom)
+        if (kotlin.math.abs(stickOrbitX) > 0.01f || kotlin.math.abs(stickOrbitY) > 0.01f) {
+            autoOrbit = false
+            targetYaw -= stickOrbitX * clampedDt * 125f
+            targetPitch = (targetPitch + stickOrbitY * clampedDt * 75f).coerceIn(3.5f, 68f)
+        } else if (autoOrbit) {
             targetYaw += clampedDt * 7.5f
         }
         if (turntableSpin) {

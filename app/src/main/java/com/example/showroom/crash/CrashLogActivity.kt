@@ -99,12 +99,12 @@ class CrashLogActivity : ComponentActivity() {
 
     private fun copyLogToClipboard(report: String) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Apex Garage Crash Log", report))
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Combat Road 2 - Super Crash Log", report))
         Toast.makeText(this, "Log copiado!", Toast.LENGTH_SHORT).show()
     }
 
     private fun sendLogByEmail(version: String, report: String) {
-        val subject = "Apex Garage Crash Log - $version"
+        val subject = "Combat Road 2 - Super Crash Log - $version"
         val mailUri = Uri.parse("mailto:${CrashReporter.SUPPORT_EMAIL}")
         val emailIntent = Intent(Intent.ACTION_SENDTO, mailUri).apply {
             putExtra(Intent.EXTRA_EMAIL, arrayOf(CrashReporter.SUPPORT_EMAIL))

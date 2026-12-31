@@ -112,7 +112,8 @@ fun ShowroomScreen(
     val authState by googleAuthManager.authState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val gameHostView = remember(context) { GameHostGLView(context) }
+    val initialGraphicsSettings = remember(context) { SettingsStore.loadGraphicsSettings(context) }
+    val gameHostView = remember(context) { GameHostGLView(context, initialGraphicsSettings) }
     val joystickMenuDecoder = remember { JoystickMenuRepeatDecoder() }
 
     LaunchedEffect(context) {
@@ -437,16 +438,44 @@ fun ShowroomScreen(
         }
     }
 
-    DisposableEffect(dispatchMenuAction) {
+    DisposableEffect(dispatchMenuAction, uiState.mode, uiState.isOptionsOpen, gameHostView) {
         onMenuKeyHandlerChanged { event ->
             val action = keyEventToMenuAction(event) ?: return@onMenuKeyHandlerChanged false
             dispatchMenuAction(action)
         }
         onMenuMotionHandlerChanged { event ->
+            val canOrbitGarage = !uiState.isOptionsOpen &&
+                (uiState.mode == ShowroomScreenMode.GARAGE ||
+                    uiState.mode == ShowroomScreenMode.CAMERA ||
+                    uiState.mode == ShowroomScreenMode.HOME)
+            if (canOrbitGarage) {
+                val rawX = event.getAxisValue(android.view.MotionEvent.AXIS_X)
+                val rawY = event.getAxisValue(android.view.MotionEvent.AXIS_Y)
+                val mag = kotlin.math.hypot(rawX.toDouble(), rawY.toDouble()).toFloat()
+                if (mag > 0.15f) {
+                    val scale = ((mag - 0.15f) / 0.85f).coerceIn(0f, 1f) / mag
+                    gameHostView.setShowroomStickOrbit(rawX * scale, rawY * scale)
+                    return@onMenuMotionHandlerChanged true
+                } else {
+                    gameHostView.setShowroomStickOrbit(0f, 0f)
+                }
+                // Let D-pad HAT axes still navigate garage tabs when left stick is centered
+                val hatX = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X)
+                val hatY = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y)
+                if (kotlin.math.abs(hatX) > 0.55f || kotlin.math.abs(hatY) > 0.55f) {
+                    val action = joystickMenuDecoder.decode(event) ?: return@onMenuMotionHandlerChanged false
+                    return@onMenuMotionHandlerChanged dispatchMenuAction(action)
+                }
+                val action = joystickMenuDecoder.decode(event)
+                return@onMenuMotionHandlerChanged action != null && dispatchMenuAction(action)
+            } else {
+                gameHostView.setShowroomStickOrbit(0f, 0f)
+            }
             val action = joystickMenuDecoder.decode(event) ?: return@onMenuMotionHandlerChanged false
             dispatchMenuAction(action)
         }
         onDispose {
+            gameHostView.setShowroomStickOrbit(0f, 0f)
             onMenuKeyHandlerChanged { false }
             onMenuMotionHandlerChanged { false }
         }
@@ -569,7 +598,7 @@ fun ShowroomScreen(
                 cameraPreset = uiState.cameraPreset,
                 autoOrbit = uiState.autoOrbit,
                 turntableSpin = uiState.turntableSpin,
-                graphicsSettings = uiState.graphicsSettings,
+                graphicsSettings = if (!hasBootedShowroom) initialGraphicsSettings else uiState.graphicsSettings,
                 onProgress = { progress, stage ->
                     loadProgress = progress
                     loadStage = stage
@@ -718,7 +747,7 @@ fun ShowroomScreen(
                 onFirePowerUp = { forward ->
                     gameHostView.firePowerUp(isForward = forward, explicitBack = !forward)
                 },
-                onNitroHeldChanged = { held -> gameHostView.setHudNitroHeld(held) },
+                onNitroHeldChanged = null,
                 onOpenOptions = {
                     optionsFocusedRow = 0
                     vm.setOptionsOpen(true)

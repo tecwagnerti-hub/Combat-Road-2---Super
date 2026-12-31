@@ -56,13 +56,13 @@ object Feratti488Builder {
             BodyStation(-2.06f, 0.24f, 0.84f, 0.35f, 0.93f, 0.51f, 0.97f, 0.78f, 0.95f, 0.79f, 0.66f, 0.77f),
             BodyStation(-2.26f, 0.29f, 0.74f, 0.38f, 0.84f, 0.51f, 0.88f, 0.74f, 0.86f, 0.75f, 0.60f, 0.73f)
         )
-        val smoothed = CarLoftSupport.smoothStations(raw, 4)
+        val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, carbon, VertexMaterial.CARBON_FIBER)
 
         // Wheel arch flares
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.038f, 0.062f, 40, paint.brighten(1.04f), paintMat, maxTopY = 0.755f)
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.042f, 0.070f, 40, paint.brighten(1.04f), paintMat, maxTopY = 0.845f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.038f, 0.062f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.755f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.042f, 0.070f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.845f)
         }
 
         // Crisp panel shut-lines, flush handles & sculpted side intakes
@@ -159,12 +159,12 @@ object Feratti488Builder {
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
+            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.92f),
             railMat = paintMat,
-            thickness = 0.048f
+            thickness = 0.058f
         )
 
         // Sweeping painted flying C-pillar buttresses framing the glass V8 bay
@@ -173,15 +173,15 @@ object Feratti488Builder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.72f, 0.70f, 0.94f),
-                    Vec3(sign * 0.62f, 0.94f, 0.56f),
-                    Vec3(sign * 0.55f, 1.12f, 0.14f),
-                    Vec3(sign * 0.54f, 1.14f, -0.28f),
-                    Vec3(sign * 0.57f, 1.03f, -0.74f),
-                    Vec3(sign * 0.62f, 0.87f, -1.24f)
+                    Vec3(sign * 0.66f, 0.695f, 0.94f),
+                    Vec3(sign * 0.57f, 0.92f, 0.56f),
+                    Vec3(sign * 0.51f, 1.10f, 0.14f),
+                    Vec3(sign * 0.50f, 1.12f, -0.28f),
+                    Vec3(sign * 0.53f, 1.01f, -0.74f),
+                    Vec3(sign * 0.57f, 0.86f, -1.24f)
                 ),
-                widths = listOf(0.054f, 0.046f, 0.042f, 0.044f, 0.058f, 0.068f),
-                thicknesses = listOf(0.032f, 0.028f, 0.028f, 0.028f, 0.032f, 0.036f),
+                widths = listOf(0.058f, 0.048f, 0.044f, 0.048f, 0.062f, 0.072f),
+                thicknesses = listOf(0.036f, 0.032f, 0.032f, 0.032f, 0.036f, 0.040f),
                 color = paint,
                 material = paintMat
             )

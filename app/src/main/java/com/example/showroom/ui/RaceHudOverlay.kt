@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -1216,16 +1217,27 @@ private fun MinimalTrackOutline(
     }
     Canvas(modifier = modifier) {
         if (outline.size < 3) return@Canvas
+        drawRoundRect(
+            color = Color(0xC80B0F17),
+            cornerRadius = CornerRadius(12f, 12f),
+            size = size
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.22f),
+            cornerRadius = CornerRadius(12f, 12f),
+            size = size,
+            style = Stroke(width = 1.4f)
+        )
         scale(scaleX = size.width, scaleY = size.height, pivot = Offset.Zero) {
             drawPath(
                 cachedPath,
                 color = Color(0xEE111318),
-                style = Stroke(width = 6.8f / maxOf(size.width, 1f))
+                style = Stroke(width = 7.4f / maxOf(size.width, 1f))
             )
             drawPath(
                 cachedPath,
-                color = Color.White.copy(alpha = 0.92f),
-                style = Stroke(width = 3.2f / maxOf(size.width, 1f))
+                color = Color.White.copy(alpha = 0.96f),
+                style = Stroke(width = 3.6f / maxOf(size.width, 1f))
             )
         }
         cars.forEach { dot ->

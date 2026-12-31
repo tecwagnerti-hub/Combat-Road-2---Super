@@ -59,13 +59,13 @@ object Mercedez300SlBuilder {
             BodyStation(-1.94f, 0.29f, 0.66f, 0.41f, 0.75f, 0.53f, 0.79f, 0.69f, 0.76f, 0.68f, 0.54f, 0.69f),
             BodyStation(-2.12f, 0.34f, 0.56f, 0.43f, 0.65f, 0.51f, 0.69f, 0.62f, 0.66f, 0.61f, 0.48f, 0.62f)
         )
-        val smoothed = CarLoftSupport.smoothStations(raw, 4)
+        val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, chrome, VertexMaterial.CHROME, centerCrownBoost = 0.016f)
 
         // Signature 300SL raised "eyebrow" fender strakes arching over front & rear wheels!
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 40, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 40, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 64, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
+            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 64, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
 
             // Raised eyebrow horizontal crease above each wheel arch
             mb.addChamferedPrism(Vec3(sign * 0.895f, 0.765f, zFront - 0.02f), 0.028f, 0.016f, 0.36f, 0.008f, paint.brighten(1.08f), paintMat)
@@ -117,7 +117,9 @@ object Mercedez300SlBuilder {
                 tiltBackRad = -0.18f,
                 yawRad = sign * 0.10f,
                 bezelColor = chrome,
-                bulbColor = Color4.fromHex(0xFFF3CF)
+                bulbColor = Color4.fromHex(0xFFF3CF),
+                podColor = paint,
+                podMat = paintMat
             )
             mb.addStrut(Vec3(sign * 0.66f, 0.43f, 2.02f), Vec3(sign * 0.66f, 0.43f, 2.06f), 0.024f, 10, amberCol, VertexMaterial.EMISSIVE_STRONG)
         }
@@ -152,12 +154,12 @@ object Mercedez300SlBuilder {
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.98f) },
+            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
             railMat = VertexMaterial.CHROME,
-            thickness = 0.044f
+            thickness = 0.058f
         )
 
         for (sign in listOf(-1f, 1f)) {
@@ -165,15 +167,15 @@ object Mercedez300SlBuilder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.65f, 0.79f, 0.62f),
-                    Vec3(sign * 0.56f, 1.11f, 0.24f),
-                    Vec3(sign * 0.52f, 1.24f, -0.22f),
-                    Vec3(sign * 0.52f, 1.20f, -0.70f),
-                    Vec3(sign * 0.55f, 1.02f, -1.24f),
-                    Vec3(sign * 0.57f, 0.76f, -1.72f)
+                    Vec3(sign * 0.60f, 0.78f, 0.62f),
+                    Vec3(sign * 0.515f, 1.08f, 0.24f),
+                    Vec3(sign * 0.48f, 1.215f, -0.22f),
+                    Vec3(sign * 0.485f, 1.175f, -0.70f),
+                    Vec3(sign * 0.50f, 1.00f, -1.24f),
+                    Vec3(sign * 0.52f, 0.755f, -1.72f)
                 ),
-                widths = listOf(0.038f, 0.034f, 0.036f, 0.044f, 0.054f, 0.058f),
-                thicknesses = listOf(0.026f, 0.024f, 0.024f, 0.026f, 0.028f, 0.030f),
+                widths = listOf(0.042f, 0.036f, 0.038f, 0.048f, 0.058f, 0.062f),
+                thicknesses = listOf(0.032f, 0.030f, 0.030f, 0.032f, 0.034f, 0.036f),
                 color = chrome,
                 material = VertexMaterial.CHROME
             )

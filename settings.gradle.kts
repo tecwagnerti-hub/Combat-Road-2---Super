@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Apex Garage"
+rootProject.name = "Combat Road 2 - Super"
 
 include(":app")

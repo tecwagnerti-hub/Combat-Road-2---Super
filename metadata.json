@@ -1,6 +1,6 @@
 {
-  "name": "Apex Garage",
-  "description": "Menu de corrida com showroom 3D procedural low-poly em garagem ao estilo Grid 2, pronto para importar em jogos Android.",
+  "name": "Combat Road 2 - Super",
+  "description": "Combat Road 2 - Super: jogo de corrida 3D com garagem customizável, física realista, iluminação avançada e modo combate em Android e Windows.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

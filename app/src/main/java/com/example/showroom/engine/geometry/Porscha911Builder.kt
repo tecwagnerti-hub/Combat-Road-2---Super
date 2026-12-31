@@ -58,13 +58,13 @@ object Porscha911Builder {
             BodyStation(-1.94f, 0.25f, 0.82f, 0.37f, 0.91f, 0.53f, 0.95f, 0.78f, 0.93f, 0.78f, 0.64f, 0.76f),
             BodyStation(-2.14f, 0.30f, 0.72f, 0.40f, 0.82f, 0.53f, 0.86f, 0.73f, 0.84f, 0.73f, 0.58f, 0.72f)
         )
-        val smoothed = CarLoftSupport.smoothStations(raw, 4)
+        val smoothed = CarLoftSupport.smoothStations(raw, 8)
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, matteBlack, VertexMaterial.DARK_PLASTIC, centerCrownBoost = 0.008f)
 
         // Wheel arch flares (prominent front fenders & ultra-wide 911 RS rear hips)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
-            mb.addWheelArchFlare(sign * (trackX + 0.04f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
+            mb.addWheelArchFlare(sign * (trackX + 0.04f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)
             // Classic front fender RS carbon wheel-arch vent gills
             for (g in 0..2) {
                 mb.addChamferedPrism(
@@ -146,12 +146,12 @@ object Porscha911Builder {
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.98f) },
+            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.92f),
             railMat = paintMat,
-            thickness = 0.050f
+            thickness = 0.058f
         )
 
         for (sign in listOf(-1f, 1f)) {
@@ -159,15 +159,15 @@ object Porscha911Builder {
                 mb = mb,
                 sideSign = sign,
                 spinePoints = listOf(
-                    Vec3(sign * 0.70f, 0.74f, 0.86f),
-                    Vec3(sign * 0.60f, 1.03f, 0.46f),
-                    Vec3(sign * 0.54f, 1.23f, 0.02f),
-                    Vec3(sign * 0.54f, 1.21f, -0.46f),
-                    Vec3(sign * 0.57f, 1.06f, -0.96f),
-                    Vec3(sign * 0.62f, 0.88f, -1.46f)
+                    Vec3(sign * 0.65f, 0.73f, 0.86f),
+                    Vec3(sign * 0.555f, 1.005f, 0.46f),
+                    Vec3(sign * 0.505f, 1.20f, 0.02f),
+                    Vec3(sign * 0.505f, 1.185f, -0.46f),
+                    Vec3(sign * 0.535f, 1.04f, -0.96f),
+                    Vec3(sign * 0.555f, 0.87f, -1.46f)
                 ),
-                widths = listOf(0.052f, 0.044f, 0.042f, 0.046f, 0.056f, 0.062f),
-                thicknesses = listOf(0.030f, 0.028f, 0.028f, 0.028f, 0.032f, 0.034f),
+                widths = listOf(0.056f, 0.046f, 0.044f, 0.048f, 0.058f, 0.064f),
+                thicknesses = listOf(0.034f, 0.032f, 0.032f, 0.032f, 0.036f, 0.038f),
                 color = paint,
                 material = paintMat
             )
@@ -191,13 +191,16 @@ object Porscha911Builder {
         for (sign in listOf(-1f, 1f)) {
             CarLoftSupport.buildRoundHeadlight(
                 mb = mb,
-                center = Vec3(sign * 0.70f, 0.635f, 1.78f),
+                center = Vec3(sign * 0.70f, 0.638f, 1.80f),
                 radius = 0.118f,
-                tiltBackRad = -0.56f,
-                yawRad = sign * 0.16f,
+                tiltBackRad = -0.48f,
+                yawRad = sign * 0.14f,
                 bezelColor = chrome,
                 bulbColor = Color4.fromHex(0xF6FBFF),
-                addHaloRing = true
+                addHaloRing = false,
+                fourPointDrl = true,
+                podColor = paint,
+                podMat = paintMat
             )
             // Slim amber/white bumper DRL strips
             mb.addChamferedPrism(

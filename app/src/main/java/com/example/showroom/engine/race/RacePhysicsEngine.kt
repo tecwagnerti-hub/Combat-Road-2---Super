@@ -451,14 +451,32 @@ class RacePhysicsEngine(
         SpoilerStyle.TWIN_PLANE_GT -> 0.26f
     }
     private val maxSpeedMs: Float = playerCarId.topSpeedKmh / 3.6f
-    private val peakAccelMs2: Float = (playerCarId.horsepower / massKg * 28.5f).coerceIn(11.5f, 17.5f)
-    private val maxBrakeDecelMs2: Float = 14.5f
-    private val baseMaxLatAccelMs2: Float = (14.8f + gripScore * 4.4f) // ~1.75G–2.0G planted grip!
+    private val airDensity: Float = 1.225f
+    private val drivetrainEff: Float = 0.87f
+    private val rollingCoeff: Float = 0.015f
+    private val peakPowerW: Float = playerCarId.horsepower * 745.7f
+    private val maxBrakeDecelMs2: Float = 13.8f
+    private val baseMaxLatAccelMs2: Float = (14.4f + gripScore * 4.2f)
 
-    private val gearRatios = floatArrayOf(3.22f, 2.24f, 1.66f, 1.28f, 1.02f, 0.84f)
-    private val finalDrive = 3.55f
+    // Calibrate real CdA directly from car's horsepower & topSpeedKmh so top speed emerges physically!
+    private val aeroCdA: Float = run {
+        val availForceAtVmax = (peakPowerW * drivetrainEff / maxSpeedMs - rollingCoeff * massKg * gravity).coerceAtLeast(350f)
+        (availForceAtVmax / (0.5f * airDensity * maxSpeedMs * maxSpeedMs)).coerceIn(0.46f, 1.35f)
+    }
+
+    // Real 6-speed ratios + car-calibrated final drive so 6th gear reaches redline right around maxSpeedMs
+    private val gearRatios = floatArrayOf(3.26f, 2.18f, 1.58f, 1.22f, 0.98f, 0.82f)
     private val maxRpm = 8400f
     private val idleRpm = 1400f
+    private val finalDrive: Float = run {
+        val wheelOmegaAtVmax = (maxSpeedMs * 1.03f) / wheelRadius
+        val maxEngineRadS = maxRpm * (2f * PI.toFloat()) / 60f
+        (maxEngineRadS / (wheelOmegaAtVmax * gearRatios.last())).coerceIn(2.65f, 4.95f)
+    }
+    private val peakTorqueNm: Float = run {
+        val peakPowerRadS = maxRpm * 0.84f * (2f * PI.toFloat()) / 60f
+        (peakPowerW / peakPowerRadS) * 1.14f
+    }
     private var currentGearIndex: Int = 0
     private var shiftCutTimer: Float = 0f
     private var currentRpm: Float = idleRpm
@@ -736,7 +754,9 @@ class RacePhysicsEngine(
 
     fun triggerNitro() {
         if (!isRaceStarted || isFinished || isCrashing) return
-        if (nitro >= 0.16f && nitroCooldown <= 0f) {
+        if (nitroActive) {
+            nitroActive = false
+        } else if (nitro >= 0.12f && nitroCooldown <= 0f) {
             nitroActive = true
         }
     }
@@ -1134,68 +1154,86 @@ class RacePhysicsEngine(
 
         if (shiftCutTimer > 0f) {
             shiftCutTimer = (shiftCutTimer - dt).coerceAtLeast(0f)
-        } else if (rawEngineRpm >= 7920f && currentGearIndex < gearRatios.lastIndex && vFwd > 7f) {
+        } else if (rawEngineRpm >= 8050f && currentGearIndex < gearRatios.lastIndex && vFwd > 7f) {
             currentGearIndex++
-            shiftCutTimer = 0.055f
+            shiftCutTimer = 0.085f
             shiftEventSeq++
-        } else if (rawEngineRpm < 3600f && currentGearIndex > 0) {
+        } else if (rawEngineRpm < 3900f && currentGearIndex > 0) {
             currentGearIndex--
         }
         currentRpm += (rawEngineRpm.coerceAtMost(maxRpm) - currentRpm) * (dt * 18f).coerceAtMost(1f)
 
-        val rpmNorm = (currentRpm / maxRpm).coerceIn(0.18f, 1.0f)
-        val gearPull = (1.36f - currentGearIndex * 0.08f).coerceIn(0.92f, 1.36f)
-        val torqueFill = (0.84f + 0.26f * sin(rpmNorm * PI.toFloat() * 0.85f)).coerceIn(0.80f, 1.12f)
-        // Smooth asymptotic taper that lets every car genuinely reach 100% of its topSpeedKmh in top gear!
-        val topEndTaper = (1f - (speedRatio.pow(4.0f)) * 0.72f).coerceIn(0.28f, 1f)
-        val nitroAccel = if (nitroActive) 15.2f else 0f
-        val driftExitAccel = if (exitBoostTimer > 0f) 4.6f else 0f
-        val shiftScale = if (shiftCutTimer > 0f) 0.62f else 1.0f
+        val rpmNorm = (currentRpm / maxRpm).coerceIn(0.16f, 1.0f)
+        // Realistic engine torque curve: builds smoothly off idle, broad mid-range plateau, slight roll-off near redline
+        val torqueCurve = when {
+            rpmNorm < 0.35f -> 0.62f + ((rpmNorm - 0.16f) / 0.19f).coerceIn(0f, 1f) * 0.24f
+            rpmNorm < 0.72f -> 0.86f + sin(((rpmNorm - 0.35f) / 0.37f) * (PI.toFloat() * 0.5f)) * 0.14f
+            else -> 1.00f - ((rpmNorm - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.19f
+        }
+        val engineTorqueNm = peakTorqueNm * torqueCurve
+        val totalGearRatio = gearRatios[currentGearIndex] * finalDrive
+        val wheelDriveForceN = (engineTorqueNm * totalGearRatio * drivetrainEff) / wheelRadius
+        // Tire longitudinal traction ceiling grows naturally with aerodynamic downforce
+        val normalLoadN = massKg * gravity * (1f + wingGripBonus * (speedRatio * speedRatio).coerceAtMost(1.35f))
+        val tireMuLong = (1.16f + gripScore * 0.22f) * (if (isOffTrack) 0.58f else 1.0f)
+        val maxTractionForceN = normalLoadN * tireMuLong
+        val shiftScale = if (shiftCutTimer > 0f) 0.22f else 1.0f
 
         // Oil slick causes dramatic LOW-SPEED WHEELSPIN struggle (tires spin helplessly, RPM screams!)
-        val oilLowSpeedStruggle = if (onOil && abs(vFwd) < 22f) 0.28f else if (onOil) 0.65f else 1.0f
+        val oilLowSpeedStruggle = if (onOil && abs(vFwd) < 22f) 0.26f else if (onOil) 0.60f else 1.0f
         if (onOil && throttleInput > 0.2f && abs(vFwd) < 22f) {
-            currentRpm = (currentRpm + (7800f - currentRpm) * (dt * 6f).coerceAtMost(1f))
+            currentRpm = (currentRpm + (7950f - currentRpm) * (dt * 6f).coerceAtMost(1f))
         }
+
+        // Physical nitro thrust force (realistic strong push without teleporting instantly to Vmax)
+        val nitroForceN = if (nitroActive) (massKg * 6.8f + peakPowerW * 0.28f / vFwd.coerceAtLeast(18f)).coerceAtMost(massKg * 9.5f) else 0f
+        val driftExitAccel = if (exitBoostTimer > 0f) 2.2f else 0f
 
         var aFwd = gravFwdAccel
         if (throttleInput > 0.01f) {
             if (vFwd >= -0.8f) {
-                val effectiveTopScale = if (nitroActive) topEndTaper.coerceAtLeast(0.65f) else topEndTaper
-                aFwd += peakAccelMs2 * gearPull * torqueFill * throttleInput * effectiveTopScale * shiftScale * oilLowSpeedStruggle
-                aFwd += nitroAccel + driftExitAccel
+                val limitedDriveN = minOf(wheelDriveForceN * throttleInput, maxTractionForceN) * shiftScale * oilLowSpeedStruggle
+                // Smooth governor fade only right at aerodynamic/gearbox limiter
+                val revLimiter = (1f - ((vFwd / (maxSpeedMs * (if (nitroActive) 1.12f else 1.03f))).coerceIn(0f, 1.05f) - 0.96f).coerceAtLeast(0f) / 0.08f).coerceIn(0f, 1f)
+                aFwd += (limitedDriveN / massKg) * revLimiter + (nitroForceN / massKg) + driftExitAccel
             } else {
                 aFwd += maxBrakeDecelMs2 * throttleInput * (if (onOil) 0.45f else 1f)
             }
+        } else if (nitroActive && vFwd >= -0.5f) {
+            aFwd += nitroForceN / massKg
         }
 
         if (brakeInput > 0.01f) {
             if (vFwd > 1.2f) {
-                // Normal brake (L2): smooth progressive stopping power, stays grippy!
                 val brakeScale = if (onOil) 0.38f else 1.0f
-                aFwd -= maxBrakeDecelMs2 * brakeInput * brakeScale
+                val aeroAssistBrake = (0.5f * airDensity * aeroCdA * 0.15f * vFwd * vFwd) / massKg
+                aFwd -= (maxBrakeDecelMs2 + aeroAssistBrake) * brakeInput * brakeScale
             } else if (vFwd > -18f) {
-                aFwd -= 8.0f * brakeInput * (if (onOil) 0.45f else 1f)
+                aFwd -= 7.2f * brakeInput * (if (onOil) 0.45f else 1f)
             }
         }
         if (handbrakeInput > 0.01f && vFwd > 2.5f) {
-            // Handbrake (B / Space): kick rear loose into a flowing power-slide WITHOUT killing forward speed!
-            aFwd -= 1.35f * handbrakeInput * (if (onOil) 0.45f else 1f)
+            aFwd -= 1.45f * handbrakeInput * (if (onOil) 0.45f else 1f)
         }
 
-        // Balanced aerodynamic drag so top speed matches car spec cleanly without stalling 90 km/h below spec
-        val aeroDrag = (if (isOffTrack) 0.00095f else 0.00042f) * vFwd * abs(vFwd)
-        val coastDrag = if (throttleInput < 0.02f && brakeInput < 0.02f) 1.85f * sign(vFwd) else 0f
-        val offTrackDrag = if (isOffTrack) 1.8f * sign(vFwd) else 0f
-        val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 0.65f else 0.72f) * (vFwd / 60f).coerceIn(0f, 1.1f)
-        aFwd -= (aeroDrag + coastDrag + offTrackDrag + steerScrubDrag)
+        // True real-time aerodynamic drag (0.5 * rho * CdA * v^2 / m) + rolling resistance (Crr * g)
+        val surfaceAeroScale = if (isOffTrack) 1.45f else 1.0f
+        val aeroDragDecel = (0.5f * airDensity * aeroCdA * surfaceAeroScale * vFwd * abs(vFwd)) / massKg
+        val rollingDecel = (if (isOffTrack) 0.11f else rollingCoeff) * gravity * (if (abs(vFwd) > 0.15f) sign(vFwd) else 0f)
+        val engineBrake = if (throttleInput < 0.02f && brakeInput < 0.02f && abs(vFwd) > 0.3f) {
+            (0.65f + (rpmNorm * 1.15f)) * sign(vFwd)
+        } else {
+            0f
+        }
+        val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 0.95f else 0.65f) * (abs(vFwd) / 55f).coerceIn(0f, 1.3f)
+        aFwd -= (aeroDragDecel + rollingDecel + engineBrake + steerScrubDrag)
 
         vFwd += aFwd * dt
         if (throttleInput < 0.01f && brakeInput < 0.01f && speedAbs < 0.45f) {
             vFwd *= exp(-dt * 7.0).toFloat()
             vRight *= exp(-dt * 8.0).toFloat()
         }
-        val maxCap = if (nitroActive) maxSpeedMs * 1.12f else maxSpeedMs
+        val maxCap = if (nitroActive) maxSpeedMs * 1.14f else maxSpeedMs * 1.04f
         vFwd = vFwd.coerceIn(-18f, maxCap)
 
         // --- 5. SMOOTH, CONTROLLABLE STEERING & PROGRESSIVE HANDBRAKE DRIFT ---
@@ -1517,17 +1555,17 @@ class RacePhysicsEngine(
                 if (hit) {
                     val prevVX = velX; val prevVZ = velZ; val prevOmegaP = omegaRad
                     val prevRVX = rival.velX; val prevRVZ = rival.velZ; val prevOmegaR = rival.omegaRad
-                    // Controlled 2D rigid-body impulse blend: gentle taps nudge smoothly; hard angled slams visibly deflect!
+                    // Controlled 2D rigid-body impulse blend: solid weight transfer with realistic deflection
                     val closingRaw = colBuf[14]
-                    val impulseScale = (0.34f + (closingRaw / 18f) * 0.44f).coerceIn(0.32f, 0.72f)
+                    val impulseScale = (0.54f + (closingRaw / 15f) * 0.40f).coerceIn(0.54f, 0.94f)
                     position = Vec3(colBuf[0], position.y, colBuf[1])
                     velX = prevVX + (colBuf[2] - prevVX) * impulseScale
                     velZ = prevVZ + (colBuf[3] - prevVZ) * impulseScale
-                    omegaRad = (prevOmegaP + (colBuf[4] - prevOmegaP) * impulseScale).coerceIn(-2.1f, 2.1f)
+                    omegaRad = (prevOmegaP + (colBuf[4] - prevOmegaP) * impulseScale).coerceIn(-2.5f, 2.5f)
                     rival.position = Vec3(colBuf[5], rival.position.y, colBuf[6])
                     rival.velX = prevRVX + (colBuf[7] - prevRVX) * impulseScale
                     rival.velZ = prevRVZ + (colBuf[8] - prevRVZ) * impulseScale
-                    rival.omegaRad = (prevOmegaR + (colBuf[9] - prevOmegaR) * impulseScale).coerceIn(-2.4f, 2.4f)
+                    rival.omegaRad = (prevOmegaR + (colBuf[9] - prevOmegaR) * impulseScale).coerceIn(-2.8f, 2.8f)
 
                     val contactX = colBuf[10]
                     val contactZ = colBuf[11]
@@ -1579,24 +1617,45 @@ class RacePhysicsEngine(
                         scrapeTangentZ = tz
                     }
 
+                    val pFwdDot = nx * nFwdX + nz * nFwdZ
                     val intensity = if (isSideGlance) {
-                        (closingSpeed / 22f + dOmegaP * 0.14f).coerceIn(0.14f, 0.42f)
+                        (closingSpeed / 18f + dOmegaP * 0.18f).coerceIn(0.18f, 0.62f)
                     } else {
-                        (closingSpeed / 22f).coerceIn(0.20f, 0.72f)
+                        (closingSpeed / 18f).coerceIn(0.24f, 0.88f)
                     }
-                    // Camera shake ONLY on violent non-glancing car collisions
-                    if (!isSideGlance && closingSpeed >= 15.5f && speedMs >= 26f) {
-                        val shake = ((closingSpeed - 14f) / 20f).coerceIn(0.18f, 0.68f)
+                    // Tactile camera punch proportional to closing speed on meaningful car-to-car impacts
+                    if (closingSpeed >= 4.5f) {
+                        val shake = ((closingSpeed - 3.5f) / 16f).coerceIn(0.14f, 0.82f)
                         collisionCameraShake = maxOf(collisionCameraShake, shake)
                     }
-                    suspRollVel += -pSideDot * (intensity + dOmegaP * 0.22f) * 10f
+                    // Suspension roll + pitch recoil for believable chassis weight transfer
+                    suspRollVel += -pSideDot * (intensity + dOmegaP * 0.28f) * 14f
+                    suspPitchVel += -pFwdDot * intensity * 11f
 
-                    // Strictly gated ONE-SHOT impact thud: never fire repetitive "ripada" sounds while rubbing!
-                    if (closingSpeed >= 4.8f && collisionSoundCooldown <= 0f) {
+                    // Visual spark & smoke contact feedback at exact impact point
+                    val contactWorld = Vec3(contactX, playerProj.groundY + 0.48f, contactZ)
+                    if (closingSpeed >= 3.6f) {
+                        val sparkCount = (6 + (closingSpeed * 0.7f).toInt()).coerceIn(6, 18)
+                        val sparkScale = (0.55f + closingSpeed / 22f).coerceIn(0.55f, 1.35f)
+                        combat.spawnDebrisBurst(
+                            contactWorld,
+                            (velX + rival.velX) * 0.5f,
+                            (velZ + rival.velZ) * 0.5f,
+                            sparkCount,
+                            sparkScale
+                        )
+                    }
+                    if (closingSpeed >= 6.8f) {
+                        val smokeCount = (3 + (closingSpeed / 8f).toInt()).coerceIn(3, 8)
+                        combat.spawnSmokeBurst(contactWorld, smokeCount, includeFire = false)
+                    }
+
+                    // Responsive gated ONE-SHOT impact thud
+                    if (closingSpeed >= 3.2f && collisionSoundCooldown <= 0f) {
                         collisionEventSeq++
                         carCollisionsCount++
                         lastCollisionIntensity = intensity
-                        collisionSoundCooldown = 0.46f
+                        collisionSoundCooldown = 0.30f
                     }
                 }
             }

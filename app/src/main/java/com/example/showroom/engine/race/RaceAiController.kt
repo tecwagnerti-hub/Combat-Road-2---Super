@@ -653,13 +653,22 @@ class RaceAiController(
             var fwdSpeed = rival.velX * fwdX + rival.velZ * fwdZ
             var latSpeed = rival.velX * rightX + rival.velZ * rightZ
 
-            val nitroAccelBonus = if (rival.nitroActiveTimer > 0f) 1.45f else 1.0f
-            val accelEff = carAccelMs2 * nitroAccelBonus * (if (draftingActive) 1.14f else 1.0f) * (if (fwdSpeed < 24f) 1.24f else 1.0f)
-            fwdSpeed += (accelCmd * accelEff - brakeCmd * carBrakeMs2 * 1.15f) * dt
-            fwdSpeed += -ms.fwdY * 9.5f * dt
-            fwdSpeed -= 0.00055f * fwdSpeed * abs(fwdSpeed) * dt
-            if (isRaceStarted && fwdSpeed < 6.0f) fwdSpeed += 12.0f * dt
-            fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed, 25f))
+            // Real-time longitudinal physics matching player: P/v power limit, tire traction clamp & calibrated aero drag!
+            val rMassKg = car.weightKg.toFloat()
+            val rPowerW = car.horsepower * 745.7f * 0.87f * aiDifficulty.accelUsage.coerceAtMost(1.04f) * (1f - easyEmpathy * 0.14f)
+            val rVmaxRaw = (car.topSpeedKmh / 3.6f).coerceAtLeast(35f)
+            val rCdA = (((rPowerW / rVmaxRaw - 0.015f * rMassKg * 9.81f).coerceAtLeast(320f)) / (0.5f * 1.225f * rVmaxRaw * rVmaxRaw)).coerceIn(0.46f, 1.35f)
+            val rTractionMax = (1.12f + car.gripScore * 0.22f) * 9.81f
+            val rPowerAccel = (rPowerW / (rMassKg * fwdSpeed.coerceAtLeast(12f))).coerceAtMost(rTractionMax)
+            val rNitroAccel = if (rival.nitroActiveTimer > 0f) 7.2f else 0f
+            val rDraftDragScale = if (draftingActive) 0.74f else 1.0f
+            val rAeroDecel = (0.5f * 1.225f * rCdA * rDraftDragScale * fwdSpeed * abs(fwdSpeed)) / rMassKg
+            val rRollDecel = (if (abs(rival.lateralOffset) > ms.halfWidth) 0.09f else 0.015f) * 9.81f
+            val rBrakeDecel = brakeCmd * carBrakeMs2 * 1.08f
+            fwdSpeed += (accelCmd * rPowerAccel + rNitroAccel - rBrakeDecel - rAeroDecel - rRollDecel) * dt
+            fwdSpeed += -ms.fwdY * 9.81f * dt
+            if (isRaceStarted && fwdSpeed < 4.5f && accelCmd > 0.2f) fwdSpeed += (6.5f * accelCmd) * dt
+            fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed * 1.04f, 25f))
 
             // Controlled hairpin braking & drift for tight bends (Shanghai, Catalunya, Monaco)
             val inHairpinDrift = abs(kBlend) > 0.0068f && speedNow > 20f &&

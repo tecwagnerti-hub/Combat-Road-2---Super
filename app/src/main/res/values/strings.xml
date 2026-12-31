@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Apex Garage</string>
-    <string name="brand_title">APEX</string>
-    <string name="brand_subtitle">GARAGE</string>
+    <string name="app_name">Combat Road 2 - Super</string>
+    <string name="brand_title">COMBAT ROAD 2</string>
+    <string name="brand_subtitle">SUPER</string>
     <string name="action_race">CORRER</string>
     <string name="action_garage">GARAGEM</string>
     <string name="action_camera">CÂMERA</string>
@@ -72,7 +72,7 @@
     <string name="update_ready_title">PRONTA PARA INSTALAR</string>
     <string name="update_ready_message">O pacote foi baixado. Toque em INSTALAR AGORA para atualizar sem perder seus dados.</string>
     <string name="update_permission_title">PERMITIR INSTALAÇÃO</string>
-    <string name="update_permission_message">Ative \"Instalar apps desconhecidos\" para o Apex Garage concluir a atualização automaticamente.</string>
+    <string name="update_permission_message">Ative \"Instalar apps desconhecidos\" para o Combat Road 2 - Super concluir a atualização automaticamente.</string>
     <string name="update_error_title">FALHA NA ATUALIZAÇÃO</string>
     <string name="update_error_download">Não foi possível baixar o APK agora. Verifique sua conexão.</string>
     <string name="update_error_installer">Não foi possível abrir o instalador do Android.</string>
