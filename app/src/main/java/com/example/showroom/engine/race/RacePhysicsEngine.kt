@@ -1102,12 +1102,13 @@ class RacePhysicsEngine(
         currentRpm += (rawEngineRpm.coerceAtMost(maxRpm) - currentRpm) * (dt * 18f).coerceAtMost(1f)
 
         val rpmNorm = (currentRpm / maxRpm).coerceIn(0.18f, 1.0f)
-        val gearPull = (1.40f - currentGearIndex * 0.11f).coerceIn(0.75f, 1.40f)
-        val torqueFill = (0.78f + 0.32f * sin(rpmNorm * PI.toFloat() * 0.85f)).coerceIn(0.74f, 1.12f)
-        val topEndTaper = (1f - (speedRatio.pow(2.4f))).coerceIn(0f, 1f)
-        val nitroAccel = if (nitroActive) 14.8f else 0f
+        val gearPull = (1.36f - currentGearIndex * 0.08f).coerceIn(0.92f, 1.36f)
+        val torqueFill = (0.84f + 0.26f * sin(rpmNorm * PI.toFloat() * 0.85f)).coerceIn(0.80f, 1.12f)
+        // Smooth asymptotic taper that lets every car genuinely reach 100% of its topSpeedKmh in top gear!
+        val topEndTaper = (1f - (speedRatio.pow(4.0f)) * 0.72f).coerceIn(0.28f, 1f)
+        val nitroAccel = if (nitroActive) 15.2f else 0f
         val driftExitAccel = if (exitBoostTimer > 0f) 4.6f else 0f
-        val shiftScale = if (shiftCutTimer > 0f) 0.58f else 1.0f
+        val shiftScale = if (shiftCutTimer > 0f) 0.62f else 1.0f
 
         // Oil slick causes dramatic LOW-SPEED WHEELSPIN struggle (tires spin helplessly, RPM screams!)
         val oilLowSpeedStruggle = if (onOil && abs(vFwd) < 22f) 0.28f else if (onOil) 0.65f else 1.0f
@@ -1118,7 +1119,7 @@ class RacePhysicsEngine(
         var aFwd = gravFwdAccel
         if (throttleInput > 0.01f) {
             if (vFwd >= -0.8f) {
-                val effectiveTopScale = if (nitroActive) topEndTaper.coerceAtLeast(0.45f) else topEndTaper
+                val effectiveTopScale = if (nitroActive) topEndTaper.coerceAtLeast(0.65f) else topEndTaper
                 aFwd += peakAccelMs2 * gearPull * torqueFill * throttleInput * effectiveTopScale * shiftScale * oilLowSpeedStruggle
                 aFwd += nitroAccel + driftExitAccel
             } else {
@@ -1140,10 +1141,11 @@ class RacePhysicsEngine(
             aFwd -= 6.2f * handbrakeInput * (if (onOil) 0.45f else 1f)
         }
 
-        val aeroDrag = (if (isOffTrack) 0.00145f else 0.00125f) * vFwd * abs(vFwd)
+        // Balanced aerodynamic drag so top speed matches car spec cleanly without stalling 90 km/h below spec
+        val aeroDrag = (if (isOffTrack) 0.00095f else 0.00042f) * vFwd * abs(vFwd)
         val coastDrag = if (throttleInput < 0.02f && brakeInput < 0.02f) 1.85f * sign(vFwd) else 0f
         val offTrackDrag = if (isOffTrack) 1.8f * sign(vFwd) else 0f
-        val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 3.4f else 1.1f) * (vFwd / 60f).coerceIn(0f, 1.3f)
+        val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 3.0f else 0.85f) * (vFwd / 60f).coerceIn(0f, 1.2f)
         aFwd -= (aeroDrag + coastDrag + offTrackDrag + steerScrubDrag)
 
         vFwd += aFwd * dt
@@ -1151,7 +1153,7 @@ class RacePhysicsEngine(
             vFwd *= exp(-dt * 7.0).toFloat()
             vRight *= exp(-dt * 8.0).toFloat()
         }
-        val maxCap = if (nitroActive) maxSpeedMs * 1.28f else maxSpeedMs
+        val maxCap = if (nitroActive) maxSpeedMs * 1.24f else maxSpeedMs
         vFwd = vFwd.coerceIn(-18f, maxCap)
 
         // --- 5. SMOOTH, CONTROLLABLE STEERING & PROGRESSIVE HANDBRAKE DRIFT ---
@@ -1449,10 +1451,11 @@ class RacePhysicsEngine(
                         suspVelY += intensity * (if (isGlancing) 0.16f else 0.34f)
                         suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 4f else 14f)
                         suspRollVel += -hitSide * intensity * (if (isGlancing) 6f else 12f)
-                        if (collisionSoundCooldown <= 0f) {
+                        // One-shot impact sound ONLY on real fresh impact (never spam while grinding/scraping wall!)
+                        if (impactSpeed >= 4.0f && collisionSoundCooldown <= 0f) {
                             collisionEventSeq++
                             lastCollisionIntensity = intensity
-                            collisionSoundCooldown = if (isGlancing) 0.22f else 0.24f
+                            collisionSoundCooldown = 0.44f
                         }
                     }
                 }
@@ -1462,7 +1465,7 @@ class RacePhysicsEngine(
             ms = playerProj.sample
         }
 
-        // --- 7. ALIGNED CAR-TO-CAR OBB COLLISIONS (respects vertical bridge/tunnel height & pushes both cars!) ---
+        // --- 7. ALIGNED CAR-TO-CAR OBB COLLISIONS (two-body lateral push + lever-arm yaw deflection!) ---
         if (!isRespawnGhost) {
             val halfW = 1.06f
             val halfL = 2.34f
@@ -1504,39 +1507,92 @@ class RacePhysicsEngine(
                     }
                 }
                 if (!separated && minOverlap > 0f && minOverlap < 4.5f) {
-                    position = Vec3(position.x + bestNx * minOverlap * 0.62f, position.y, position.z + bestNz * minOverlap * 0.62f)
-                    rival.position = Vec3(rival.position.x - bestNx * minOverlap * 0.38f, rival.position.y, rival.position.z - bestNz * minOverlap * 0.38f)
+                    // Equal 50/50 solid positional separation so neither car acts like a brick wall or ghost
+                    val sepA = minOverlap * 0.50f + 0.02f
+                    val sepB = minOverlap * 0.50f + 0.02f
+                    position = Vec3(position.x + bestNx * sepA, position.y, position.z + bestNz * sepA)
+                    rival.position = Vec3(rival.position.x - bestNx * sepB, rival.position.y, rival.position.z - bestNz * sepB)
 
-                    val rvx = rFwdX * rival.speedMs
-                    val rvz = rFwdZ * rival.speedMs
-                    val rvn = (velX - rvx) * bestNx + (velZ - rvz) * bestNz
-                    if (rvn < 0f) {
-                        val isSideGlance = abs(bestNx * nRightX + bestNz * nRightZ) > 0.65f
-                        val bounce = if (isSideGlance) 0.14f else 0.25f
-                        val impulse = -(1f + bounce) * rvn
-                        velX += impulse * bestNx * 0.56f
-                        velZ += impulse * bestNz * 0.56f
-                        rival.velX -= impulse * bestNx * 0.44f
-                        rival.velZ -= impulse * bestNz * 0.44f
-                        val intensity = if (isSideGlance) {
-                            (-rvn / 18f).coerceIn(0.14f, 0.42f)
-                        } else {
-                            (-rvn / 20f).coerceIn(0.22f, 0.82f)
-                        }
-                        // Only shake camera on violent high-speed non-glancing car collisions
-                        if (!isSideGlance && -rvn >= 13.5f && speedMs >= 26f) {
-                            val shake = ((-rvn - 12f) / 18f).coerceIn(0.22f, 0.82f)
-                            collisionCameraShake = maxOf(collisionCameraShake, shake)
-                        }
-                        suspRollVel += -(bestNx * nRightX + bestNz * nRightZ) * intensity * 12f
-                        if (isSideGlance) {
-                            scrapeIntensity = maxOf(scrapeIntensity, intensity * 0.85f)
-                        }
-                        if (collisionSoundCooldown <= 0f) {
-                            collisionEventSeq++
-                            lastCollisionIntensity = intensity
-                            collisionSoundCooldown = 0.22f
-                        }
+                    val rvx = rival.velX
+                    val rvz = rival.velZ
+                    val relVx = velX - rvx
+                    val relVz = velZ - rvz
+                    val rvn = relVx * bestNx + relVz * bestNz
+                    val tx = -bestNz
+                    val tz = bestNx
+                    val tangRel = abs(relVx * tx + relVz * tz)
+
+                    // Lever-arm contact coordinates in each car's local frame (nose vs rear vs side-on!)
+                    val contactX = (position.x + rival.position.x) * 0.5f
+                    val contactZ = (position.z + rival.position.z) * 0.5f
+                    val pRelZ = (contactX - position.x) * nFwdX + (contactZ - position.z) * nFwdZ
+                    val rRelZ = (contactX - rival.position.x) * rFwdX + (contactZ - rival.position.z) * rFwdZ
+                    val pSideDot = bestNx * nRightX + bestNz * nRightZ
+                    val rSideDot = -bestNx * rRightX - bestNz * rRightZ
+                    val isSideGlance = abs(pSideDot) > 0.55f
+
+                    // Always push cars apart laterally when actively pressing into each other (even at low closing speed!)
+                    val closingSpeed = (-rvn).coerceAtLeast(0f)
+                    val pushBase = if (closingSpeed > 0.25f) closingSpeed * (if (isSideGlance) 1.24f else 1.28f) else (minOverlap * 7.5f).coerceAtMost(5.5f)
+                    val maxPush = 18.0f
+                    val impulse = pushBase.coerceIn(0f, maxPush)
+
+                    velX += impulse * bestNx * 0.52f
+                    velZ += impulse * bestNz * 0.52f
+                    rival.velX -= impulse * bestNx * 0.56f
+                    rival.velZ -= impulse * bestNz * 0.56f
+
+                    // Re-sync local vFwd/vRight from pushed velX/velZ so physics step doesn't throw away the push
+                    vFwd = velX * nFwdX + velZ * nFwdZ
+                    vRight = velX * nRightX + velZ * nRightZ
+
+                    // Lever-arm yaw deflection: nose/side pit maneuver twists BOTH cars' courses realistically!
+                    val pYawTorque = (-pSideDot) * (pRelZ / halfL).coerceIn(-1f, 1f) * (0.28f + closingSpeed * 0.045f)
+                    val rYawTorque = (-rSideDot) * (rRelZ / halfL).coerceIn(-1f, 1f) * (0.34f + closingSpeed * 0.055f)
+                    omegaRad = (omegaRad + pYawTorque).coerceIn(-2.8f, 2.8f)
+                    headingYawDeg = wrapAngleDeg(headingYawDeg - pYawTorque * 4.2f)
+                    rival.omegaRad = (rival.omegaRad + rYawTorque).coerceIn(-2.8f, 2.8f)
+                    rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg - rYawTorque * 5.0f)
+
+                    // Nudge rival's planned AI lane away from contact so it visibly yields & gets bumped sideways
+                    val trackPushDot = (-bestNx * ms.rightX - bestNz * ms.rightZ)
+                    val rivalHalfW = (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
+                    val laneShift = trackPushDot * (0.35f + closingSpeed * 0.09f).coerceAtMost(1.8f)
+                    rival.plannedLane = (rival.plannedLane + laneShift).coerceIn(-rivalHalfW, rivalHalfW)
+                    rival.lateralOffset = (rival.lateralOffset + trackPushDot * sepB).coerceIn(-rivalHalfW, rivalHalfW)
+                    if (closingSpeed > 2.2f) {
+                        rival.wobbleTimer = maxOf(rival.wobbleTimer, (closingSpeed / 14f).coerceIn(0.18f, 0.55f))
+                        rival.laneCommitTimer = maxOf(rival.laneCommitTimer, 0.35f)
+                    }
+
+                    // Smooth metallic scrape audio & sparks whenever rubbing side-by-side (separate from thud!)
+                    if (isSideGlance && (tangRel > 1.0f || speedMs > 8f || minOverlap > 0.04f)) {
+                        val scrapeStrength = ((speedMs / 38f) * 0.45f + (closingSpeed / 14f) * 0.35f + (tangRel / 12f) * 0.25f).coerceIn(0.28f, 0.95f)
+                        scrapeIntensity = maxOf(scrapeIntensity, scrapeStrength)
+                        scrapeWorldPos = Vec3(contactX, playerProj.groundY + 0.46f, contactZ)
+                        scrapeNormalX = bestNx
+                        scrapeNormalZ = bestNz
+                        scrapeTangentX = tx
+                        scrapeTangentZ = tz
+                    }
+
+                    val intensity = if (isSideGlance) {
+                        (closingSpeed / 18f).coerceIn(0.16f, 0.46f)
+                    } else {
+                        (closingSpeed / 20f).coerceIn(0.24f, 0.82f)
+                    }
+                    // Camera shake ONLY on violent non-glancing car collisions
+                    if (!isSideGlance && closingSpeed >= 13.5f && speedMs >= 26f) {
+                        val shake = ((closingSpeed - 12f) / 18f).coerceIn(0.22f, 0.82f)
+                        collisionCameraShake = maxOf(collisionCameraShake, shake)
+                    }
+                    suspRollVel += -pSideDot * intensity * 12f
+
+                    // Strictly gated ONE-SHOT impact thud: never fire repetitive "ripada" sounds while rubbing!
+                    if (closingSpeed >= 4.4f && collisionSoundCooldown <= 0f) {
+                        collisionEventSeq++
+                        lastCollisionIntensity = intensity
+                        collisionSoundCooldown = 0.42f
                     }
                 }
             }

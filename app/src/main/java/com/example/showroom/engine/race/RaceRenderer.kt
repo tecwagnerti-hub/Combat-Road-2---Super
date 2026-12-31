@@ -718,20 +718,28 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         horizonBuffer?.draw(shader)
 
-        // Compute chunk visibility once per frame via XZ camera-forward dot-product cull
+        // Compute chunk visibility once per frame via XZ camera-forward dot-product + fog-distance cull
         var camFwdX = camLook.x - camPos.x
         var camFwdZ = camLook.z - camPos.z
         val camFwdLen = sqrt(camFwdX * camFwdX + camFwdZ * camFwdZ).coerceAtLeast(0.001f)
         camFwdX /= camFwdLen
         camFwdZ /= camFwdLen
+        val maxChunkDrawDist = 365f * graphicsSettings.drawDistanceScale.coerceIn(0.60f, 1.45f)
         for (i in activeChunkSlots.indices) {
             if (activeChunkSlots[i] == null) {
                 chunkVisible[i] = false
                 continue
             }
             val b = chunkBounds[i]
-            val dot = (b.centerX - camPos.x) * camFwdX + (b.centerZ - camPos.z) * camFwdZ
-            chunkVisible[i] = dot >= -(b.radius + 45f)
+            val cdx = b.centerX - camPos.x
+            val cdz = b.centerZ - camPos.z
+            val maxD = maxChunkDrawDist + b.radius
+            if (cdx * cdx + cdz * cdz > maxD * maxD) {
+                chunkVisible[i] = false
+                continue
+            }
+            val dot = cdx * camFwdX + cdz * camFwdZ
+            chunkVisible[i] = dot >= -(b.radius + 32f)
         }
 
         GLES20.glUniform1f(shader.uRoadPass, 1f)
@@ -748,21 +756,29 @@ class RaceRenderer(
             chunk.emissives.draw(shader)
         }
 
-        // 3. Draw AI Rival Cars with smooth frame interpolation (ZERO laggy stutter!) & 3D loop matrix!
+        // 3. Draw AI Rival Cars with smooth frame interpolation & frustum/distance culling (huge FPS win!)
         val pPos = physics.renderPosition
         val rAlpha = physics.renderAlpha
         val shadowLevel = graphicsSettings.shadowQuality.level
+        val rivalMaxDist = 320f * graphicsSettings.drawDistanceScale.coerceIn(0.65f, 1.35f)
+        val rivalMaxDistSq = rivalMaxDist * rivalMaxDist
         for (idx in physics.rivals.indices) {
             val rival = physics.rivals[idx]
             val bundle = rivalBundles.getOrNull(idx) ?: continue
             val rPos = Vec3.lerp(rival.prevPosition, rival.position, rAlpha)
+            val dx = rPos.x - pPos.x
+            val dz = rPos.z - pPos.z
+            val distSq = dx * dx + dz * dz
+            if (distSq > rivalMaxDistSq) continue
+            val cdx = rPos.x - camPos.x
+            val cdz = rPos.z - camPos.z
+            val camDot = cdx * camFwdX + cdz * camFwdZ
+            if (camDot < -22f) continue
+
             val rYaw = rival.prevYawDeg + wrapAngleDeg(rival.yawDeg - rival.prevYawDeg) * rAlpha
             val rPitch = rival.prevPitchDeg + (rival.pitchDeg - rival.prevPitchDeg) * rAlpha
             val rRoll = rival.prevRollDeg + (rival.rollDeg - rival.prevRollDeg) * rAlpha
-            val dx = rPos.x - pPos.x
-            val dz = rPos.z - pPos.z
             val shadowDist = if (shadowLevel >= 3) 64f else 44f
-            val distSq = dx * dx + dz * dz
             val nearCamera = distSq <= shadowDist * shadowDist
             drawCar(
                 bundle = bundle,
@@ -779,10 +795,10 @@ class RaceRenderer(
                 showNitro = rival.nitroActiveTimer > 0f,
                 isBraking = rival.isBraking,
                 useStencilShadow = !rival.isOnLoop && shadowLevel >= 2 && nearCamera && rival.airY < 3.5f,
-                drawContactShadow = !rival.isOnLoop && shadowLevel >= 1,
+                drawContactShadow = !rival.isOnLoop && shadowLevel >= 1 && distSq <= 150f * 150f,
                 tumbleWheelsWithBody = rival.isOnLoop || rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f,
-                drawCalipers = distSq <= 38f * 38f,
-                showDriver = physics.isRaceStarted && distSq <= 45f * 45f,
+                drawCalipers = distSq <= 28f * 28f,
+                showDriver = physics.isRaceStarted && distSq <= 36f * 36f,
                 useLoopBasis = rival.isOnLoop,
                 loopFwdX = rival.trackFwdX, loopFwdY = rival.trackFwdY, loopFwdZ = rival.trackFwdZ,
                 loopRightX = rival.trackRightX, loopRightY = rival.trackRightY, loopRightZ = rival.trackRightZ,
@@ -959,7 +975,7 @@ class RaceRenderer(
 
         val rearFwdX = -fwdX
         val rearFwdZ = -fwdZ
-        val mirrorMaxDist = 250f
+        val mirrorMaxDist = if (graphicsSettings.preset.ordinal <= 1) 125f else 170f
         GLES20.glUniform1f(shader.uRoadPass, 1f)
         for (i in activeChunkSlots.indices) {
             val chunk = activeChunkSlots[i] ?: continue

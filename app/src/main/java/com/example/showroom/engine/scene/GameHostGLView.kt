@@ -44,6 +44,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     val sceneManager = SceneManager(runOnGlThread = { block -> queueEvent(block) })
 
     private var raceAudioEngine: RaceAudioEngine? = null
+    private val gameMusicPlayer = com.example.showroom.engine.race.GameMusicPlayer(context.applicationContext)
     private var raceHaptics: HapticFeedbackEngine? = null
     private val pendingHud = AtomicReference<RaceHudSnapshot?>(null)
     private var hudCallback: ((RaceHudSnapshot) -> Unit)? = null
@@ -305,7 +306,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 mainHandler.post { onProgress(progress, label) }
             },
             onSceneReady = {
-                mainHandler.post { onReady() }
+                mainHandler.post {
+                    gameMusicPlayer.applyAudioSettings(latestAudioSettings)
+                    gameMusicPlayer.setPaused(false)
+                    gameMusicPlayer.playMenuMusic()
+                    onReady()
+                }
             }
         )
     }
@@ -337,7 +343,10 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         backCallback = onBack
 
         val appCtx = context.applicationContext
-        val audio = RaceAudioEngine(appCtx).apply { applyAudioSettings(latestAudioSettings) }
+        val audio = RaceAudioEngine(appCtx).apply {
+            configureVehicle(playerBuild.carId)
+            applyAudioSettings(latestAudioSettings)
+        }
         val haptics = HapticFeedbackEngine(appCtx).apply {
             enabled = latestControlSettings.vibrationEnabled
             strengthScale = latestControlSettings.vibrationStrength
@@ -374,6 +383,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                         }
                     },
                     onCombatEvents = { events, scrapeIntensity ->
+                        raceAudioEngine?.updateScrapeIntensity(scrapeIntensity)
                         val vib = raceHaptics ?: return@RaceRenderer
                         if (events.crashSeq != lastCrashSeq) {
                             lastCrashSeq = events.crashSeq
@@ -420,6 +430,9 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                         audio.start()
                         audio.setPaused(false)
                     }
+                    gameMusicPlayer.applyAudioSettings(latestAudioSettings)
+                    gameMusicPlayer.setPaused(false)
+                    gameMusicPlayer.playRaceMusic(selectedTrackId, isCombatMode)
                     isRaceSceneActive = true
                     requestFocus()
                     onReady()
@@ -434,17 +447,20 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         super.onResume()
         val paused = activeRace()?.isPaused ?: true
         raceAudioEngine?.setPaused(paused || !isRaceSceneActive)
+        gameMusicPlayer.setPaused(isRaceSceneActive && paused)
     }
 
     override fun onPause() {
         raceHaptics?.cancelAll()
         raceAudioEngine?.setPaused(true)
+        gameMusicPlayer.setPaused(true)
         super.onPause()
     }
 
     fun releaseHost() {
         isRaceSceneActive = false
         releaseRacePeripherals()
+        gameMusicPlayer.release()
         sceneManager.disposeActiveOnGlThread()
     }
 
@@ -511,6 +527,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     fun applyAudioSettings(settings: com.example.showroom.engine.model.AudioSettings) {
         latestAudioSettings = settings
         raceAudioEngine?.applyAudioSettings(settings)
+        gameMusicPlayer.applyAudioSettings(settings)
     }
 
     fun applyControlSettings(settings: com.example.showroom.engine.model.ControlSettings) {
@@ -542,6 +559,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         }
         activeRace()?.isPaused = paused
         raceAudioEngine?.setPaused(paused)
+        gameMusicPlayer.setPaused(paused)
     }
 
     fun setHudSteerLeftHeld(held: Boolean) {

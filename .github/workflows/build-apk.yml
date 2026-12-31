@@ -1,4 +1,4 @@
-name: Build APK & GitHub Release
+name: Build Release (APK + Windows EXE)
 
 on:
   push:
@@ -7,7 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Nome da Versão (opcional, ex.: 1.7.0)"
+        description: "Nome da Versão (padrão: 1.6.0)"
+        required: false
+        type: string
+      build_number:
+        description: "Número do Build (padrão: 28)"
         required: false
         type: string
       release_notes:
@@ -19,16 +23,63 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  prepare-version:
     runs-on: ubuntu-latest
-    env:
-      HAS_KEYSTORE_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
-
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      app_version: ${{ steps.meta.outputs.app_version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      apk_file_name: ${{ steps.meta.outputs.apk_file_name }}
+      exe_file_name: ${{ steps.meta.outputs.exe_file_name }}
     steps:
-      - name: Checkout repository (full history for changelog)
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Resolve unified version metadata
+        id: meta
+        env:
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+          INPUT_BUILD_NUMBER: ${{ github.event.inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          VERSION_NAME="${INPUT_VERSION_NAME:-1.6.0}"
+          VERSION_NAME=$(echo "$VERSION_NAME" | tr -cd '0-9A-Za-z._-')
+          APP_VERSION=$(echo "$VERSION_NAME" | grep -oE '^[0-9]+(\.[0-9]+)?(\.[0-9]+)?' || echo "1.6.0")
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BUILD_NUMBER=$(echo "$INPUT_BUILD_NUMBER" | tr -cd '0-9')
+          else
+            # Keep at least build 28 so releases advance monotonically
+            if [ "$RUN_NUMBER" -ge 28 ]; then
+              BUILD_NUMBER="$RUN_NUMBER"
+            else
+              BUILD_NUMBER="28"
+            fi
+          fi
+          TAG_NAME="v${VERSION_NAME}-build.${BUILD_NUMBER}"
+          APK_FILE_NAME="Combat Road 2 - Super ${VERSION_NAME} buld${BUILD_NUMBER}.apk"
+          EXE_FILE_NAME="Combat Road 2 - Super ${VERSION_NAME} buld${BUILD_NUMBER}.exe"
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_file_name=${APK_FILE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "exe_file_name=${EXE_FILE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Unified Release: ${TAG_NAME}"
+          echo "  APK -> ${APK_FILE_NAME}"
+          echo "  EXE -> ${EXE_FILE_NAME}"
+
+  build-android:
+    needs: prepare-version
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEYSTORE_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -36,46 +87,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Gradle with official cache
+      - name: Setup Gradle with cache
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Resolve version metadata & unique build number
-        id: version
-        env:
-          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          if [ -n "$INPUT_VERSION_NAME" ]; then
-            RAW_VERSION="$INPUT_VERSION_NAME"
-          else
-            # Lê fallback de versionName diretamente de app/build.gradle.kts
-            RAW_VERSION=$(grep -oE 'versionName\s*=.*"[0-9A-Za-z._-]+"' app/build.gradle.kts | grep -oE '"[0-9A-Za-z._-]+"' | tr -d '"' | tail -n 1)
-            RAW_VERSION="${RAW_VERSION:-1.0.0}"
-          fi
-
-          # Sanitiza caracteres para uso seguro em tag e nome de arquivo
-          VERSION_NAME=$(echo "$RAW_VERSION" | tr -cd '0-9A-Za-z._-')
-          # Continua a sequência real de builds sem o salto +100 (ignora tags acidentais >= 100)
-          LAST_NORMAL_BUILD=$(git tag -l "v*-build.*" \
-            | sed -n 's/.*-build\.\([0-9][0-9]*\)$/\1/p' \
-            | awk '$1 < 100 { if ($1 > m) m = $1 } END { print m+0 }')
-          if [ "${LAST_NORMAL_BUILD:-0}" -lt 9 ]; then
-            LAST_NORMAL_BUILD=9
-          fi
-          NEXT_FROM_TAG=$((LAST_NORMAL_BUILD + 1))
-          if [ "$RUN_NUMBER" -gt "$NEXT_FROM_TAG" ]; then
-            BUILD_NUMBER="$RUN_NUMBER"
-          else
-            BUILD_NUMBER="$NEXT_FROM_TAG"
-          fi
-          TAG_NAME="v${VERSION_NAME}-build.${BUILD_NUMBER}"
-          APK_FILE_NAME="ApexGarage-v${VERSION_NAME}-build${BUILD_NUMBER}.apk"
-
-          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "apk_file_name=${APK_FILE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Versão resolvida: v${VERSION_NAME} (versionCode=${BUILD_NUMBER})"
 
       - name: Restore cached signing keystore (fallback when secret is not configured)
         if: env.HAS_KEYSTORE_SECRET != 'true'
@@ -93,10 +106,7 @@ jobs:
           CLEAN_B64=$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]')
           if [ -n "$CLEAN_B64" ]; then
             printf '%s' "$CLEAN_B64" | base64 --decode > debug.keystore
-            echo "Usando debug.keystore permanente do secret DEBUG_KEYSTORE_BASE64."
-          elif [ -f debug.keystore ]; then
-            echo "::warning::Secret DEBUG_KEYSTORE_BASE64 não configurado. Reutilizando keystore do cache do GitHub Actions — configure o secret para manter a mesma assinatura permanentemente."
-          else
+          elif [ ! -f debug.keystore ]; then
             keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
@@ -105,10 +115,8 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Apex Garage Debug,O=Android,C=BR"
-            echo "::warning::Novo debug.keystore criado e salvo no cache. Para garantir atualizações permanentes sem desinstalar (mesmo após o cache expirar), adicione o secret DEBUG_KEYSTORE_BASE64 nas configurações do repositório."
+              -dname "CN=Combat Road 2 Debug,O=Android,C=BR"
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
       - name: Inject Google Client ID secret into .env (without logging)
         env:
@@ -121,82 +129,194 @@ jobs:
             printf 'GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID\n' > .env
           fi
 
-      - name: Grant execute permission to gradlew
-        run: chmod +x ./gradlew
-
-      - name: Build Debug APK
+      - name: Build Android Debug APK
         env:
-          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          APP_VERSION_CODE: ${{ steps.version.outputs.build_number }}
-        run: ./gradlew assembleDebug --no-daemon
+          APP_VERSION_NAME: ${{ needs.prepare-version.outputs.version_name }}
+          APP_VERSION_CODE: ${{ needs.prepare-version.outputs.build_number }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
 
-      - name: Rename APK with project name, version and build number
-        id: rename_apk
+      - name: Prepare renamed APK
         env:
-          APK_FILE_NAME: ${{ steps.version.outputs.apk_file_name }}
+          APK_FILE_NAME: ${{ needs.prepare-version.outputs.apk_file_name }}
         run: |
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$SRC_APK" ]; then
             SRC_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
-          mkdir -p dist-apk
-          cp "$SRC_APK" "dist-apk/${APK_FILE_NAME}"
-          echo "apk_path=dist-apk/${APK_FILE_NAME}" >> "$GITHUB_OUTPUT"
-          ls -lh "dist-apk/${APK_FILE_NAME}"
+          mkdir -p dist-android
+          cp "$SRC_APK" "dist-android/${APK_FILE_NAME}"
+          ls -lh "dist-android/${APK_FILE_NAME}"
 
-      - name: Generate Release Changelog (since previous tag)
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk
+          path: dist-android/*.apk
+          retention-days: 30
+
+  build-windows:
+    needs: prepare-version
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin, includes jpackage)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle 9.3.1 with cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Ensure WiX Toolset is available for single EXE installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset -y --no-progress
+            $wixBin = "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin"
+            if (Test-Path $wixBin) {
+              "$wixBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Build Windows desktop JAR & runtime dependencies
         env:
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
-          APK_FILE_NAME: ${{ steps.version.outputs.apk_file_name }}
+          APP_VERSION_NAME: ${{ needs.prepare-version.outputs.version_name }}
+        run: gradle -p desktop prepareJpackageInput --no-daemon
+
+      - name: Prepare optional Windows .ico icon
+        id: icon
+        shell: pwsh
+        run: |
+          $src = "app/src/main/res/drawable/ic_app_foreground_1798558294264.jpg"
+          $dst = "desktop/app_icon.ico"
+          $hasIcon = "false"
+          if (Test-Path $src) {
+            try {
+              python -m pip install --quiet pillow | Out-Null
+              python -c "from PIL import Image; img = Image.open('$src').convert('RGBA'); img.save('$dst', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+              if (Test-Path $dst) { $hasIcon = "true" }
+            } catch {
+              Write-Warning "Icon conversion skipped."
+            }
+          }
+          "has_icon=$hasIcon" >> $env:GITHUB_OUTPUT
+
+      - name: Package standalone Windows .exe (bundled JVM)
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare-version.outputs.app_version }}
+          EXE_FILE_NAME: ${{ needs.prepare-version.outputs.exe_file_name }}
+          HAS_ICON: ${{ steps.icon.outputs.has_icon }}
+        run: |
+          if (Test-Path "dist-win") { Remove-Item -Recurse -Force "dist-win" }
+          New-Item -ItemType Directory -Force -Path "dist-win" | Out-Null
+
+          $argsList = @(
+            "--type", "exe",
+            "--name", "CombatRoad2Super",
+            "--app-version", $env:APP_VERSION,
+            "--input", "desktop/build/jpackage-input",
+            "--main-jar", "apex-garage-desktop.jar",
+            "--main-class", "com.example.desktop.MainKt",
+            "--dest", "dist-win",
+            "--vendor", "Combat Road 2",
+            "--win-shortcut",
+            "--win-menu",
+            "--win-per-user-install",
+            "--win-dir-chooser",
+            "--java-options", "-Dorg.lwjgl.util.NoChecks=true"
+          )
+
+          if ($env:HAS_ICON -eq "true" -and (Test-Path "desktop/app_icon.ico")) {
+            $argsList += @("--icon", "desktop/app_icon.ico")
+          }
+
+          & jpackage @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $generated = Get-ChildItem "dist-win" -Filter "*.exe" | Select-Object -First 1
+          if (-not $generated) {
+            throw "No .exe installer was produced by jpackage."
+          }
+          $targetPath = Join-Path "dist-win" $env:EXE_FILE_NAME
+          if ($generated.FullName -ne (Resolve-Path -LiteralPath "dist-win").Path + "\" + $env:EXE_FILE_NAME) {
+            Move-Item -Force $generated.FullName $targetPath
+          }
+          Get-ChildItem "dist-win" | Format-Table Name, Length
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-exe
+          path: dist-win/*.exe
+          retention-days: 30
+
+  publish-release:
+    needs: [prepare-version, build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apk
+          path: release-files
+
+      - name: Download Windows EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-exe
+          path: release-files
+
+      - name: List combined release files
+        run: ls -lh release-files/
+
+      - name: Generate unified Release Notes
+        env:
+          VERSION_NAME: ${{ needs.prepare-version.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
+          APK_FILE_NAME: ${{ needs.prepare-version.outputs.apk_file_name }}
+          EXE_FILE_NAME: ${{ needs.prepare-version.outputs.exe_file_name }}
           MANUAL_NOTES: ${{ github.event.inputs.release_notes }}
         run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 --match "v*-build.*" 2>/dev/null || true)
-
           {
-            echo "## Apex Garage v${VERSION_NAME} (Build ${BUILD_NUMBER})"
+            echo "## Combat Road 2 - Super ${VERSION_NAME} (Build ${BUILD_NUMBER})"
             echo ""
-            echo "**Arquivo:** \`${APK_FILE_NAME}\`"
+            echo "### Downloads simultâneos nesta release"
+            echo "- **Android APK:** \`${APK_FILE_NAME}\`"
+            echo "- **Windows EXE:** \`${EXE_FILE_NAME}\`"
             echo ""
-
             if [ -n "$MANUAL_NOTES" ]; then
               echo "### Notas desta Atualização"
               printf '%s\n' "$MANUAL_NOTES"
               echo ""
             fi
-
-            echo "### Alterações incluídas"
-            if [ -n "$PREV_TAG" ]; then
-              echo "_Desde \`${PREV_TAG}\`:_"
-              echo ""
-              COMMIT_LOG=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" || true)
-            else
-              COMMIT_LOG=$(git log -n 25 --no-merges --pretty=format:"- %s (%h)" || true)
-            fi
-
-            if [ -n "$COMMIT_LOG" ]; then
-              printf '%s\n' "$COMMIT_LOG"
-            else
-              echo "- Build gerado automaticamente a partir da branch \`main\`."
-            fi
-            echo ""
+            echo "### Controles Windows"
+            echo "- **Garagem/Showroom:** Botões clicáveis na tela + Mouse (girar/zoom) + \`Enter\` (correr)"
+            echo "- **Corrida:** \`WASD/Setas\` (dirigir), \`Espaço/B\` (drift), \`Shift/N\` (nitro), \`Q/E\` (item), \`F/G\` (disparar), \`U\` (música)"
+            echo "- **Suporte de falhas:** \`tecwagnerti@gmail.com\`"
           } > RELEASE_NOTES.md
 
-      - name: Publish stacked GitHub Release (never overwrites previous releases)
+      - name: Publish SINGLE unified GitHub Release (APK + EXE together!)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag_name }}
-          name: "Apex Garage v${{ steps.version.outputs.version_name }} • Build #${{ steps.version.outputs.build_number }}"
+          tag_name: ${{ needs.prepare-version.outputs.tag_name }}
+          name: "Combat Road 2 - Super ${{ needs.prepare-version.outputs.version_name }} • Build #${{ needs.prepare-version.outputs.build_number }}"
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
           make_latest: "true"
           files: |
-            ${{ steps.rename_apk.outputs.apk_path }}
-
-      - name: Upload APK workflow artifact (extra backup)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.version.outputs.apk_file_name }}
-          path: ${{ steps.rename_apk.outputs.apk_path }}
-          retention-days: 90
+            release-files/*.apk
+            release-files/*.exe

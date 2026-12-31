@@ -50,6 +50,18 @@ internal object TrackBiomeStructures {
         val paint = VertexMaterial.PAINT_TOOL
         val em = VertexMaterial.EMISSIVE_STRONG
 
+        // Lightweight baked ground AO/shadow apron (1 quad, zero runtime cost!)
+        val shCol = Color4(0.03f, 0.04f, 0.06f, 0.44f)
+        val shMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
+        val shY = 0.08f
+        mb.addQuad(
+            p(Vec3(-13.5f, shY, -24.0f)),
+            p(Vec3(5.5f, shY, -24.0f)),
+            p(Vec3(5.5f, shY, 24.0f)),
+            p(Vec3(-13.5f, shY, 24.0f)),
+            shCol, shMat
+        )
+
         when (biome) {
             TrackBiome.TROPICAL_JUNGLE -> {
                 // Sepang iconic white sweeping twin-wing cantilevered grandstand with grounded columns!

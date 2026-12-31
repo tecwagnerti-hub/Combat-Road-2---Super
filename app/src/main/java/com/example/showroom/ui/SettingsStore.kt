@@ -150,7 +150,8 @@ object SettingsStore {
             soundEnabled = p.getBoolean("audio_enabled", true),
             masterVolume = p.getFloat("audio_master", 0.85f).coerceIn(0f, 1f),
             engineVolume = p.getFloat("audio_engine", 1.0f).coerceIn(0f, 1f),
-            sfxVolume = p.getFloat("audio_sfx", 0.90f).coerceIn(0f, 1f)
+            sfxVolume = p.getFloat("audio_sfx", 0.90f).coerceIn(0f, 1f),
+            musicVolume = p.getFloat("audio_music", 0.55f).coerceIn(0f, 1f)
         )
     }
 
@@ -161,6 +162,7 @@ object SettingsStore {
             .putFloat("audio_master", s.masterVolume)
             .putFloat("audio_engine", s.engineVolume)
             .putFloat("audio_sfx", s.sfxVolume)
+            .putFloat("audio_music", s.musicVolume)
             .apply()
     }
 

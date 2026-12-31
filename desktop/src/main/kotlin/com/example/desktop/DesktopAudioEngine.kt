@@ -1,5 +1,6 @@
 package com.example.desktop
 
+import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.race.RaceHudSnapshot
 import org.lwjgl.BufferUtils
 import org.lwjgl.openal.AL
@@ -13,8 +14,8 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 
 /**
- * Lightweight OpenAL + stb_vorbis audio engine for Windows desktop.
- * Reuses the exact 7 .ogg SFX assets bundled from app/src/main/res/raw/.
+ * OpenAL + stb_vorbis audio engine for Windows desktop.
+ * Reuses ALL .ogg SFX, distinct per-car engine loops, and looping .ogg music tracks from app/src/main/res/raw/.
  * Fails gracefully if no audio output device is available.
  */
 class DesktopAudioEngine {
@@ -22,8 +23,13 @@ class DesktopAudioEngine {
     private var context: Long = 0L
     private var ready = false
 
-    private var bufEngine = 0
+    private val engineBuffers = HashMap<String, Int>()
+    private val musicBuffers = HashMap<String, Int>()
+    private var currentEngineRes: String = ""
+    private var currentMusicRes: String = ""
+
     private var bufScreech = 0
+    private var bufScrape = 0
     private var bufNitro = 0
     private var bufCollision = 0
     private var bufShift = 0
@@ -32,7 +38,13 @@ class DesktopAudioEngine {
 
     private var srcEngine = 0
     private var srcScreech = 0
+    private var srcScrape = 0
+    private var srcMusic = 0
     private var srcSfx = 0
+
+    private var musicEnabled = true
+    private var musicVolume = 0.42f
+    private var engineBasePitch = 1.0f
 
     private var lastShiftSeq = 0
     private var lastCollisionSeq = 0
@@ -59,8 +71,8 @@ class DesktopAudioEngine {
             val alcCaps = ALC.createCapabilities(device)
             AL.createCapabilities(alcCaps)
 
-            bufEngine = loadOggResource("/sfx_engine_loop.ogg")
             bufScreech = loadOggResource("/sfx_tire_screech.ogg")
+            bufScrape = loadOggResource("/sfx_scrape_loop.ogg")
             bufNitro = loadOggResource("/sfx_nitro.ogg")
             bufCollision = loadOggResource("/sfx_collision.ogg")
             bufShift = loadOggResource("/sfx_shift.ogg")
@@ -69,18 +81,19 @@ class DesktopAudioEngine {
 
             srcEngine = AL10.alGenSources()
             srcScreech = AL10.alGenSources()
+            srcScrape = AL10.alGenSources()
+            srcMusic = AL10.alGenSources()
             srcSfx = AL10.alGenSources()
 
-            if (bufEngine != 0) {
-                AL10.alSourcei(srcEngine, AL10.AL_BUFFER, bufEngine)
-                AL10.alSourcei(srcEngine, AL10.AL_LOOPING, AL10.AL_TRUE)
-                AL10.alSourcef(srcEngine, AL10.AL_GAIN, 0.22f)
-                AL10.alSourcePlay(srcEngine)
-            }
             if (bufScreech != 0) {
                 AL10.alSourcei(srcScreech, AL10.AL_BUFFER, bufScreech)
                 AL10.alSourcei(srcScreech, AL10.AL_LOOPING, AL10.AL_TRUE)
                 AL10.alSourcef(srcScreech, AL10.AL_GAIN, 0f)
+            }
+            if (bufScrape != 0) {
+                AL10.alSourcei(srcScrape, AL10.AL_BUFFER, bufScrape)
+                AL10.alSourcei(srcScrape, AL10.AL_LOOPING, AL10.AL_TRUE)
+                AL10.alSourcef(srcScrape, AL10.AL_GAIN, 0f)
             }
             ready = true
         } catch (_: Throwable) {
@@ -88,14 +101,120 @@ class DesktopAudioEngine {
         }
     }
 
-    fun update(snapshot: RaceHudSnapshot, shiftSeq: Int, collisionSeq: Int, collisionIntensity: Float) {
+    fun selectVehicleEngine(carId: ShowroomCarId) {
+        if (!ready) start()
+        if (!ready) return
+        val res = when (carId) {
+            ShowroomCarId.AVENTADOR_SVJ, ShowroomCarId.VULCAN_GT3 -> "/sfx_eng_v12.ogg"
+            ShowroomCarId.KORSEN_V10_LM -> "/sfx_eng_v10.ogg"
+            ShowroomCarId.PORSCHA_911_RS -> "/sfx_eng_flat6.ogg"
+            ShowroomCarId.MONZA_RS, ShowroomCarId.FERATTI_488_GTX -> "/sfx_eng_v8_flat.ogg"
+            ShowroomCarId.TITAN_V8, ShowroomCarId.JAGUARD_FTYPE_R -> "/sfx_eng_v8_muscle.ogg"
+            ShowroomCarId.FORD_GT_2017 -> "/sfx_eng_v6_turbo.ogg"
+            ShowroomCarId.FERATTI_250_GTR, ShowroomCarId.MERCEDEZ_300_SLX, ShowroomCarId.BMV_507_ROADSTER -> "/sfx_eng_classic.ogg"
+        }
+        engineBasePitch = when (carId) {
+            ShowroomCarId.AVENTADOR_SVJ -> 1.06f
+            ShowroomCarId.VULCAN_GT3 -> 1.14f
+            ShowroomCarId.KORSEN_V10_LM -> 1.04f
+            ShowroomCarId.PORSCHA_911_RS -> 1.02f
+            ShowroomCarId.MONZA_RS -> 0.98f
+            ShowroomCarId.FERATTI_488_GTX -> 1.08f
+            ShowroomCarId.TITAN_V8 -> 0.88f
+            ShowroomCarId.JAGUARD_FTYPE_R -> 0.96f
+            ShowroomCarId.FORD_GT_2017 -> 1.02f
+            ShowroomCarId.FERATTI_250_GTR -> 1.10f
+            ShowroomCarId.MERCEDEZ_300_SLX -> 0.95f
+            ShowroomCarId.BMV_507_ROADSTER -> 0.86f
+        }
+        try {
+            val buf = engineBuffers.getOrPut(res) { loadOggResource(res) }
+            if (buf != 0 && res != currentEngineRes && srcEngine != 0) {
+                AL10.alSourceStop(srcEngine)
+                AL10.alSourcei(srcEngine, AL10.AL_BUFFER, buf)
+                AL10.alSourcei(srcEngine, AL10.AL_LOOPING, AL10.AL_TRUE)
+                AL10.alSourcef(srcEngine, AL10.AL_GAIN, 0.20f)
+                AL10.alSourcef(srcEngine, AL10.AL_PITCH, engineBasePitch)
+                if (!isPaused) AL10.alSourcePlay(srcEngine)
+                currentEngineRes = res
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun playMusic(resourcePath: String) {
+        if (!ready) start()
+        if (!ready || srcMusic == 0) return
+        try {
+            val buf = musicBuffers.getOrPut(resourcePath) { loadOggResource(resourcePath) }
+            if (buf == 0) return
+            if (resourcePath != currentMusicRes) {
+                AL10.alSourceStop(srcMusic)
+                AL10.alSourcei(srcMusic, AL10.AL_BUFFER, buf)
+                AL10.alSourcei(srcMusic, AL10.AL_LOOPING, AL10.AL_TRUE)
+                currentMusicRes = resourcePath
+            }
+            AL10.alSourcef(srcMusic, AL10.AL_GAIN, if (musicEnabled && !isPaused) musicVolume else 0f)
+            if (musicEnabled && !isPaused && AL10.alGetSourcei(srcMusic, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+                AL10.alSourcePlay(srcMusic)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun playMenuMusic() = playMusic("/music_menu.ogg")
+
+    fun playRaceMusic(trackId: String, isCombatMode: Boolean) {
+        val path = when {
+            isCombatMode -> "/music_race_hyper.ogg"
+            trackId == "silverstone_metro_loop" || trackId == "monaco" -> "/music_race_night.ogg"
+            trackId == "monza" || trackId == "interlagos" || trackId == "suzuka" || trackId == "sepang" -> "/music_race_classic.ogg"
+            else -> "/music_race_gp.ogg"
+        }
+        playMusic(path)
+    }
+
+    fun toggleMusic(): Boolean {
+        musicEnabled = !musicEnabled
+        if (ready && srcMusic != 0) {
+            try {
+                AL10.alSourcef(srcMusic, AL10.AL_GAIN, if (musicEnabled && !isPaused) musicVolume else 0f)
+                if (musicEnabled && !isPaused && AL10.alGetSourcei(srcMusic, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+                    AL10.alSourcePlay(srcMusic)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return musicEnabled
+    }
+
+    fun stopEngineAndLoops() {
+        if (!ready) return
+        try {
+            if (srcEngine != 0) AL10.alSourceStop(srcEngine)
+            if (srcScreech != 0) AL10.alSourceStop(srcScreech)
+            if (srcScrape != 0) AL10.alSourceStop(srcScrape)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun update(
+        snapshot: RaceHudSnapshot,
+        shiftSeq: Int,
+        collisionSeq: Int,
+        collisionIntensity: Float,
+        scrapeIntensity: Float = 0f
+    ) {
         if (!ready || isPaused) return
         try {
             val rpm = snapshot.rpmNormalized.coerceIn(0.12f, 1.0f)
-            val pitch = (0.58f + rpm * 1.28f + if (snapshot.nitroActive) 0.14f else 0f).coerceIn(0.55f, 2.0f)
-            val vol = (0.16f + rpm * 0.22f + if (snapshot.nitroActive) 0.08f else 0f).coerceIn(0.14f, 0.48f)
+            val pitch = (engineBasePitch * (0.58f + rpm * 1.18f + if (snapshot.nitroActive) 0.14f else 0f)).coerceIn(0.50f, 2.0f)
+            val vol = (0.16f + rpm * 0.24f + if (snapshot.nitroActive) 0.08f else 0f).coerceIn(0.14f, 0.50f)
 
-            if (srcEngine != 0 && bufEngine != 0) {
+            if (srcEngine != 0 && currentEngineRes.isNotEmpty()) {
+                if (AL10.alGetSourcei(srcEngine, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+                    AL10.alSourcePlay(srcEngine)
+                }
                 if (abs(vol - lastAppliedVol) >= 0.02f) {
                     AL10.alSourcef(srcEngine, AL10.AL_GAIN, vol)
                     lastAppliedVol = vol
@@ -127,8 +246,22 @@ class DesktopAudioEngine {
 
             if (collisionSeq != lastCollisionSeq) {
                 lastCollisionSeq = collisionSeq
-                val hitVol = collisionIntensity.coerceIn(0.24f, 0.80f)
-                playOneShot(bufCollision, hitVol, 0.92f + hitVol * 0.18f)
+                val hitVol = collisionIntensity.coerceIn(0.28f, 0.88f)
+                playOneShot(bufCollision, hitVol, 0.88f + (1f - hitVol) * 0.22f)
+            }
+
+            // Dedicated continuous metallic scrape loop (distinct from impact thud!)
+            if (srcScrape != 0 && bufScrape != 0) {
+                if (scrapeIntensity > 0.12f && snapshot.isRaceStarted && !snapshot.isCrashing) {
+                    val sVol = (scrapeIntensity * 0.42f).coerceIn(0.10f, 0.52f)
+                    AL10.alSourcef(srcScrape, AL10.AL_GAIN, sVol)
+                    AL10.alSourcef(srcScrape, AL10.AL_PITCH, (0.94f + scrapeIntensity * 0.26f).coerceIn(0.85f, 1.32f))
+                    if (AL10.alGetSourcei(srcScrape, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+                        AL10.alSourcePlay(srcScrape)
+                    }
+                } else if (AL10.alGetSourcei(srcScrape, AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING) {
+                    AL10.alSourceStop(srcScrape)
+                }
             }
 
             if (srcScreech != 0 && bufScreech != 0) {
@@ -154,8 +287,10 @@ class DesktopAudioEngine {
             if (paused) {
                 if (srcEngine != 0) AL10.alSourcePause(srcEngine)
                 if (srcScreech != 0) AL10.alSourceStop(srcScreech)
+                if (srcScrape != 0) AL10.alSourceStop(srcScrape)
+                if (srcMusic != 0) AL10.alSourcef(srcMusic, AL10.AL_GAIN, 0f)
             } else {
-                if (srcEngine != 0 && bufEngine != 0) AL10.alSourcePlay(srcEngine)
+                if (srcMusic != 0 && musicEnabled) AL10.alSourcef(srcMusic, AL10.AL_GAIN, musicVolume)
             }
         } catch (_: Throwable) {
         }
@@ -173,14 +308,20 @@ class DesktopAudioEngine {
             try {
                 if (srcEngine != 0) AL10.alDeleteSources(srcEngine)
                 if (srcScreech != 0) AL10.alDeleteSources(srcScreech)
+                if (srcScrape != 0) AL10.alDeleteSources(srcScrape)
+                if (srcMusic != 0) AL10.alDeleteSources(srcMusic)
                 if (srcSfx != 0) AL10.alDeleteSources(srcSfx)
-                val bufs = intArrayOf(bufEngine, bufScreech, bufNitro, bufCollision, bufShift, bufBeep, bufGo)
+                for (b in engineBuffers.values) if (b != 0) AL10.alDeleteBuffers(b)
+                for (b in musicBuffers.values) if (b != 0) AL10.alDeleteBuffers(b)
+                val bufs = intArrayOf(bufScreech, bufScrape, bufNitro, bufCollision, bufShift, bufBeep, bufGo)
                 for (b in bufs) if (b != 0) AL10.alDeleteBuffers(b)
             } catch (_: Throwable) {
             }
         }
-        srcEngine = 0; srcScreech = 0; srcSfx = 0
-        bufEngine = 0; bufScreech = 0; bufNitro = 0; bufCollision = 0; bufShift = 0; bufBeep = 0; bufGo = 0
+        engineBuffers.clear()
+        musicBuffers.clear()
+        srcEngine = 0; srcScreech = 0; srcScrape = 0; srcMusic = 0; srcSfx = 0
+        bufScreech = 0; bufScrape = 0; bufNitro = 0; bufCollision = 0; bufShift = 0; bufBeep = 0; bufGo = 0
         if (context != 0L) {
             ALC10.alcMakeContextCurrent(0L)
             ALC10.alcDestroyContext(context)

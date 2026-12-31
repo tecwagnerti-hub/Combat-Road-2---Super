@@ -819,8 +819,8 @@ class ShaderProgram {
                         vec3(0.32, 0.34, 0.38)
                     );
 
-                    // Clean matte-satin roughness (racing line slightly smoother)
-                    float roadRough = clamp(0.84 - tireGroove * 0.14 + (macroPatch - 0.5) * 0.06, 0.58, 0.94);
+                    // Clean satin tarmac roughness (polished racing line reflects sky & sun!)
+                    float roadRough = clamp(0.76 - tireGroove * 0.22 + (macroPatch - 0.5) * 0.06, 0.44, 0.88);
 
                     vec3 Lsun = normalize(vec3(0.46, 0.62, 0.63));
                     vec3 Llow = normalize(vec3(0.32, 0.18, 0.93));
@@ -829,30 +829,32 @@ class ShaderProgram {
                     float NdotLlow = max(dot(N, Llow), 0.0);
 
                     float hemiR = N.y * 0.5 + 0.5;
-                    vec3 ambientRoad = mix(vec3(0.11, 0.12, 0.15), uFillColor.rgb * 0.32 + uKeyColor.rgb * 0.24, hemiR);
-                    vec3 diffuse = asphaltCol * (ambientRoad * 0.95 + uKeyColor.rgb * uKeyColor.a * NdotLsun * 0.72);
+                    vec3 ambientRoad = mix(vec3(0.11, 0.12, 0.15), uFillColor.rgb * 0.34 + uKeyColor.rgb * 0.26, hemiR);
+                    vec3 diffuse = asphaltCol * (ambientRoad * 0.95 + uKeyColor.rgb * uKeyColor.a * NdotLsun * 0.74);
 
-                    vec3 F0 = vec3(0.030);
-                    vec3 Hsun = normalize(Lsun + V);
-                    vec3 Hlow = normalize(Llow + V);
-                    float Dsun = D_GGX(max(dot(N, Hsun), 0.0), roadRough);
-                    float Gsun = G_SmithSchlick(NdotV, NdotLsun, roadRough);
-                    vec3 Fsun = F_Schlick(max(dot(Hsun, V), 0.0), F0);
-                    vec3 specSun = (Dsun * Gsun * Fsun) / max(4.0 * NdotV * NdotLsun, 0.001) * NdotLsun;
-
-                    // Soft low-angle tarmac sheen
-                    float stretch = max(dot(N, Hlow), 0.0001);
-                    float lowSheen = pow(stretch, mix(22.0, 9.0, roadRough)) * (1.0 - roadRough * 0.76);
-                    vec3 specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.55) * lowSheen * (0.12 + 0.30 * NdotLlow);
-
-                    // Restrained Fresnel sky bounce at grazing horizon angles (only needed within ~155m)
+                    vec3 specSun = vec3(0.0);
+                    vec3 specLow = vec3(0.0);
                     vec3 fresnelBounce = vec3(0.0);
-                    if (distToCam < 155.0) {
+                    if (distToCam < 185.0) {
+                        vec3 F0 = vec3(0.048);
+                        vec3 Hsun = normalize(Lsun + V);
+                        vec3 Hlow = normalize(Llow + V);
+                        float Dsun = D_GGX(max(dot(N, Hsun), 0.0), roadRough);
+                        float Gsun = G_SmithSchlick(NdotV, NdotLsun, roadRough);
+                        vec3 Fsun = F_Schlick(max(dot(Hsun, V), 0.0), F0);
+                        specSun = (Dsun * Gsun * Fsun) / max(4.0 * NdotV * NdotLsun, 0.001) * NdotLsun;
+
+                        // Broad crisp low-angle asphalt sheen (sun ribbon stretching down the straight!)
+                        float stretch = max(dot(N, Hlow), 0.0001);
+                        float lowSheen = pow(stretch, mix(26.0, 10.0, roadRough)) * (1.0 - roadRough * 0.62);
+                        specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.62) * lowSheen * (0.24 + 0.42 * NdotLlow);
+
+                        // Grounded Fresnel sky/light reflection on asphalt & polished racing groove
                         vec3 R = reflect(-V, N);
                         vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
                         vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
-                        float grazingLift = 0.12 + 0.38 * pow(max(1.0 - NdotV, 0.0001), 3.6);
-                        fresnelBounce = envRoad * Fenv * (1.0 - roadRough * 0.80) * grazingLift;
+                        float grazingLift = 0.20 + 0.62 * pow(max(1.0 - NdotV, 0.0001), 3.0);
+                        fresnelBounce = envRoad * Fenv * (0.55 + tireGroove * 0.45) * (1.0 - roadRough * 0.68) * grazingLift;
                     }
 
                     vec3 brakeSpill = vec3(0.0);
@@ -1071,19 +1073,23 @@ class ShaderProgram {
                             envMetal = envBase * FenvBase * (0.20 + 0.80 * metallic) * (1.0 - effRough * 0.65);
                         }
                         if (clearCoat > 0.02) {
-                            float Fcoat = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 5.0);
-                            vec3 envCoat = sampleSkyAndLightsEnv(R, 0.08, 0.0);
-                            clearCoatTerm = envCoat * (clearCoat * (0.14 + 0.92 * Fcoat));
+                            float Fcoat = 0.05 + 0.95 * pow(max(1.0 - NdotV, 0.0001), 4.2);
+                            vec3 envCoat = sampleSkyAndLightsEnv(R, 0.05, 0.0);
+                            // Crisp solar clearcoat glint so cars vividly catch sunlight during race!
+                            vec3 Hcoat = normalize(Lkey + V);
+                            float sunGlint = pow(max(dot(N, Hcoat), 0.0001), 48.0) * diffKey * 1.15;
+                            clearCoatTerm = envCoat * (clearCoat * (0.22 + 1.08 * Fcoat))
+                                + uKeyColor.rgb * uKeyColor.a * sunGlint * clearCoat;
                         }
                     } else if (clearCoat > 0.02 || metallic > 0.35) {
                         vec3 R = reflect(-V, N);
-                        vec3 envFast = sampleSkyAndLightsEnv(R, max(effRough, 0.14), 0.0);
-                        envMetal = envFast * (0.14 + 0.42 * metallic + 0.25 * clearCoat);
+                        vec3 envFast = sampleSkyAndLightsEnv(R, max(effRough, 0.12), 0.0);
+                        envMetal = envFast * (0.18 + 0.45 * metallic + 0.30 * clearCoat);
                     }
 
                     // Sharp grazing sunset/studio rim accent weighted by smoothness & clearcoat
-                    float rimMask = pow(max(1.0 - NdotV, 0.0001), 3.0);
-                    vec3 rimEdge = uRimColor.rgb * uRimColor.a * rimMask * (0.04 + 0.44 * (1.0 - effRough) + 0.56 * clearCoat);
+                    float rimMask = pow(max(1.0 - NdotV, 0.0001), 2.8);
+                    vec3 rimEdge = uRimColor.rgb * uRimColor.a * rimMask * (0.06 + 0.48 * (1.0 - effRough) + 0.65 * clearCoat);
 
                     // Metallic conductors conserve energy by absorbing diffuse into tinted reflection
                     color = effAlbedo * diffuseFactor * (1.0 - metallic * 0.62)

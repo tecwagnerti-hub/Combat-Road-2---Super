@@ -288,7 +288,8 @@ data class AudioSettings(
     val soundEnabled: Boolean = true,
     val masterVolume: Float = 0.85f,
     val engineVolume: Float = 1.0f,
-    val sfxVolume: Float = 0.90f
+    val sfxVolume: Float = 0.90f,
+    val musicVolume: Float = 0.55f
 )
 
 data class ControlSettings(

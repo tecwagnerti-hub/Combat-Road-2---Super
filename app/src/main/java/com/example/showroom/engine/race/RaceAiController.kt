@@ -215,12 +215,14 @@ class RaceAiController(
                 ((playerGapM - 22f) / 220f).coerceIn(0f, 0.08f)
             } else 0f
 
-            val effectivePace = (aiDifficulty.paceFactor * (1f + proAdapt) - easyEmpathy * 0.14f).coerceIn(0.66f, 1.12f)
-            val carTopSpeedMs = (car.topSpeedKmh / 3.6f) * (0.94f + effectivePace * 0.10f) * (0.96f + (personalSkill - 0.94f) * 0.45f)
+            // Strict human-equal vehicle limits: AI obeys the exact car topSpeedKmh (scaled only downward on easier tiers)
+            val skillPaceScale = (0.955f + (personalSkill - 0.94f) * 0.25f).coerceIn(0.92f, 1.00f)
+            val effectivePace = (aiDifficulty.paceFactor * (1f + proAdapt) - easyEmpathy * 0.14f).coerceIn(0.72f, 1.00f)
+            val carTopSpeedMs = (car.topSpeedKmh / 3.6f) * effectivePace * skillPaceScale
             val powerToWeight = (car.horsepower.toFloat() / car.weightKg.toFloat()).coerceIn(0.11f, 0.65f)
-            val carAccelMs2 = (7.2f + powerToWeight * 24.5f) * aiDifficulty.accelUsage * (0.94f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
-            val carBrakeMs2 = (11.5f + car.gripScore * 6.5f) * aiDifficulty.brakePrecision * brakeAgg
-            val carLatMax = (15.5f + car.gripScore * 14.5f) * trackGrip * aiDifficulty.gripUsage
+            val carAccelMs2 = (7.2f + powerToWeight * 23.0f) * aiDifficulty.accelUsage.coerceAtMost(1.0f) * (0.94f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
+            val carBrakeMs2 = (11.5f + car.gripScore * 6.5f) * aiDifficulty.brakePrecision.coerceAtMost(1.0f) * brakeAgg
+            val carLatMax = (15.5f + car.gripScore * 14.5f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.0f)
 
             if (rival.respawnTimer > 0f) {
                 rival.respawnTimer = (rival.respawnTimer - dt).coerceAtLeast(0f)
@@ -617,19 +619,21 @@ class RaceAiController(
                 rival.nitroCharge = (rival.nitroCharge + dt * regenRate).coerceAtMost(100f)
             }
 
-            // 7. Per-car lookahead target speed + subtle fair rubber-banding
+            // 7. Per-car lookahead target speed + fair human-equal speed cap (NO over-spec bots!)
             val gapToPlayerM = (playerTotalProgress - myTotalProg) * track.totalLength
             val rbStr = aiDifficulty.rubberBandStrength
             val rubberBand = when {
                 !isRaceStarted -> 1.0f
-                gapToPlayerM > 85f -> (1.0f + ((gapToPlayerM - 85f) / 340f).coerceAtMost(0.14f) * (rbStr / 0.25f).coerceIn(0.2f, 1.2f))
-                gapToPlayerM < -110f -> (1.0f - ((-gapToPlayerM - 110f) / 420f).coerceAtMost(0.10f) * (rbStr / 0.25f).coerceIn(0.2f, 1.2f))
+                gapToPlayerM > 120f -> (1.0f + ((gapToPlayerM - 120f) / 400f).coerceAtMost(0.05f) * (rbStr / 0.25f).coerceIn(0.2f, 1.0f))
+                gapToPlayerM < -120f -> (1.0f - ((-gapToPlayerM - 120f) / 420f).coerceAtMost(0.09f) * (rbStr / 0.25f).coerceIn(0.2f, 1.2f))
                 else -> 1.0f
             }
 
-            val draftBoost = if (draftingActive) (1f + 0.075f * aiDifficulty.slipstreamSkill) else 1f
-            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.18f else 1f
-            val effTopSpeed = carTopSpeedMs * rubberBand * draftBoost * nitroSpeedBoost * rival.mistakeThrottleScale
+            val draftBoost = if (draftingActive) (1f + 0.05f * aiDifficulty.slipstreamSkill) else 1f
+            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.24f else 1f
+            val rawCarMaxMs = car.topSpeedKmh / 3.6f
+            val effTopSpeed = (carTopSpeedMs * rubberBand * draftBoost * nitroSpeedBoost * rival.mistakeThrottleScale)
+                .coerceAtMost(rawCarMaxMs * draftBoost * nitroSpeedBoost)
 
             val lookTargetSpeed = computeLookaheadTargetSpeed(
                 startIdx = idx,

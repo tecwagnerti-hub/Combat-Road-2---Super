@@ -387,6 +387,19 @@ fun OptionsOverlay(
                                 }
                             )
                         }
+                        item {
+                            OptionStepperRow(
+                                label = "VOLUME DA MÚSICA",
+                                value = "${(audioSettings.musicVolume * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "audio_music_volume",
+                                onStep = { d ->
+                                    onUpdateAudioSettings(
+                                        audioSettings.copy(musicVolume = stepClampedPercent(audioSettings.musicVolume, d * 0.10f, 0f, 1f))
+                                    )
+                                }
+                            )
+                        }
                     }
 
                     OptionsTab.GRAPHICS -> {
