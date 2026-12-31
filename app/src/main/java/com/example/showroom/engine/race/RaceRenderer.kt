@@ -21,6 +21,7 @@ import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
 import com.example.showroom.engine.model.TrackEnvironmentTheme
+import com.example.showroom.engine.model.TrackWeather
 import com.example.showroom.engine.scene.GameScene
 import java.util.Collections
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -136,6 +137,14 @@ class RaceRenderer(
     val track = InterlagosTrack(selectedTrackId)
     val physics = RacePhysicsEngine(track, playerBuild.carId, playerBuild.spoilerStyle, totalLaps, raceMode, aiDifficulty)
     private val theme: TrackEnvironmentTheme get() = track.theme
+    private val cachedKeyColor = Color4.fromHex(track.theme.sunColorHex)
+    private val cachedFillColor = Color4.fromHex(track.theme.fillColorHex)
+    private val cachedRimColor = Color4.fromHex(track.theme.rimColorHex)
+    private val cachedFogColor = Color4.fromHex(track.theme.fogColorHex)
+    private val cachedHorizonColor = Color4.fromHex(track.theme.skyHorizonHex)
+    private val cachedZenithColor = Color4.fromHex(track.theme.skyZenithHex)
+    private val cachedSunDir: Vec3 = Vec3(track.theme.sunDirX, track.theme.sunDirY, track.theme.sunDirZ).normalized()
+    private val cachedIsNight: Float = if (track.theme.weather == TrackWeather.NEON_NIGHT) 1f else 0f
     private val skyProjMatrix = FloatArray(16)
     private val loopRotMatrix = FloatArray(16)
     private var camUp = Vec3.UP
@@ -177,6 +186,7 @@ class RaceRenderer(
     private var nitroRibbonBuffer: GlMeshBuffer? = null
     private var sparkShardBuffer: GlMeshBuffer? = null
     private var tireSmokeQuadBuffer: GlMeshBuffer? = null
+    private var rainStreaksBuffer: GlMeshBuffer? = null
     private var scratchDecalBuffer: GlMeshBuffer? = null
     private var mirrorMaskBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
@@ -200,6 +210,7 @@ class RaceRenderer(
     private val skidBaseAlpha = FloatArray(MAX_SKID_SEGMENTS)
     private val skidActive = BooleanArray(MAX_SKID_SEGMENTS)
     private var skidCursor = 0
+    private var skidHighWaterSeg = 0
     private var skidDirty = false
     private var skidAnyActive = false
     // Previous tire ground points for continuous ribbon segments (4 player wheels + up to 4 rivals x 2 rear wheels)
@@ -486,6 +497,8 @@ class RaceRenderer(
         nitroWarpArcBuffer = null
         nitroRibbonBuffer = null
         sparkShardBuffer = null
+        tireSmokeQuadBuffer = null
+        rainStreaksBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
         playerCarBundle = null
@@ -495,6 +508,7 @@ class RaceRenderer(
         for (i in activeChunkSlots.indices) activeChunkSlots[i] = null
         pendingChunkUploads.clear()
         inFlightChunks.clear()
+        GlMeshBuffer.resetCapabilityCache()
         initStage = 0
         lastFrameNanos = System.nanoTime()
         hasInitializedCam = false
@@ -573,6 +587,7 @@ class RaceRenderer(
         nitroRibbonBuffer?.release()
         sparkShardBuffer?.release()
         tireSmokeQuadBuffer?.release()
+        rainStreaksBuffer?.release()
         scratchDecalBuffer?.release()
         mirrorMaskBuffer?.release()
         horizonBuffer = null
@@ -581,6 +596,7 @@ class RaceRenderer(
         nitroRibbonBuffer = null
         sparkShardBuffer = null
         tireSmokeQuadBuffer = null
+        rainStreaksBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
         if (skidVboId != 0) {
@@ -634,8 +650,7 @@ class RaceRenderer(
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-        val fogColClear = Color4.fromHex(theme.fogColorHex)
-        GLES20.glClearColor(fogColClear.r, fogColClear.g, fogColClear.b, 1f)
+        GLES20.glClearColor(cachedFogColor.r, cachedFogColor.g, cachedFogColor.b, 1f)
 
         // When activated as a pre-loaded GameScene, compile shader & upload immediately on first render
         if (!autoWarmup && initStage < 2) {
@@ -677,6 +692,9 @@ class RaceRenderer(
             nitroRibbonBuffer = GlMeshBuffer(buildNitroSlipstreamRibbonMesh())
             sparkShardBuffer = GlMeshBuffer(buildSparkShardMesh())
             tireSmokeQuadBuffer = GlMeshBuffer(buildTireSmokeQuadMesh())
+            rainStreaksBuffer = if (theme.weather.rainIntensity > 0.05f) {
+                GlMeshBuffer(buildRainStreaksMesh(theme.weather.rainIntensity))
+            } else null
             scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
             mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
             initSkidVbo()
@@ -728,12 +746,14 @@ class RaceRenderer(
         GLES20.glDepthMask(false)
         GLES20.glUniform1f(shader.uFogDensity, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
+        if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 1f)
         Matrix.perspectiveM(skyProjMatrix, 0, camFov, aspectRatio, 0.35f, 2600f)
         Matrix.multiplyMM(vpMatrix, 0, skyProjMatrix, 0, viewMatrix, 0)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, camPos.x, camPos.y - 24f, camPos.z)
-        uploadMatrices(modelMatrix)
+        uploadMatrices(modelMatrix, uploadNormals = false)
         skyDomeBuffer?.draw(shader)
+        if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 0f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthMask(true)
 
@@ -891,6 +911,11 @@ class RaceRenderer(
             drawSparks()
         }
 
+        // 6a. Volumetric-style falling rain streaks (2 zero-GC draw calls, only on rainy tracks!)
+        if (theme.weather.rainIntensity > 0.05f && graphicsSettings.particleDensity > 0.1f && !physics.isPlayerInTunnel) {
+            drawRainStreaks()
+        }
+
         // 6b. Project live 3D floating Blur power-up bag anchor right onto the lower rear bumper!
         if (physics.isCombatMode) {
             if (cameraMode == RaceCameraMode.HOOD) {
@@ -1002,10 +1027,12 @@ class RaceRenderer(
         GLES20.glDepthMask(false)
         GLES20.glUniform1f(shader.uFogDensity, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
+        if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 1f)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, eyeX, eyeY - 24f, eyeZ)
         uploadMirrorMatrices(modelMatrix)
         skyDomeBuffer?.draw(shader)
+        if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 0f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthMask(true)
 
@@ -1419,15 +1446,17 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uShadowPass, 1f)
 
         if (drawContactShadow) {
-            uploadMatrices(shadowMatrix)
+            uploadMatrices(shadowMatrix, uploadNormals = false)
             bundle.shadow.draw(shader)
         }
 
         if (useStencilShadow) {
-            // Build planar sun-projection skew in car-local frame (matches Lsun = 0.46, 0.80, 0.39)
+            // Planar shadow projection aligned to the track's sun azimuth (clamped Y so shadows stay crisp)
             val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
             val cy = cos(yawRad); val sy = sin(yawRad)
-            val worldSunX = 0.46f; val worldSunY = 0.80f; val worldSunZ = 0.39f
+            val worldSunX = cachedSunDir.x
+            val worldSunY = cachedSunDir.y.coerceAtLeast(0.54f)
+            val worldSunZ = cachedSunDir.z
             val localSunX = worldSunX * cy - worldSunZ * sy
             val localSunZ = worldSunX * sy + worldSunZ * cy
             val sx = localSunX / worldSunY
@@ -1456,7 +1485,7 @@ class RaceRenderer(
             // Project car body mesh
             Matrix.multiplyMM(modelMatrix, 0, shadowMatrix, 0, shadowProjMatrix, 0)
             Matrix.multiplyMM(shadowWheelMatrix, 0, modelMatrix, 0, suspCarMatrix, 0)
-            uploadMatrices(shadowWheelMatrix)
+            uploadMatrices(shadowWheelMatrix, uploadNormals = false)
             bundle.body.draw(shader)
 
             // Project all 4 steering/spinning wheel meshes (zero heap allocation!)
@@ -1470,7 +1499,7 @@ class RaceRenderer(
                 Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
                 if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
                 if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
-                uploadMatrices(modelMatrix)
+                uploadMatrices(modelMatrix, uploadNormals = false)
                 bundle.wheel.draw(shader)
             }
 
@@ -1986,7 +2015,7 @@ class RaceRenderer(
             val t = (p.life / p.maxLife).coerceIn(0f, 1f)
             val age = 1f - t
             val sc = p.size * (0.95f + age * 2.15f)
-            val fade = (if (age < 0.14f) age / 0.14f else 1f) * t * t.let { sqrt(it) }
+            val fade = (if (age < 0.14f) age / 0.14f else 1f) * t * sqrt(t)
             val alpha = p.opacity * fade
             if (alpha < 0.01f) continue
 
@@ -1998,14 +2027,73 @@ class RaceRenderer(
             Matrix.multiplyMM(mvpMatrix, 0, targetVp, 0, modelMatrix, 0)
             GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
             GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0)
-            normalMatrix[0] = modelMatrix[0]; normalMatrix[1] = modelMatrix[1]; normalMatrix[2] = modelMatrix[2]
-            normalMatrix[3] = modelMatrix[4]; normalMatrix[4] = modelMatrix[5]; normalMatrix[5] = modelMatrix[6]
-            normalMatrix[6] = modelMatrix[8]; normalMatrix[7] = modelMatrix[9]; normalMatrix[8] = modelMatrix[10]
-            GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
             quad.draw(shader)
         }
 
         if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 0f)
+        GLES20.glDepthMask(true)
+    }
+
+    private fun buildRainStreaksMesh(intensity: Float): MeshData = MeshBuilder().apply {
+        val count = (160 + (intensity * 180f).toInt()).coerceIn(140, 340)
+        val spanX = 36f
+        val spanY = 18f
+        val spanZ = 38f
+        val mat = VertexMaterial(0f, 0.1f, emissive = 1.15f, clearCoat = 0f)
+        val isNight = theme.weather == TrackWeather.NEON_NIGHT
+        val topCol = if (isNight) Color4(0.68f, 0.88f, 1.0f, 0.0f) else Color4(0.86f, 0.93f, 0.98f, 0.0f)
+        val midCol = if (isNight) Color4(0.74f, 0.90f, 1.0f, 0.34f + intensity * 0.16f) else Color4(0.88f, 0.95f, 1.0f, 0.28f + intensity * 0.22f)
+        var seed = 918273u
+        fun rnd(): Float {
+            seed = seed * 1664525u + 1013904223u
+            return ((seed shr 8) and 0xFFFFu).toFloat() / 65535f
+        }
+        val nUp = Vec3(0f, 1f, 0f)
+        for (i in 0 until count) {
+            val rx = (rnd() - 0.5f) * spanX
+            val ry = rnd() * spanY
+            val rz = (rnd() - 0.5f) * spanZ
+            val len = 0.78f + rnd() * 0.72f + intensity * 0.35f
+            val w = 0.011f + rnd() * 0.009f
+            val tiltX = 0.10f + (rnd() - 0.5f) * 0.05f
+            val tiltZ = -0.14f - rnd() * 0.10f
+            val b0 = Vec3(rx - w, ry, rz)
+            val b1 = Vec3(rx + w, ry, rz)
+            val t0 = Vec3(rx - w + tiltX, ry + len, rz + tiltZ)
+            val t1 = Vec3(rx + w + tiltX, ry + len, rz + tiltZ)
+            addVertex(b0, nUp, midCol, mat)
+            addVertex(b1, nUp, midCol, mat)
+            addVertex(t1, nUp, topCol, mat)
+            addVertex(b0, nUp, midCol, mat)
+            addVertex(t1, nUp, topCol, mat)
+            addVertex(t0, nUp, topCol, mat)
+        }
+    }.build()
+
+    private fun drawRainStreaks() {
+        val buf = rainStreaksBuffer ?: return
+        val intensity = theme.weather.rainIntensity
+        val boxY = 18f
+        val fallSpeed = 24f + intensity * 14f
+        val windX = sin(elapsedTime * 0.7f) * 0.6f
+        val phaseY = (elapsedTime * fallSpeed) % boxY
+
+        GLES20.glDepthMask(false)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glUniform1f(shader.uFogDensity, 0.025f)
+
+        // Two staggered vertical tiles wrapped continuously around the camera (only 2 draw calls!)
+        for (layer in 0..1) {
+            val yOff = -phaseY + layer * boxY - 6f
+            val xOff = windX + if (layer == 1) 4.2f else 0f
+            val zOff = if (layer == 1) 5.5f else 0f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, camPos.x + xOff, camPos.y + yOff, camPos.z + zOff)
+            uploadMatrices(modelMatrix, uploadNormals = false)
+            buf.draw(shader)
+        }
+
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(true)
     }
 
@@ -2039,10 +2127,10 @@ class RaceRenderer(
     }
 
     private fun uploadGoldenHourUniforms() {
-        val key = Color4.fromHex(theme.sunColorHex)
-        val fill = Color4.fromHex(theme.fillColorHex)
-        val rim = Color4.fromHex(theme.rimColorHex)
-        val fog = Color4.fromHex(theme.fogColorHex)
+        val key = cachedKeyColor
+        val fill = cachedFillColor
+        val rim = cachedRimColor
+        val fog = cachedFogColor
         val reflScale = graphicsSettings.reflectionQuality.factor
         val motionScale = if (graphicsSettings.motionBlurEnabled) graphicsSettings.motionBlurStrength else 0f
 
@@ -2057,6 +2145,19 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 0f)
+        if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 0f)
+        if (shader.uSunDir >= 0) GLES20.glUniform3f(shader.uSunDir, cachedSunDir.x, cachedSunDir.y, cachedSunDir.z)
+        if (shader.uWeatherParams >= 0) {
+            GLES20.glUniform4f(
+                shader.uWeatherParams,
+                theme.weather.rainIntensity,
+                cachedIsNight,
+                theme.weather.cloudCoverage,
+                theme.weather.wetness
+            )
+        }
+        if (shader.uHorizonColor >= 0) GLES20.glUniform3f(shader.uHorizonColor, cachedHorizonColor.r, cachedHorizonColor.g, cachedHorizonColor.b)
+        if (shader.uZenithColor >= 0) GLES20.glUniform3f(shader.uZenithColor, cachedZenithColor.r, cachedZenithColor.g, cachedZenithColor.b)
         val speedNorm = (physics.speedMs / 92f).coerceIn(0f, 1.35f) * (0.4f + motionScale * 0.75f)
         val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
         val carPos = physics.renderPosition
@@ -2075,11 +2176,12 @@ class RaceRenderer(
 
         // Headlights activate naturally at night/dusk, inside tunnels, in rain/wetness, or in heavy fog (OFF in clear daylight!)
         val weatherBeam = maxOf(
+            if (theme.weather.rainIntensity > 0.15f) (theme.weather.rainIntensity * 0.78f).coerceIn(0.45f, 0.74f) else 0f,
             if (theme.weather.wetness > 0.20f) (theme.weather.wetness * 0.72f).coerceIn(0.42f, 0.64f) else 0f,
             if (theme.weather.fogDensityScale > 1.08f) ((theme.weather.fogDensityScale - 0.92f) * 0.85f).coerceIn(0.38f, 0.62f) else 0f
         )
         val headlightOn = when {
-            theme.isNightOrDusk || physics.isPlayerInTunnel -> 0.78f
+            theme.isNightOrDusk || physics.isPlayerInTunnel -> 0.86f
             weatherBeam > 0f -> weatherBeam
             else -> 0.0f
         }
@@ -2129,15 +2231,17 @@ class RaceRenderer(
         }
     }
 
-    private fun uploadMatrices(model: FloatArray) {
+    private fun uploadMatrices(model: FloatArray, uploadNormals: Boolean = true) {
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, model, 0)
         GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
         GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, model, 0)
 
-        normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
-        normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
-        normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
-        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        if (uploadNormals) {
+            normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
+            normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
+            normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
+            GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        }
     }
 
     private fun wrapAngleDeg(deg: Float): Float {
@@ -2168,6 +2272,7 @@ class RaceRenderer(
         playerSkidPrevValid.fill(false)
         rivalSkidPrevValid.fill(false)
         skidCursor = 0
+        skidHighWaterSeg = 0
         skidAnyActive = false
         skidDirty = true
     }
@@ -2206,6 +2311,7 @@ class RaceRenderer(
         val rz = dx * invLen * halfWidth
         val seg = skidCursor
         skidCursor = (skidCursor + 1) % MAX_SKID_SEGMENTS
+        if (seg + 1 > skidHighWaterSeg) skidHighWaterSeg = seg + 1
         skidActive[seg] = true
         skidSpawnTime[seg] = elapsedTime
         skidBaseAlpha[seg] = alpha
@@ -2348,20 +2454,22 @@ class RaceRenderer(
     private fun drawSkidMarks() {
         val vbo = skidVboId
         if (vbo == 0 || (!skidAnyActive && !skidDirty)) return
+        val uploadSegs = if (skidHighWaterSeg > 0) skidHighWaterSeg else MAX_SKID_SEGMENTS
+        val uploadFloats = uploadSegs * 6 * MeshData.FLOATS_PER_VERTEX
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
         if (skidDirty) {
             skidFloatBuf.position(0)
-            skidFloatBuf.put(skidVerts)
+            skidFloatBuf.put(skidVerts, 0, uploadFloats)
             skidFloatBuf.position(0)
-            GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, skidVerts.size * 4, skidFloatBuf)
+            GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, uploadFloats * 4, skidFloatBuf)
             skidDirty = false
         }
-        if (!skidAnyActive) {
+        if (!skidAnyActive || skidHighWaterSeg <= 0) {
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
             return
         }
         Matrix.setIdentityM(modelMatrix, 0)
-        uploadMatrices(modelMatrix)
+        uploadMatrices(modelMatrix, uploadNormals = false)
         GLES20.glDepthMask(false)
         GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
         GLES20.glPolygonOffset(-2.0f, -2.0f)
@@ -2378,7 +2486,7 @@ class RaceRenderer(
             GLES20.glEnableVertexAttribArray(shader.aTrackUV)
             GLES20.glVertexAttribPointer(shader.aTrackUV, 2, GLES20.GL_FLOAT, false, stride, 14 * 4)
         }
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, MAX_SKID_SEGMENTS * 6)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, skidHighWaterSeg * 6)
         if (shader.aTrackUV >= 0) GLES20.glDisableVertexAttribArray(shader.aTrackUV)
         GLES20.glDisableVertexAttribArray(shader.aPosition)
         GLES20.glDisableVertexAttribArray(shader.aNormal)

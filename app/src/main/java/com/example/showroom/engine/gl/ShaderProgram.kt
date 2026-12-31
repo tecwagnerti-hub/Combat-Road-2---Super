@@ -61,6 +61,11 @@ class ShaderProgram {
     var uVfxParams = -1
     var uVfxColor = -1
     var uVfxColor2 = -1
+    var uSkyPass = -1
+    var uSunDir = -1
+    var uWeatherParams = -1
+    var uHorizonColor = -1
+    var uZenithColor = -1
 
     fun compile() {
         val glVersion = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
@@ -137,6 +142,11 @@ class ShaderProgram {
         uVfxParams = GLES20.glGetUniformLocation(program, "uVfxParams")
         uVfxColor = GLES20.glGetUniformLocation(program, "uVfxColor")
         uVfxColor2 = GLES20.glGetUniformLocation(program, "uVfxColor2")
+        uSkyPass = GLES20.glGetUniformLocation(program, "uSkyPass")
+        uSunDir = GLES20.glGetUniformLocation(program, "uSunDir")
+        uWeatherParams = GLES20.glGetUniformLocation(program, "uWeatherParams")
+        uHorizonColor = GLES20.glGetUniformLocation(program, "uHorizonColor")
+        uZenithColor = GLES20.glGetUniformLocation(program, "uZenithColor")
     }
 
     fun release() {
@@ -249,6 +259,11 @@ class ShaderProgram {
             uniform vec4 uVfxParams;       // x=age01, y=seed, z=intensity, w=extra
             uniform vec4 uVfxColor;        // primary RGB + alpha
             uniform vec4 uVfxColor2;       // secondary RGB + alpha
+            uniform float uSkyPass;        // 1.0 for procedural sky dome (sun, moon, stars, clouds)
+            uniform vec3 uSunDir;          // normalized world direction to sun/moon
+            uniform vec4 uWeatherParams;   // x=rainIntensity, y=isNight, z=cloudCoverage, w=wetness
+            uniform vec3 uHorizonColor;
+            uniform vec3 uZenithColor;
 
             in vec3 vLocalPos;
             in vec3 vLocalNormal;
@@ -363,49 +378,190 @@ class ShaderProgram {
                 return gv * gl;
             }
 
+            // Fast inline integer-power helpers (4x faster than pow() on mobile GPUs)
+            float pow2(float x) { return x * x; }
+            float pow3(float x) { return x * x * x; }
+            float pow4(float x) { float x2 = x * x; return x2 * x2; }
+            float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
+
             vec3 F_Schlick(float cosTheta, vec3 F0) {
-                return F0 + (1.0 - F0) * pow(max(1.0 - cosTheta, 0.0001), 5.0);
+                float om = clamp(1.0 - cosTheta, 0.0, 1.0);
+                return F0 + (1.0 - F0) * pow5(om);
             }
 
             vec3 F_SchlickRough(float cosTheta, vec3 F0, float rough) {
-                return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(max(1.0 - cosTheta, 0.0001), 5.0);
+                float om = clamp(1.0 - cosTheta, 0.0, 1.0);
+                return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow5(om);
             }
 
-            // --- High-contrast sky, horizon & studio environment reflection (fast single lookup for 60 FPS) ---
+            // --- High-contrast sky, horizon, sun/moon & studio environment reflection ---
             vec3 sampleSkyAndLightsEnv(vec3 R, float rough, float roadMode) {
                 vec3 Rn = normalize(R);
                 float ry = Rn.y;
-                float horizonMask = smoothstep(0.26, -0.02, abs(ry - 0.02));
+                float horizonMask = smoothstep(0.28, -0.02, abs(ry - 0.02));
+                float isNight = uWeatherParams.y;
+                float rainAmt = uWeatherParams.x;
 
-                vec3 zenithCol = mix(uFillColor.rgb * 0.56, vec3(0.11, 0.20, 0.38), 0.62);
-                vec3 horizonCol = mix(uRimColor.rgb * 1.24, uKeyColor.rgb * 1.05, 0.50);
-                vec3 lowerSkyCol = mix(vec3(0.16, 0.18, 0.24), horizonCol * 0.52, 0.45);
-                vec3 groundCol = vec3(0.038, 0.044, 0.060);
+                vec3 zenithCol = uZenithColor;
+                vec3 horizonCol = uHorizonColor;
+                if (dot(zenithCol, zenithCol) < 0.0001) {
+                    zenithCol = mix(uFillColor.rgb * 0.56, vec3(0.11, 0.22, 0.42), 0.58);
+                }
+                if (dot(horizonCol, horizonCol) < 0.0001) {
+                    horizonCol = mix(uRimColor.rgb * 1.18, uKeyColor.rgb * 1.02, 0.50);
+                }
+                vec3 lowerSkyCol = mix(vec3(0.10, 0.13, 0.20), horizonCol * 0.55, 0.48);
+                vec3 groundCol = mix(vec3(0.036, 0.044, 0.062), zenithCol * 0.28, isNight);
 
                 vec3 sky = mix(groundCol, lowerSkyCol, smoothstep(-0.22, -0.02, ry));
-                sky = mix(sky, horizonCol, smoothstep(-0.04, 0.05, ry));
-                sky = mix(sky, zenithCol, smoothstep(0.04, 0.44, ry));
+                sky = mix(sky, horizonCol, smoothstep(-0.04, 0.06, ry));
+                sky = mix(sky, zenithCol, smoothstep(0.05, 0.48, ry));
 
-                // Subtle rolling cloud/building silhouette band right along car doors for crisp realism!
-                float bandWave = 0.5 + 0.5 * sin(Rn.x * 5.2 + Rn.z * 3.1);
-                float bandMask = smoothstep(0.01, 0.10, ry) * (1.0 - smoothstep(0.11, 0.24, ry));
-                sky = mix(sky, zenithCol * 0.62, bandMask * bandWave * 0.34 * (1.0 - roadMode));
+                // Drifting cloud reflection silhouette band across car bodywork & wet asphalt
+                if (ry > 0.02) {
+                    vec2 envUv = Rn.xz / (ry + 0.22) * 1.15 + vec2(uTime * 0.018, uTime * 0.009);
+                    float cN = valueNoise2D(envUv);
+                    float cMask = smoothstep(0.46 - uWeatherParams.z * 0.18, 0.82, cN) * smoothstep(0.02, 0.14, ry);
+                    vec3 cCol = mix(
+                        mix(vec3(0.95, 0.96, 1.0), uKeyColor.rgb, 0.32),
+                        mix(vec3(0.18, 0.28, 0.48), uRimColor.rgb * 0.65, 0.30),
+                        max(isNight, rainAmt * 0.70)
+                    );
+                    sky = mix(sky, cCol, cMask * (0.50 - rough * 0.24));
+                }
 
-                vec3 sunDir = normalize(vec3(0.38, 0.26, 0.89));
-                float sunDot = max(dot(Rn, sunDir), 0.0001);
-                float sunTight = mix(160.0, 18.0, rough);
-                float sunGlow = pow(sunDot, sunTight) * (1.38 - rough * 0.78) + pow(sunDot, 10.0) * 0.34;
-                sky += mix(uRimColor.rgb, vec3(1.0, 0.96, 0.88), 0.48) * sunGlow * (0.64 + 0.56 * horizonMask);
+                // True sun/moon specular lobe synced with the visible celestial disc in the sky!
+                vec3 sDir = dot(uSunDir, uSunDir) > 0.001 ? normalize(uSunDir) : normalize(vec3(0.38, 0.26, 0.89));
+                float sunDot = max(dot(Rn, sDir), 0.0);
+                float sunTight = mix(190.0, 22.0, rough);
+                float sunCore = pow(max(sunDot, 0.0001), sunTight) * (1.75 - rough * 0.92);
+                float sunWide = pow(max(sunDot, 0.0001), 9.0) * 0.40 * (1.0 - rainAmt * 0.55);
+                vec3 sunTint = isNight > 0.5
+                    ? mix(vec3(0.68, 0.86, 1.0), uKeyColor.rgb, 0.35)
+                    : mix(uRimColor.rgb, vec3(1.0, 0.97, 0.88), 0.52);
+                sky += sunTint * (sunCore + sunWide) * (0.68 + 0.62 * horizonMask) * (1.0 - rainAmt * 0.42);
 
-                // Overhead studio LED light-bars (crisp mirror ribbons across car paint & glass)
+                // Overhead studio LED ribbons (only when NOT rendering a race road reflection)
                 float stripLeft = smoothstep(0.90, 0.992, 1.0 - abs(Rn.x + 0.38)) * smoothstep(0.12, 0.64, ry);
                 float stripRight = smoothstep(0.90, 0.992, 1.0 - abs(Rn.x - 0.38)) * smoothstep(0.12, 0.64, ry);
                 float stripCross = smoothstep(0.91, 0.99, 1.0 - abs(Rn.z)) * smoothstep(0.30, 0.76, ry);
-                float studioMask = clamp((stripLeft + stripRight) * 0.95 + stripCross * 0.52, 0.0, 1.0);
+                float studioMask = clamp((stripLeft + stripRight) * 0.85 + stripCross * 0.44, 0.0, 1.0);
                 float stripBlur = mix(1.0, 0.18, rough);
-                sky = mix(sky, mix(uKeyColor.rgb, vec3(1.0), 0.64) * 1.52, studioMask * stripBlur * (1.0 - roadMode));
+                float outdoorAtten = 1.0 - smoothstep(0.05, 0.35, length(uHorizonColor));
+                sky = mix(sky, mix(uKeyColor.rgb, vec3(1.0), 0.64) * 1.48, studioMask * stripBlur * (1.0 - roadMode) * max(outdoorAtten, 0.28));
 
                 return sky;
+            }
+
+            // --- Procedural Sky Dome: Sun + Corona, Moon + Stars, Neon Horizon & Drifting Clouds ---
+            vec3 evalProceduralSky(vec3 dir) {
+                vec3 d = normalize(dir);
+                float dy = d.y;
+                float rainAmt = clamp(uWeatherParams.x, 0.0, 1.0);
+                float isNight = clamp(uWeatherParams.y, 0.0, 1.0);
+                float coverage = clamp(uWeatherParams.z, 0.0, 1.0);
+                vec3 sDir = dot(uSunDir, uSunDir) > 0.001 ? normalize(uSunDir) : normalize(vec3(0.38, 0.26, 0.89));
+
+                // Smooth Rayleigh-style atmospheric gradient (vertex color carries mid-sky tint)
+                float hFactor = smoothstep(-0.08, 0.58, max(dy, -0.08));
+                vec3 baseSky = mix(uHorizonColor, vColor.rgb, smoothstep(-0.02, 0.24, max(dy, -0.02)));
+                baseSky = mix(baseSky, uZenithColor, smoothstep(0.18, 0.82, max(dy, 0.0)));
+
+                // Below-horizon soft atmospheric haze so dips/bridges never expose a harsh seam
+                vec3 groundHaze = mix(uHorizonColor * 0.72, uZenithColor * 0.45, smoothstep(-0.02, -0.35, dy));
+                vec3 col = mix(groundHaze, baseSky, smoothstep(-0.09, 0.02, dy));
+
+                // Sun / Moon alignment
+                float cosS = max(dot(d, sDir), 0.0);
+                float horizonGlow = exp(-abs(dy) * 7.5);
+
+                if (isNight < 0.5) {
+                    // Warm Mie forward-scattering glow sweeping across the sky around the sun
+                    float mieBroad = pow4(cosS) * 0.42 * (1.0 - rainAmt * 0.72);
+                    float mieTight = pow(max(cosS, 0.0001), 28.0) * 0.68 * (1.0 - rainAmt * 0.78);
+                    vec3 sunTint = mix(vec3(1.0, 0.96, 0.84), uKeyColor.rgb, 0.35);
+                    col += sunTint * (mieBroad + mieTight) * smoothstep(-0.08, 0.05, dy);
+
+                    // Crisp glowing sun disc + bright corona ring right above the horizon
+                    float sunDisc = smoothstep(0.9968, 0.9986, cosS) * (1.0 - rainAmt * 0.88);
+                    float sunHalo = pow(max(cosS, 0.0001), 160.0) * 1.15 * (1.0 - rainAmt * 0.82);
+                    col += mix(uRimColor.rgb, vec3(1.0, 0.98, 0.90), 0.55) * sunHalo * smoothstep(-0.04, 0.04, dy);
+                    col += vec3(1.35, 1.24, 1.02) * sunDisc * smoothstep(-0.02, 0.02, dy);
+
+                    // Extra cheerful golden horizon shimmer
+                    col += mix(uHorizonColor, uKeyColor.rgb, 0.50) * horizonGlow * (0.18 + 0.22 * pow2(cosS)) * (1.0 - rainAmt * 0.70);
+                } else {
+                    // Twinkling starfield across upper night dome (fast cell hash)
+                    if (dy > 0.03) {
+                        vec2 starUv = d.xz / (dy + 0.14) * 28.0;
+                        vec2 cell = floor(starUv);
+                        vec2 f = fract(starUv) - 0.5;
+                        float h = hash21(cell);
+                        if (h > 0.945) {
+                            vec2 off = (hash22(cell + 13.7) - 0.5) * 0.62;
+                            float dist2 = dot(f - off, f - off);
+                            float twinkle = 0.68 + 0.32 * sin(uTime * (2.2 + h * 5.0) + h * 57.0);
+                            float star = exp(-dist2 * 95.0) * twinkle * smoothstep(0.03, 0.22, dy) * (1.0 - rainAmt * 0.68);
+                            vec3 starTint = mix(vec3(0.80, 0.90, 1.0), vec3(1.0, 0.92, 0.78), fract(h * 19.3));
+                            col += starTint * star * 1.35;
+                        }
+                    }
+
+                    // Exciting city neon horizon glow band (cyan / electric blue / warm amber pulse)
+                    float azim = atan(d.x, d.z);
+                    float cityWave = 0.5 + 0.5 * sin(azim * 3.0 + 0.8) * cos(azim * 2.0 - 0.4);
+                    vec3 neonBand = mix(vec3(0.04, 0.52, 0.92), vec3(0.95, 0.36, 0.22), cityWave * 0.55);
+                    col += neonBand * horizonGlow * 0.38;
+
+                    // Luminous moon disc + soft lunar shading + silver atmospheric halo
+                    float moonDisc = smoothstep(0.9974, 0.9986, cosS);
+                    float moonHalo = pow(max(cosS, 0.0001), 42.0) * 0.48 + pow(max(cosS, 0.0001), 160.0) * 0.85;
+                    float crater = 0.86 + 0.14 * valueNoise2D(d.xy * 65.0 + vec2(3.1, 7.2));
+                    col += vec3(0.55, 0.80, 1.0) * moonHalo * smoothstep(-0.04, 0.04, dy) * (1.0 - rainAmt * 0.45);
+                    col += vec3(0.95, 0.98, 1.05) * crater * moonDisc * 1.25 * smoothstep(-0.02, 0.02, dy);
+                }
+
+                // Drifting 2-octave volumetric-style cloud deck projected smoothly on sky dome
+                if (dy > 0.015) {
+                    float projScale = 1.65 / (dy + 0.24);
+                    vec2 cloudUv = d.xz * projScale + vec2(uTime * 0.024, uTime * 0.011);
+                    float c1 = valueNoise2D(cloudUv);
+                    float c2 = valueNoise2D(cloudUv * 2.35 + vec2(-uTime * 0.014, 4.7));
+                    float cloudShape = c1 * 0.68 + c2 * 0.32;
+                    float threshold = mix(0.68, 0.32, coverage);
+                    float cloudAlpha = smoothstep(threshold, threshold + 0.26, cloudShape);
+
+                    // Fade smoothly near horizon so clouds merge seamlessly with aerial haze
+                    cloudAlpha *= smoothstep(0.015, 0.14, dy);
+                    float lightRim = smoothstep(0.35, 0.82, c2) * 0.45 + 0.55;
+                    float sunEdge = pow3(cosS);
+
+                    vec3 cloudBase;
+                    vec3 cloudLit;
+                    if (isNight < 0.5) {
+                        vec3 stormUnder = vec3(0.24, 0.30, 0.36);
+                        vec3 brightUnder = mix(uHorizonColor, vec3(0.86, 0.91, 0.98), 0.52);
+                        cloudBase = mix(brightUnder, stormUnder, rainAmt * 0.85);
+                        cloudLit = mix(vec3(1.0, 0.98, 0.94), uKeyColor.rgb * 1.08, 0.38);
+                        cloudLit = mix(cloudLit, vec3(0.66, 0.74, 0.78), rainAmt * 0.75);
+                        cloudLit += uRimColor.rgb * sunEdge * 0.42 * (1.0 - rainAmt * 0.65);
+                    } else {
+                        cloudBase = vec3(0.05, 0.09, 0.18);
+                        cloudLit = mix(vec3(0.18, 0.36, 0.64), vec3(0.85, 0.42, 0.32), horizonGlow * 0.55);
+                        cloudLit += vec3(0.35, 0.65, 0.95) * sunEdge * 0.30;
+                    }
+
+                    vec3 finalCloud = mix(cloudBase, cloudLit, lightRim * (0.45 + 0.55 * hFactor));
+                    // Subtle backlit cloud glow when passing in front of the sun/moon
+                    float backlit = smoothstep(0.95, 0.998, cosS) * (1.0 - rainAmt * 0.65);
+                    finalCloud += mix(uKeyColor.rgb, vec3(1.0), 0.4) * backlit * 0.35;
+                    col = mix(col, finalCloud, cloudAlpha * mix(0.76, 0.90, rainAmt));
+                }
+
+                // Gentle horizon fog blend on far sky edge for seamless terrain transition
+                col = mix(uFogColor, col, smoothstep(-0.08, 0.08, dy));
+                // Subtle soft compression so sun corona never harshly clips
+                return col / (col + vec3(1.15)) * 1.92;
             }
 
             // --- Subtle, realistic twin-taillight illumination projected onto asphalt when braking ---
@@ -788,6 +944,15 @@ class ShaderProgram {
                     return;
                 }
 
+                // ------------------------------------------------------------------
+                // 1c. Procedural Sky Dome (zero PBR cost, sun/moon/stars/clouds!)
+                // ------------------------------------------------------------------
+                if (uSkyPass > 0.5) {
+                    vec3 skyDir = normalize(vWorldPos - uCameraPos);
+                    fragColor = vec4(evalProceduralSky(skyDir), 1.0);
+                    return;
+                }
+
                 vec3 Ngeom = normalize(vWorldNormal);
                 vec3 V = normalize(uCameraPos - vWorldPos);
                 if (dot(Ngeom, V) < 0.0) {
@@ -865,40 +1030,56 @@ class ShaderProgram {
                     );
                     float roadRough = mix(dryRough, mix(0.26, 0.10, puddleMask), roadWet);
 
-                    vec3 Lsun = normalize(vec3(0.46, 0.62, 0.63));
-                    vec3 Llow = normalize(vec3(0.32, 0.18, 0.93));
+                    float rainAmt = uWeatherParams.x;
+                    vec3 Lsun = dot(uSunDir, uSunDir) > 0.001 ? normalize(uSunDir) : normalize(vec3(0.42, 0.52, 0.74));
+                    vec3 LkeyRoad = normalize(vec3(Lsun.x, max(Lsun.y, 0.32), Lsun.z));
                     float NdotV = max(dot(N, V), 0.001);
-                    float NdotLsun = max(dot(N, Lsun), 0.0);
-                    float NdotLlow = max(dot(N, Llow), 0.0);
+                    float NdotLsun = max(dot(N, LkeyRoad), 0.0);
+                    float NdotLlow = max(dot(N, Lsun), 0.0);
+
+                    // Animated raindrop ripple rings on wet puddles close to the camera
+                    if (rainAmt > 0.06 && puddleMask > 0.08 && distToCam < 44.0) {
+                        vec2 rpUv = vWorldPos.xz * 1.45;
+                        vec2 rpCell = floor(rpUv);
+                        vec2 rpF = fract(rpUv) - 0.5;
+                        float hR = hash21(rpCell);
+                        float phase = fract(uTime * 1.9 + hR * 7.3);
+                        float dR = length(rpF - (hash22(rpCell + 3.7) - 0.5) * 0.48);
+                        float ring = exp(-pow2(dR - phase * 0.44) * 320.0) * (1.0 - phase);
+                        float ripFade = (1.0 - smoothstep(14.0, 44.0, distToCam)) * rainAmt * puddleMask;
+                        vec2 dirR = normalize(rpF + vec2(0.0001));
+                        N = normalize(N + vec3(dirR.x * ring * 0.24 * ripFade, 0.0, dirR.y * ring * 0.24 * ripFade));
+                    }
 
                     float hemiR = N.y * 0.5 + 0.5;
-                    vec3 ambientRoad = mix(vec3(0.125, 0.138, 0.172), uFillColor.rgb * 0.38 + uKeyColor.rgb * 0.28, hemiR);
+                    vec3 ambientRoad = mix(vec3(0.115, 0.130, 0.168), uFillColor.rgb * 0.40 + uKeyColor.rgb * 0.30, hemiR);
                     vec3 diffuse = asphaltCol * (ambientRoad * 0.98 + uKeyColor.rgb * uKeyColor.a * NdotLsun * 0.78);
 
                     vec3 specSun = vec3(0.0);
                     vec3 specLow = vec3(0.0);
                     vec3 fresnelBounce = vec3(0.0);
-                    if (distToCam < 130.0) {
-                        vec3 F0 = vec3(mix(0.048, 0.068, puddleMask));
-                        vec3 Hsun = normalize(Lsun + V);
-                        vec3 Hlow = normalize(Llow + V);
+                    if (distToCam < 135.0) {
+                        vec3 F0 = vec3(mix(0.048, 0.078, puddleMask));
+                        vec3 Hsun = normalize(LkeyRoad + V);
+                        vec3 Hlow = normalize(Lsun + V);
                         float Dsun = D_GGX(max(dot(N, Hsun), 0.0), roadRough);
                         float Gsun = G_SmithSchlick(NdotV, NdotLsun, roadRough);
                         vec3 Fsun = F_Schlick(max(dot(Hsun, V), 0.0), F0);
                         specSun = (Dsun * Gsun * Fsun) / max(4.0 * NdotV * NdotLsun, 0.001) * NdotLsun;
 
-                        // Broad crisp low-angle asphalt sheen (amplified on rubber line & damp road!)
+                        // Vivid sun/moon reflection streak stretching directly toward the horizon sun!
                         float stretch = max(dot(N, Hlow), 0.0001);
-                        float lowSheen = pow(stretch, mix(34.0, 11.0, roadRough)) * (1.0 - roadRough * 0.58);
-                        specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.62) * lowSheen * (0.26 + 0.48 * NdotLlow) * (1.0 + roadWet * 0.45);
+                        float lowSheen = pow(stretch, mix(42.0, 12.0, roadRough)) * (1.0 - roadRough * 0.54);
+                        specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.65) * lowSheen * (0.38 + 0.68 * NdotLlow) * (1.0 + roadWet * 0.75);
 
-                        // Grounded Fresnel sky/light reflection on asphalt, racing groove & rain puddles
-                        if (distToCam < 105.0 || roadWet > 0.08) {
+                        // Grounded Fresnel sky/cloud/sun reflection on asphalt, racing groove & rain puddles
+                        if (distToCam < 112.0 || roadWet > 0.08) {
                             vec3 R = reflect(-V, N);
                             vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
                             vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
-                            float grazingLift = 0.32 + 0.84 * pow(max(1.0 - NdotV, 0.0001), 2.4);
-                            fresnelBounce = envRoad * Fenv * (0.80 + tireGroove * 0.68 + puddleMask * 1.25) * (1.0 - roadRough * 0.54) * grazingLift;
+                            float omR = clamp(1.0 - NdotV, 0.0, 1.0);
+                            float grazingLift = 0.34 + 0.88 * pow2(omR);
+                            fresnelBounce = envRoad * Fenv * (0.85 + tireGroove * 0.68 + puddleMask * 1.48) * (1.0 - roadRough * 0.50) * grazingLift;
                         }
                     }
 
@@ -989,10 +1170,11 @@ class ShaderProgram {
                     return;
                 }
 
-                // Light rig (golden-hour / showroom studio key, cool sky fill, crisp rear-edge rim)
-                vec3 Lkey = normalize(vec3(0.46, 0.72, 0.52));
-                vec3 Lfill = normalize(vec3(-0.78, 0.44, 0.36));
-                vec3 Lrim = normalize(vec3(-0.28, 0.30, -0.91));
+                // Light rig (tracks real horizon sun/moon on outdoor races; classic rig inside showroom)
+                vec3 rawSun = dot(uSunDir, uSunDir) > 0.001 ? normalize(uSunDir) : vec3(0.46, 0.72, 0.52);
+                vec3 Lkey = normalize(vec3(rawSun.x, max(rawSun.y, 0.34), rawSun.z));
+                vec3 Lfill = normalize(vec3(-rawSun.x * 0.9, 0.48, -rawSun.z * 0.35 + 0.25));
+                vec3 Lrim = normalize(vec3(-rawSun.x * 0.4, 0.26, -rawSun.z));
 
                 // ------------------------------------------------------------------
                 // 4. Clean matte vulcanized rubber & tires (sharp treads, zero noise blotches)
@@ -1144,11 +1326,13 @@ class ShaderProgram {
                                 envMetal = envSample * FenvBase * (0.20 + 0.80 * metallic) * (1.0 - effRough * 0.65);
                             }
                             if (needCoat) {
-                                float Fcoat = 0.06 + 0.94 * pow(max(1.0 - NdotV, 0.0001), 3.8);
+                                float omC = clamp(1.0 - NdotV, 0.0, 1.0);
+                                float Fcoat = 0.06 + 0.94 * pow4(omC);
                                 vec3 Hcoat = normalize(Lkey + V);
-                                float sunGlint = pow(max(dot(N, Hcoat), 0.0001), 68.0) * diffKey * 1.62;
-                                float sunBloom = pow(max(dot(N, Hcoat), 0.0001), 16.0) * diffKey * 0.24;
-                                clearCoatTerm = envSample * (clearCoat * (0.30 + 1.32 * Fcoat))
+                                float ndh = max(dot(N, Hcoat), 0.0001);
+                                float sunGlint = pow(ndh, 68.0) * diffKey * 1.75;
+                                float sunBloom = pow(ndh, 16.0) * diffKey * 0.28;
+                                clearCoatTerm = envSample * (clearCoat * (0.32 + 1.38 * Fcoat))
                                     + uKeyColor.rgb * uKeyColor.a * (sunGlint + sunBloom) * clearCoat;
                             }
                         }
@@ -1159,7 +1343,8 @@ class ShaderProgram {
                     }
 
                     // Sharp grazing sunset/studio rim accent weighted by smoothness & clearcoat
-                    float rimMask = pow(max(1.0 - NdotV, 0.0001), 2.8);
+                    float omRim = clamp(1.0 - NdotV, 0.0, 1.0);
+                    float rimMask = pow3(omRim);
                     vec3 rimEdge = uRimColor.rgb * uRimColor.a * rimMask * (0.06 + 0.48 * (1.0 - effRough) + 0.65 * clearCoat);
 
                     // Metallic conductors conserve energy by absorbing diffuse into tinted reflection

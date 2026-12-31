@@ -24,6 +24,7 @@ class GlMeshBuffer(
     private var fallbackBuffer: FloatBuffer? = null
     private var vboId: Int = 0
     private var vaoId: Int = 0
+    private var vaoProgramId: Int = 0
     private val idScratch = IntArray(1)
     private val strideBytes = MeshData.FLOATS_PER_VERTEX * 4
 
@@ -53,24 +54,33 @@ class GlMeshBuffer(
 
         val id = vboId
         if (id != 0) {
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
-            GLES20.glEnableVertexAttribArray(shader.aPosition)
-            GLES20.glVertexAttribPointer(shader.aPosition, 3, GLES20.GL_FLOAT, false, strideBytes, 0)
-
-            GLES20.glEnableVertexAttribArray(shader.aNormal)
-            GLES20.glVertexAttribPointer(shader.aNormal, 3, GLES20.GL_FLOAT, false, strideBytes, 3 * 4)
-
-            GLES20.glEnableVertexAttribArray(shader.aColor)
-            GLES20.glVertexAttribPointer(shader.aColor, 4, GLES20.GL_FLOAT, false, strideBytes, 6 * 4)
-
-            GLES20.glEnableVertexAttribArray(shader.aMaterial)
-            GLES20.glVertexAttribPointer(shader.aMaterial, 4, GLES20.GL_FLOAT, false, strideBytes, 10 * 4)
-
-            if (shader.aTrackUV >= 0) {
-                GLES20.glEnableVertexAttribArray(shader.aTrackUV)
-                GLES20.glVertexAttribPointer(shader.aTrackUV, 2, GLES20.GL_FLOAT, false, strideBytes, 14 * 4)
+            if (isVaoSupported()) {
+                val progId = shader.programId
+                if (vaoId == 0 || vaoProgramId != progId) {
+                    if (vaoId == 0) {
+                        GLES30.glGenVertexArrays(1, idScratch, 0)
+                        vaoId = idScratch[0]
+                    }
+                    if (vaoId != 0) {
+                        GLES30.glBindVertexArray(vaoId)
+                        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+                        bindAttribPointers(shader)
+                        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+                        vaoProgramId = progId
+                        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+                        GLES30.glBindVertexArray(0)
+                        return
+                    }
+                } else {
+                    GLES30.glBindVertexArray(vaoId)
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+                    GLES30.glBindVertexArray(0)
+                    return
+                }
             }
 
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+            bindAttribPointers(shader)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
 
             if (shader.aTrackUV >= 0) {
@@ -118,14 +128,34 @@ class GlMeshBuffer(
         GLES20.glDisableVertexAttribArray(shader.aMaterial)
     }
 
+    private fun bindAttribPointers(shader: ShaderProgram) {
+        GLES20.glEnableVertexAttribArray(shader.aPosition)
+        GLES20.glVertexAttribPointer(shader.aPosition, 3, GLES20.GL_FLOAT, false, strideBytes, 0)
+
+        GLES20.glEnableVertexAttribArray(shader.aNormal)
+        GLES20.glVertexAttribPointer(shader.aNormal, 3, GLES20.GL_FLOAT, false, strideBytes, 3 * 4)
+
+        GLES20.glEnableVertexAttribArray(shader.aColor)
+        GLES20.glVertexAttribPointer(shader.aColor, 4, GLES20.GL_FLOAT, false, strideBytes, 6 * 4)
+
+        GLES20.glEnableVertexAttribArray(shader.aMaterial)
+        GLES20.glVertexAttribPointer(shader.aMaterial, 4, GLES20.GL_FLOAT, false, strideBytes, 10 * 4)
+
+        if (shader.aTrackUV >= 0) {
+            GLES20.glEnableVertexAttribArray(shader.aTrackUV)
+            GLES20.glVertexAttribPointer(shader.aTrackUV, 2, GLES20.GL_FLOAT, false, strideBytes, 14 * 4)
+        }
+    }
+
     fun release() {
         val vao = vaoId
         if (vao != 0) {
-            if (isEs3Context()) {
+            if (isVaoSupported()) {
                 idScratch[0] = vao
                 GLES30.glDeleteVertexArrays(1, idScratch, 0)
             }
             vaoId = 0
+            vaoProgramId = 0
         }
         val id = vboId
         if (id != 0) {
@@ -137,9 +167,24 @@ class GlMeshBuffer(
     }
 
     companion object {
+        @Volatile private var cachedVaoSupport: Int = -1 // -1=unknown, 0=no, 1=yes
+
+        fun resetCapabilityCache() {
+            cachedVaoSupport = -1
+        }
+
+        fun isVaoSupported(): Boolean {
+            val cached = cachedVaoSupport
+            if (cached != -1) return cached == 1
+            val supported = isEs3Context()
+            cachedVaoSupport = if (supported) 1 else 0
+            return supported
+        }
+
         fun isEs3Context(): Boolean {
             val ver = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
-            return ver.contains("OpenGL ES 3") || ver.contains("OpenGL ES 3.")
+            return ver.contains("OpenGL ES 3") ||
+                (!ver.contains("OpenGL ES") && (ver.startsWith("3.") || ver.startsWith("4.")))
         }
 
         /**

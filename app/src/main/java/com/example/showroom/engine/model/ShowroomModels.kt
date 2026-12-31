@@ -515,8 +515,8 @@ val SHOWROOM_TRACKS: List<RaceTrack> = listOf(
         turns = 15,
         laps = 3,
         difficulty = "PRO",
-        timeOfDay = "Monção",
-        weatherLabel = "Úmido tropical",
+        timeOfDay = "Chuva",
+        weatherLabel = "Chuva tropical",
         signatureFeature = "Retas duplas & Palmeiras"
     ),
     RaceTrack(
@@ -577,7 +577,7 @@ val SHOWROOM_TRACKS: List<RaceTrack> = listOf(
         laps = 3,
         difficulty = "INSANO",
         timeOfDay = "Noite Neon",
-        weatherLabel = "Asfalto úmido",
+        weatherLabel = "Noite chuvosa",
         signatureFeature = "Looping 360° & Nitro x10",
         hasLoop360 = true
     )

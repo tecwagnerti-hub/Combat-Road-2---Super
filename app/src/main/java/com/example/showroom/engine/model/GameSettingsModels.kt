@@ -233,14 +233,20 @@ data class GraphicsSettings(
     }
 }
 
-enum class TrackWeather(val label: String, val wetness: Float, val fogDensityScale: Float) {
-    CLEAR_DAY("Ensolarado", 0.05f, 0.75f),
-    GOLDEN_HOUR("Golden Hour", 0.08f, 0.90f),
-    SUNSET_GLOW("Pôr do Sol", 0.12f, 1.05f),
-    OVERCAST_MIST("Nublado", 0.25f, 1.35f),
-    HUMID_MONSOON("Monção Úmida", 0.52f, 1.45f),
-    TWILIGHT_CITY("Crepúsculo", 0.20f, 1.10f),
-    NEON_NIGHT("Noite Neon", 0.42f, 0.85f)
+enum class TrackWeather(
+    val label: String,
+    val wetness: Float,
+    val fogDensityScale: Float,
+    val rainIntensity: Float = 0f,
+    val cloudCoverage: Float = 0.45f
+) {
+    CLEAR_DAY("Ensolarado", 0.04f, 0.62f, rainIntensity = 0.0f, cloudCoverage = 0.42f),
+    GOLDEN_HOUR("Golden Hour", 0.08f, 0.78f, rainIntensity = 0.0f, cloudCoverage = 0.48f),
+    SUNSET_GLOW("Pôr do Sol", 0.14f, 0.90f, rainIntensity = 0.0f, cloudCoverage = 0.56f),
+    OVERCAST_MIST("Nublado", 0.30f, 1.25f, rainIntensity = 0.18f, cloudCoverage = 0.85f),
+    HUMID_MONSOON("Chuva Tropical", 0.88f, 1.26f, rainIntensity = 0.88f, cloudCoverage = 0.90f),
+    TWILIGHT_CITY("Crepúsculo", 0.24f, 0.95f, rainIntensity = 0.0f, cloudCoverage = 0.58f),
+    NEON_NIGHT("Noite Chuvosa", 0.74f, 0.76f, rainIntensity = 0.38f, cloudCoverage = 0.52f)
 }
 
 enum class TrackBiome {

@@ -78,6 +78,12 @@ class ShowroomRenderer(
 
     @Volatile private var disposed: Boolean = false
     private var pendingUpdateApplied: Boolean = false
+    private var cachedLightingKey: GarageLightingPreset? = null
+    private var cachedBgColor = Color4(0.04f, 0.055f, 0.08f)
+    private var cachedKeyColor = Color4(1f, 0.95f, 0.86f)
+    private var cachedFillColor = Color4(0.43f, 0.58f, 0.77f)
+    private var cachedRimColor = Color4(1f, 0.48f, 0.18f)
+    private var cachedFogColor = Color4(0.05f, 0.07f, 0.09f)
 
     init {
         if (autoWarmup) {
@@ -231,6 +237,7 @@ class ShowroomRenderer(
         garageStructureBuffer = null
         garageEmissiveBuffer = null
         initStage = 0
+        GlMeshBuffer.resetCapabilityCache()
         lastFrameNanos = System.nanoTime()
         startWarmupIfNeeded(activeConfig, activeLighting)
     }
@@ -279,8 +286,8 @@ class ShowroomRenderer(
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-        val bg = Color4.fromHex(activeLighting.skyHex)
-        GLES20.glClearColor(bg.r, bg.g, bg.b, 1f)
+        refreshCachedLightingIfNeeded()
+        GLES20.glClearColor(cachedBgColor.r, cachedBgColor.g, cachedBgColor.b, 1f)
 
         // When invoked as a pre-loaded GameScene, compile shader & upload buffers immediately on first render
         val hasPrebuiltReady = prebuiltCarMeshes != null && prebuiltGarageMeshes != null
@@ -458,7 +465,7 @@ class ShowroomRenderer(
             val zRear = -car.wheelBase * 0.5f
             val trackX = car.trackHalfWidth
             val wheelY = car.wheelRadius
-            uploadMatrices(baseCarMatrix)
+            uploadMatrices(baseCarMatrix, uploadNormals = false)
             carBodyBuffer?.draw(shader)
             for (wIdx in 0 until 4) {
                 val isFront = wIdx < 2
@@ -470,7 +477,7 @@ class ShowroomRenderer(
                 Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
                 if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
                 if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
-                uploadMatrices(modelMatrix)
+                uploadMatrices(modelMatrix, uploadNormals = false)
                 carWheelBuffer?.draw(shader)
             }
             GLES20.glDisable(GLES20.GL_STENCIL_TEST)
@@ -593,12 +600,24 @@ class ShowroomRenderer(
         }
     }
 
-    private fun uploadLightingUniforms(camX: Float, camY: Float, camZ: Float) {
+    private fun refreshCachedLightingIfNeeded() {
         val l = activeLighting
-        val key = Color4.fromHex(l.keyColorHex)
-        val fill = Color4.fromHex(l.fillColorHex)
-        val rim = Color4.fromHex(l.rimColorHex)
-        val fog = Color4.fromHex(l.fogHex)
+        if (cachedLightingKey == l) return
+        cachedLightingKey = l
+        cachedBgColor = Color4.fromHex(l.skyHex)
+        cachedKeyColor = Color4.fromHex(l.keyColorHex)
+        cachedFillColor = Color4.fromHex(l.fillColorHex)
+        cachedRimColor = Color4.fromHex(l.rimColorHex)
+        cachedFogColor = Color4.fromHex(l.fogHex)
+    }
+
+    private fun uploadLightingUniforms(camX: Float, camY: Float, camZ: Float) {
+        refreshCachedLightingIfNeeded()
+        val l = activeLighting
+        val key = cachedKeyColor
+        val fill = cachedFillColor
+        val rim = cachedRimColor
+        val fog = cachedFogColor
 
         GLES20.glUniform3f(shader.uCameraPos, camX, camY, camZ)
         GLES20.glUniform4f(shader.uKeyColor, key.r, key.g, key.b, l.keyIntensity)
@@ -611,6 +630,11 @@ class ShowroomRenderer(
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glUniform1f(shader.uRoadPass, 0f)
         if (shader.uVfxMode >= 0) GLES20.glUniform1f(shader.uVfxMode, 0f)
+        if (shader.uSkyPass >= 0) GLES20.glUniform1f(shader.uSkyPass, 0f)
+        if (shader.uSunDir >= 0) GLES20.glUniform3f(shader.uSunDir, 0.46f, 0.72f, 0.52f)
+        if (shader.uWeatherParams >= 0) GLES20.glUniform4f(shader.uWeatherParams, 0f, 0f, 0f, 0f)
+        if (shader.uHorizonColor >= 0) GLES20.glUniform3f(shader.uHorizonColor, 0f, 0f, 0f)
+        if (shader.uZenithColor >= 0) GLES20.glUniform3f(shader.uZenithColor, 0f, 0f, 0f)
         GLES20.glUniform1f(shader.uTime, elapsedTime)
         GLES20.glUniform1f(shader.uRevIntensity, revIntensity)
     }
@@ -620,16 +644,17 @@ class ShowroomRenderer(
         uploadMatrices(modelMatrix)
     }
 
-    private fun uploadMatrices(model: FloatArray) {
+    private fun uploadMatrices(model: FloatArray, uploadNormals: Boolean = true) {
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, model, 0)
         GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
         GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, model, 0)
 
-        // Extract upper-left 3x3 for normal transform (handles uniform/mirror transforms cleanly)
-        normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
-        normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
-        normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
-        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        if (uploadNormals) {
+            normalMatrix[0] = model[0]; normalMatrix[1] = model[1]; normalMatrix[2] = model[2]
+            normalMatrix[3] = model[4]; normalMatrix[4] = model[5]; normalMatrix[5] = model[6]
+            normalMatrix[6] = model[8]; normalMatrix[7] = model[9]; normalMatrix[8] = model[10]
+            GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        }
     }
 
     private fun uploadCarMeshes(meshes: GeneratedCarMeshes) {

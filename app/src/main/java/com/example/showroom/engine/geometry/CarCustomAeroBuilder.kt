@@ -75,9 +75,9 @@ object CarCustomAeroBuilder {
             sideDoorX = 0.84f, sideDoorY = 0.49f, hoodY = 0.69f, hoodZ0 = 0.60f, hoodZ1 = 1.84f, roofY = 1.02f
         )
         ShowroomCarId.KORSEN_V10_LM -> CarFit(
-            deckY = 0.71f, deckZ = -2.14f, deckHalfW = 0.86f,
+            deckY = 0.715f, deckZ = -2.14f, deckHalfW = 0.86f,
             rockerX = 0.92f, rockerY = 0.145f, sillFrontZ = 0.88f, sillRearZ = -0.84f,
-            sideDoorX = 0.92f, sideDoorY = 0.46f, hoodY = 0.63f, hoodZ0 = 0.88f, hoodZ1 = 2.02f, roofY = 1.14f
+            sideDoorX = 0.90f, sideDoorY = 0.47f, hoodY = 0.60f, hoodZ0 = 0.88f, hoodZ1 = 1.98f, roofY = 1.14f
         )
         else -> CarFit(
             deckY = 0.715f, deckZ = -2.14f, deckHalfW = 0.86f,
