@@ -63,12 +63,23 @@ class HapticFeedbackEngine(private val context: Context) {
         emitOneShot(ms, amp)
     }
 
+    fun triggerGlanceBump(intensity: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastImpactMs < 85L) return
+        lastImpactMs = now
+        val clamped = intensity.coerceIn(0.35f, 1f)
+        val ms = (70L + (clamped * 55L)).toLong()
+        val amp = (175 + (clamped * 80f)).toInt().coerceIn(150, 255)
+        emitOneShot(ms, amp)
+    }
+
     fun triggerScrapeTick(intensity: Float) {
         val now = SystemClock.uptimeMillis()
-        if (now - lastScrapeMs < 85L) return
+        if (now - lastScrapeMs < 65L) return
         lastScrapeMs = now
-        val amp = (32 + intensity.coerceIn(0f, 1f) * 88f).toInt().coerceIn(28, 125)
-        emitOneShot(28L, amp)
+        val clamped = intensity.coerceIn(0f, 1f)
+        val amp = (115 + clamped * 115f).toInt().coerceIn(100, 230)
+        emitOneShot(46L, amp)
     }
 
     fun triggerGunshot() {

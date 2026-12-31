@@ -739,7 +739,8 @@ class RaceRenderer(
             val rRoll = rival.prevRollDeg + (rival.rollDeg - rival.prevRollDeg) * rAlpha
             val dx = rPos.x - pPos.x
             val dz = rPos.z - pPos.z
-            val nearCamera = dx * dx + dz * dz <= (if (shadowLevel >= 3) 95f else 68f).let { it * it }
+            val shadowDist = if (shadowLevel >= 3) 64f else 44f
+            val nearCamera = dx * dx + dz * dz <= shadowDist * shadowDist
             drawCar(
                 bundle = bundle,
                 carId = rival.carId,
@@ -932,11 +933,16 @@ class RaceRenderer(
 
         val rearFwdX = -fwdX
         val rearFwdZ = -fwdZ
+        val mirrorMaxDist = 250f
         GLES20.glUniform1f(shader.uRoadPass, 1f)
         for (i in activeChunkSlots.indices) {
             val chunk = activeChunkSlots[i] ?: continue
             val b = chunkBounds[i]
-            val dot = (b.centerX - eyeX) * rearFwdX + (b.centerZ - eyeZ) * rearFwdZ
+            val cdx = b.centerX - eyeX
+            val cdz = b.centerZ - eyeZ
+            val distLim = mirrorMaxDist + b.radius
+            if (cdx * cdx + cdz * cdz > distLim * distLim) continue
+            val dot = cdx * rearFwdX + cdz * rearFwdZ
             if (dot >= -(b.radius + 25f)) {
                 chunk.asphalt.draw(shader)
             }
@@ -945,7 +951,11 @@ class RaceRenderer(
         for (i in activeChunkSlots.indices) {
             val chunk = activeChunkSlots[i] ?: continue
             val b = chunkBounds[i]
-            val dot = (b.centerX - eyeX) * rearFwdX + (b.centerZ - eyeZ) * rearFwdZ
+            val cdx = b.centerX - eyeX
+            val cdz = b.centerZ - eyeZ
+            val distLim = mirrorMaxDist + b.radius
+            if (cdx * cdx + cdz * cdz > distLim * distLim) continue
+            val dot = cdx * rearFwdX + cdz * rearFwdZ
             if (dot >= -(b.radius + 25f)) {
                 chunk.roadDetails.draw(shader)
                 chunk.props.draw(shader)
@@ -960,16 +970,22 @@ class RaceRenderer(
             val dx = rival.position.x - eyeX
             val dz = rival.position.z - eyeZ
             val distSq = dx * dx + dz * dz
-            if (distSq > 260f * 260f) continue
+            if (distSq > 160f * 160f) continue
             if (dx * rearFwdX + dz * rearFwdZ < -8f) continue
             drawMirrorCar(bundle, rival)
         }
 
         // Render live Combat Road hazards & incoming Energy Bolts right inside the mirror!
-        val mirrorLook = Vec3(lookX, lookY, lookZ)
-        val mirrorEye = Vec3(eyeX, eyeY, eyeZ)
-        combatEffects.draw(shader, mirrorVpMatrix, physics, mirrorEye, mirrorLook, elapsedTime)
-        drawTireSmoke(mirrorVpMatrix, mirrorEye, mirrorLook)
+        if (physics.isCombatMode) {
+            val mirrorLook = Vec3(lookX, lookY, lookZ)
+            val mirrorEye = Vec3(eyeX, eyeY, eyeZ)
+            combatEffects.draw(shader, mirrorVpMatrix, physics, mirrorEye, mirrorLook, elapsedTime)
+        }
+        if (graphicsSettings.particleDensity > 0.65f) {
+            val mirrorLook = Vec3(lookX, lookY, lookZ)
+            val mirrorEye = Vec3(eyeX, eyeY, eyeZ)
+            drawTireSmoke(mirrorVpMatrix, mirrorEye, mirrorLook)
+        }
 
         // Restore full-screen viewport & stencil state cleanly
         GLES20.glDisable(GLES20.GL_STENCIL_TEST)
@@ -1186,20 +1202,21 @@ class RaceRenderer(
         } else {
             0f
         }
-        // Dedicated smooth 3D orthonormal chase camera inside Silverstone's giant 360° vertical loop!
+        // Dedicated Sonic / Sega All-Stars style smooth 3D chase camera inside 360° vertical loops
         if (physics.isPlayerOnLoop) {
             val lFwd = Vec3(physics.playerTrackFwdX, physics.playerTrackFwdY, physics.playerTrackFwdZ).normalized()
             val lUp = Vec3(physics.playerTrackUpX, physics.playerTrackUpY, physics.playerTrackUpZ).normalized()
-            val targetCamPos = targetPos - lFwd * 8.2f + lUp * 2.9f + shake
-            val targetCamLook = targetPos + lFwd * 16.0f + lUp * 0.9f
-            val blend = (1f - kotlin.math.exp(-dt * 12.0)).toFloat()
-            camPos = Vec3.lerp(camPos, targetCamPos, blend)
-            camLook = Vec3.lerp(camLook, targetCamLook, blend)
-            camUp = Vec3.lerp(camUp, lUp, blend).normalized()
-            camFov += (82f - camFov) * (1f - kotlin.math.exp(-dt * 7.5)).toFloat()
+            val targetCamPos = targetPos - lFwd * 9.6f + lUp * 3.35f + shake
+            val targetCamLook = targetPos + lFwd * 21.0f + lUp * 1.15f
+            val blendPos = (1f - kotlin.math.exp(-dt * 14.5)).toFloat()
+            val blendUp = (1f - kotlin.math.exp(-dt * 10.5)).toFloat()
+            camPos = Vec3.lerp(camPos, targetCamPos, blendPos)
+            camLook = Vec3.lerp(camLook, targetCamLook, blendPos)
+            camUp = Vec3.lerp(camUp, lUp, blendUp).normalized()
+            camFov += (84f - camFov) * (1f - kotlin.math.exp(-dt * 8.0)).toFloat()
             return
         } else {
-            val blendUp = (1f - kotlin.math.exp(-dt * 8.0)).toFloat()
+            val blendUp = (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
             camUp = Vec3.lerp(camUp, Vec3.UP, blendUp).normalized()
         }
 

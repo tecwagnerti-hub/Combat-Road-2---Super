@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -50,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.RaceTrack
 import com.example.showroom.engine.model.SHOWROOM_TRACKS
@@ -71,15 +69,12 @@ fun RaceMenuOverlay(
     selectedCar: ShowroomCarId,
     selectedMode: RaceMode,
     selectedTrack: RaceTrack,
-    selectedAiDifficulty: AiDifficulty,
-    isRelentlessUnlocked: Boolean = false,
     launchCountdown: Int?,
     raceLaunchedBanner: Boolean,
-    focusedSection: Int = -1, // 0=modes, 1=tracks, 2=ai, 3=start/options
+    focusedSection: Int = -1, // 0=modes, 1=tracks, 2=start/options/back
     focusedActionIndex: Int = 0, // 0=start, 1=options, 2=back
     onSelectMode: (RaceMode) -> Unit,
     onSelectTrack: (RaceTrack) -> Unit,
-    onSelectAiDifficulty: (AiDifficulty) -> Unit,
     onOpenOptions: () -> Unit,
     onStartRace: () -> Unit,
     onBack: () -> Unit,
@@ -87,7 +82,6 @@ fun RaceMenuOverlay(
 ) {
     val modeListState = rememberLazyListState()
     val trackListState = rememberLazyListState()
-    val aiListState = rememberLazyListState()
 
     LaunchedEffect(selectedMode) {
         val idx = RaceMode.entries.indexOf(selectedMode)
@@ -96,10 +90,6 @@ fun RaceMenuOverlay(
     LaunchedEffect(selectedTrack.id) {
         val idx = SHOWROOM_TRACKS.indexOfFirst { it.id == selectedTrack.id }
         if (idx >= 0) trackListState.animateScrollToItem(idx)
-    }
-    LaunchedEffect(selectedAiDifficulty) {
-        val idx = AiDifficulty.entries.indexOf(selectedAiDifficulty)
-        if (idx >= 0) aiListState.animateScrollToItem(idx)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -131,7 +121,7 @@ fun RaceMenuOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    val backFocused = focusedSection == 3 && focusedActionIndex == 2
+                    val backFocused = focusedSection == 2 && focusedActionIndex == 2
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
@@ -152,7 +142,7 @@ fun RaceMenuOverlay(
                             maxLines = 1
                         )
                         Text(
-                            text = "${selectedCar.displayName} • ${selectedTrack.name} • ${selectedTrack.timeOfDay} • IA ${selectedAiDifficulty.label}",
+                            text = "${selectedCar.displayName} • ${selectedTrack.name} • ${selectedTrack.timeOfDay}",
                             style = MaterialTheme.typography.labelSmall,
                             color = TelemetrySubtle,
                             maxLines = 1,
@@ -170,7 +160,7 @@ fun RaceMenuOverlay(
                         onClick = onOpenOptions,
                         testTag = "race_menu_options_button",
                         height = 48.dp,
-                        isFocused = focusedSection == 3 && focusedActionIndex == 1
+                        isFocused = focusedSection == 2 && focusedActionIndex == 1
                     )
                     MotorsportPrimaryButton(
                         text = stringResource(R.string.action_start_race),
@@ -178,7 +168,7 @@ fun RaceMenuOverlay(
                         onClick = onStartRace,
                         testTag = "start_race_button",
                         height = 48.dp,
-                        isFocused = focusedSection == 3 && focusedActionIndex == 0
+                        isFocused = focusedSection == 2 && focusedActionIndex == 0
                     )
                 }
             }
@@ -375,99 +365,7 @@ fun RaceMenuOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(7.dp))
-
-            // AI Difficulty Tier Row
-            LazyRow(
-                state = aiListState,
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item {
-                    Text(
-                        text = "IA:",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        ),
-                        color = TelemetrySubtle,
-                        modifier = Modifier.padding(end = 2.dp)
-                    )
-                }
-                itemsIndexed(AiDifficulty.entries) { _, tier ->
-                    val isLocked = !tier.unlockedByDefault && !isRelentlessUnlocked
-                    val selected = tier == selectedAiDifficulty
-                    val isFocused = focusedSection == 2 && selected
-                    val shape = chamferShape(10f)
-                    val tierAccent = if (tier == AiDifficulty.IMPLACAVEL) Color(0xFFFF3B30) else SignalCyan
-                    Box(
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clip(shape)
-                            .background(
-                                when {
-                                    isLocked -> CarbonPanel.copy(alpha = 0.55f)
-                                    selected -> tierAccent.copy(alpha = 0.24f)
-                                    else -> CarbonPanel
-                                }
-                            )
-                            .border(
-                                width = if (isFocused) 2.5.dp else 1.dp,
-                                color = when {
-                                    isFocused -> TelemetryWhite
-                                    isLocked -> SteelBorder.copy(alpha = 0.55f)
-                                    selected -> tierAccent
-                                    else -> SteelBorder
-                                },
-                                shape = shape
-                            )
-                            .clickable(enabled = !isLocked) { onSelectAiDifficulty(tier) }
-                            .testTag("ai_diff_${tier.name.lowercase()}")
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (isLocked) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = "Bloqueado até vencer no modo Profissional",
-                                    tint = TelemetrySubtle,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = tier.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp
-                                    ),
-                                    color = when {
-                                        isLocked -> TelemetrySubtle
-                                        selected -> tierAccent
-                                        else -> TelemetryWhite
-                                    },
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = when {
-                                        isLocked -> "Vença no Profissional"
-                                        tier == AiDifficulty.IMPLACAVEL -> "Apelativo • +1s Nitro"
-                                        else -> tier.shortDesc.substringBefore(" •")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                                    color = TelemetrySubtle,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(4.dp))
         }
 
         // Animated 3-2-1-GO Launch Countdown Overlay

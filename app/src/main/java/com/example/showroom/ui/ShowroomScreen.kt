@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Flare
 import androidx.compose.material.icons.filled.GridView
@@ -73,7 +72,6 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.showroom.auth.GoogleAuthManager
 import com.example.showroom.auth.findHostActivity
-import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.GarageLightingPreset
 import com.example.showroom.engine.model.RaceMode
@@ -131,7 +129,7 @@ fun ShowroomScreen(
     var lastRevCount by remember { mutableIntStateOf(uiState.revTriggerCount) }
     var homeFocusIndex by remember { mutableIntStateOf(3) } // 0=options, 1=garage, 2=camera, 3=race
     var garageFocusRow by remember { mutableIntStateOf(1) } // 0=tabs, 1=items
-    var raceMenuFocusSection by remember { mutableIntStateOf(1) } // 0=modes, 1=tracks, 2=ai, 3=actions
+    var raceMenuFocusSection by remember { mutableIntStateOf(1) } // 0=modes, 1=tracks, 2=actions
     var raceMenuActionIndex by remember { mutableIntStateOf(0) } // 0=start, 1=options, 2=back
     var cameraFocusSlot by remember { mutableIntStateOf(0) } // 0=presets, 1=turntable, 2=back
     var optionsFocusedRow by remember { mutableIntStateOf(0) }
@@ -217,18 +215,24 @@ fun ShowroomScreen(
                     MenuInputAction.LEFT -> {
                         adjustOptionRow(
                             settings = uiState.graphicsSettings,
+                            aiDifficulty = uiState.aiDifficulty,
+                            isRelentlessUnlocked = uiState.isRelentlessUnlocked,
                             rowIndex = optionsFocusedRow,
                             delta = -1,
-                            onUpdateSettings = { vm.updateGraphicsSettings(it, context) }
+                            onUpdateSettings = { vm.updateGraphicsSettings(it, context) },
+                            onSelectAiDifficulty = { vm.selectAiDifficulty(it, context) }
                         )
                         true
                     }
                     MenuInputAction.RIGHT, MenuInputAction.CONFIRM -> {
                         adjustOptionRow(
                             settings = uiState.graphicsSettings,
+                            aiDifficulty = uiState.aiDifficulty,
+                            isRelentlessUnlocked = uiState.isRelentlessUnlocked,
                             rowIndex = optionsFocusedRow,
                             delta = 1,
-                            onUpdateSettings = { vm.updateGraphicsSettings(it, context) }
+                            onUpdateSettings = { vm.updateGraphicsSettings(it, context) },
+                            onSelectAiDifficulty = { vm.selectAiDifficulty(it, context) }
                         )
                         true
                     }
@@ -242,17 +246,10 @@ fun ShowroomScreen(
 
             if (isRacing) return@action false
 
-            // 2. Active modal dialogs (Import / Turnaround)
+            // 2. Active modal dialogs (Turnaround)
             if (sheetCarId != null) {
                 if (action == MenuInputAction.BACK || action == MenuInputAction.CONFIRM) {
                     sheetCarId = null
-                    return@action true
-                }
-                return@action false
-            }
-            if (uiState.showImportDialog) {
-                if (action == MenuInputAction.BACK) {
-                    vm.setImportDialogVisible(false)
                     return@action true
                 }
                 return@action false
@@ -338,8 +335,8 @@ fun ShowroomScreen(
                 }
                 ShowroomScreenMode.RACE_MENU -> {
                     when (action) {
-                        MenuInputAction.UP -> { raceMenuFocusSection = (raceMenuFocusSection - 1 + 4) % 4; true }
-                        MenuInputAction.DOWN -> { raceMenuFocusSection = (raceMenuFocusSection + 1) % 4; true }
+                        MenuInputAction.UP -> { raceMenuFocusSection = (raceMenuFocusSection - 1 + 3) % 3; true }
+                        MenuInputAction.DOWN -> { raceMenuFocusSection = (raceMenuFocusSection + 1) % 3; true }
                         MenuInputAction.TAB_PREV -> {
                             val all = RaceMode.entries
                             val next = (all.indexOf(uiState.selectedRaceMode) - 1 + all.size) % all.size
@@ -364,14 +361,6 @@ fun ShowroomScreen(
                                     vm.selectTrack(SHOWROOM_TRACKS[next], context)
                                 }
                                 2 -> {
-                                    val available = AiDifficulty.entries.filter {
-                                        it.unlockedByDefault || uiState.isRelentlessUnlocked
-                                    }
-                                    val cur = available.indexOf(uiState.aiDifficulty).coerceAtLeast(0)
-                                    val next = (cur + step + available.size) % available.size
-                                    vm.selectAiDifficulty(available[next], context)
-                                }
-                                3 -> {
                                     raceMenuActionIndex = (raceMenuActionIndex + step + 3) % 3
                                 }
                             }
@@ -381,8 +370,8 @@ fun ShowroomScreen(
                         MenuInputAction.START -> { vm.startRaceLaunchPreview(); true }
                         MenuInputAction.CONFIRM -> {
                             when {
-                                raceMenuFocusSection == 3 && raceMenuActionIndex == 1 -> vm.setOptionsOpen(true)
-                                raceMenuFocusSection == 3 && raceMenuActionIndex == 2 -> vm.navigateBackToHome()
+                                raceMenuFocusSection == 2 && raceMenuActionIndex == 1 -> vm.setOptionsOpen(true)
+                                raceMenuFocusSection == 2 && raceMenuActionIndex == 2 -> vm.navigateBackToHome()
                                 else -> vm.startRaceLaunchPreview()
                             }
                             true
@@ -599,8 +588,8 @@ fun ShowroomScreen(
     LaunchedEffect(raceHudSnapshot.isFinished, raceHudSnapshot.position) {
         if (raceHudSnapshot.isFinished && uiState.mode == ShowroomScreenMode.RACING) {
             val unlockedNow = vm.tryUnlockRelentlessOnFinish(
+                trackId = uiState.selectedTrack.id,
                 positionRank = raceHudSnapshot.position,
-                difficulty = uiState.aiDifficulty,
                 context = context
             )
             if (unlockedNow) {
@@ -682,6 +671,7 @@ fun ShowroomScreen(
                 onSteerLeftChanged = { held -> gameHostView.setHudSteerLeftHeld(held) },
                 onSteerRightChanged = { held -> gameHostView.setHudSteerRightHeld(held) },
                 onBrakeChanged = { held -> gameHostView.setHudBrakeHeld(held) },
+                onDriftChanged = { held -> gameHostView.setHudHandbrakeHeld(held) },
                 onToggleAutoThrottle = {
                     gameHostView.setAutoThrottle(!raceHudSnapshot.autoThrottle)
                 },
@@ -825,13 +815,6 @@ fun ShowroomScreen(
                             onClick = { sheetCarId = uiState.carBuild.carId }
                         )
                     }
-                    TopActionIconButton(
-                        icon = Icons.Filled.Code,
-                        contentDescription = stringResource(R.string.cd_export_code),
-                        tint = RaceAmber,
-                        testTag = "top_export_button",
-                        onClick = { vm.setImportDialogVisible(true) }
-                    )
                 }
             }
         }
@@ -929,21 +912,12 @@ fun ShowroomScreen(
                         selectedCar = uiState.carBuild.carId,
                         selectedMode = uiState.selectedRaceMode,
                         selectedTrack = uiState.selectedTrack,
-                        selectedAiDifficulty = uiState.aiDifficulty,
-                        isRelentlessUnlocked = uiState.isRelentlessUnlocked,
                         launchCountdown = uiState.launchCountdown,
                         raceLaunchedBanner = uiState.raceLaunchedBanner,
                         focusedSection = raceMenuFocusSection,
                         focusedActionIndex = raceMenuActionIndex,
                         onSelectMode = vm::selectRaceMode,
                         onSelectTrack = { track -> vm.selectTrack(track, context) },
-                        onSelectAiDifficulty = { diff ->
-                            if (!vm.selectAiDifficulty(diff, context)) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Vença no modo Profissional para desbloquear Implacável.")
-                                }
-                            }
-                        },
                         onOpenOptions = {
                             optionsFocusedRow = 0
                             vm.setOptionsOpen(true)
@@ -988,19 +962,7 @@ fun ShowroomScreen(
             )
         }
 
-        // 6. Export / Import Code Guide Modal
-        if (uiState.showImportDialog) {
-            ImportCodeDialog(
-                onDismiss = { vm.setImportDialogVisible(false) },
-                onFeedback = { msg ->
-                    scope.launch {
-                        snackbarHostState.showSnackbar(msg)
-                    }
-                }
-            )
-        }
-
-        // 6b. 8-Angle Turnaround Reference Sheet Viewer Modal
+        // 6. 8-Angle Turnaround Reference Sheet Viewer Modal
         sheetCarId?.let { targetCar ->
             TurnaroundSheetDialog(
                 carId = targetCar,
@@ -1008,13 +970,16 @@ fun ShowroomScreen(
             )
         }
 
-        // 6c. GRID 2 Options / Graphics Overlay (accessible from Home, Race Menu, and Pause!)
+        // 6b. Options / Graphics & Difficulty Overlay (accessible from Home, Race Menu, and Pause)
         if (uiState.isOptionsOpen) {
             OptionsOverlay(
                 settings = uiState.graphicsSettings,
+                aiDifficulty = uiState.aiDifficulty,
+                isRelentlessUnlocked = uiState.isRelentlessUnlocked,
                 focusedRow = optionsFocusedRow,
                 onFocusRow = { optionsFocusedRow = it },
                 onUpdateSettings = { vm.updateGraphicsSettings(it, context) },
+                onSelectAiDifficulty = { vm.selectAiDifficulty(it, context) },
                 onDismiss = { vm.setOptionsOpen(false) }
             )
         }

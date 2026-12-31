@@ -53,7 +53,6 @@ data class ShowroomUiState(
     val graphicsSettings: GraphicsSettings = GraphicsSettings(),
     val isOptionsOpen: Boolean = false,
     val currentFps: Int = 60,
-    val showImportDialog: Boolean = false,
     val revTriggerCount: Int = 0,
     val launchCountdown: Int? = null,
     val raceLaunchedBanner: Boolean = false
@@ -224,11 +223,14 @@ class ShowroomViewModel : ViewModel() {
         return true
     }
 
-    fun tryUnlockRelentlessOnFinish(positionRank: Int, difficulty: AiDifficulty, context: Context): Boolean {
-        if (positionRank == 1 && difficulty == AiDifficulty.PROFISSIONAL && !_uiState.value.isRelentlessUnlocked) {
-            SettingsStore.unlockRelentless(context)
-            _uiState.update { it.copy(isRelentlessUnlocked = true) }
-            return true
+    fun tryUnlockRelentlessOnFinish(trackId: String, positionRank: Int, context: Context): Boolean {
+        if (positionRank == 1 && !_uiState.value.isRelentlessUnlocked) {
+            val allIds = SHOWROOM_TRACKS.map { it.id }
+            val unlockedNow = SettingsStore.recordTrackWinAndCheckUnlock(context, trackId, allIds)
+            if (unlockedNow) {
+                _uiState.update { it.copy(isRelentlessUnlocked = true) }
+                return true
+            }
         }
         return false
     }
@@ -244,10 +246,6 @@ class ShowroomViewModel : ViewModel() {
 
     fun updateFps(fps: Int) {
         _uiState.update { if (it.currentFps == fps) it else it.copy(currentFps = fps) }
-    }
-
-    fun setImportDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showImportDialog = visible) }
     }
 
     fun startRaceLaunchPreview() {

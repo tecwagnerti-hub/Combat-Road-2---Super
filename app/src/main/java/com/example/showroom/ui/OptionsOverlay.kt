@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.AntiAliasingMode
 import com.example.showroom.engine.model.AtmosphereQuality
 import com.example.showroom.engine.model.GraphicsPreset
@@ -57,7 +58,7 @@ import com.example.ui.theme.TelemetryWhite
 import com.example.ui.theme.TrackGreen
 import kotlin.math.roundToInt
 
-const val OPTIONS_ROW_COUNT = 14
+const val OPTIONS_ROW_COUNT = 15
 
 private val selectablePresets = listOf(
     GraphicsPreset.BAIXO,
@@ -67,11 +68,20 @@ private val selectablePresets = listOf(
     GraphicsPreset.EXTREMO
 )
 
+private fun stepClampedPercent(current: Float, step: Float, min: Float, max: Float): Float {
+    val raw = current + step
+    val rounded = (raw * 100f).roundToInt() / 100f
+    return rounded.coerceIn(min, max)
+}
+
 fun adjustOptionRow(
     settings: GraphicsSettings,
+    aiDifficulty: AiDifficulty = AiDifficulty.INTERMEDIARIO,
+    isRelentlessUnlocked: Boolean = false,
     rowIndex: Int,
     delta: Int,
-    onUpdateSettings: (GraphicsSettings) -> Unit
+    onUpdateSettings: (GraphicsSettings) -> Unit,
+    onSelectAiDifficulty: (AiDifficulty) -> Unit = {}
 ) {
     when (rowIndex) {
         0 -> {
@@ -80,90 +90,93 @@ fun adjustOptionRow(
             val preset = selectablePresets[next]
             onUpdateSettings(GraphicsSettings.forPreset(preset).copy(showFpsCounter = settings.showFpsCounter))
         }
-        1 -> onUpdateSettings(
-            settings.copy(
-                preset = GraphicsPreset.PERSONALIZADO,
-                drawDistanceScale = ((settings.drawDistanceScale + delta * 0.10f) * 100f).roundToInt() / 100f
-                    .coerceIn(0.55f, 1.65f)
-            )
-        )
+        1 -> {
+            val available = AiDifficulty.entries.filter { it.unlockedByDefault || isRelentlessUnlocked }
+            val cur = available.indexOf(aiDifficulty).takeIf { it >= 0 } ?: 0
+            val next = (cur + delta + available.size) % available.size
+            onSelectAiDifficulty(available[next])
+        }
         2 -> onUpdateSettings(
             settings.copy(
                 preset = GraphicsPreset.PERSONALIZADO,
-                detailDensity = ((settings.detailDensity + delta * 0.10f) * 100f).roundToInt() / 100f
-                    .coerceIn(0.40f, 1.40f)
+                drawDistanceScale = stepClampedPercent(settings.drawDistanceScale, delta * 0.10f, 0.55f, 1.65f)
             )
         )
-        3 -> {
+        3 -> onUpdateSettings(
+            settings.copy(
+                preset = GraphicsPreset.PERSONALIZADO,
+                detailDensity = stepClampedPercent(settings.detailDensity, delta * 0.10f, 0.40f, 1.40f)
+            )
+        )
+        4 -> {
             val all = AntiAliasingMode.entries
             val next = (all.indexOf(settings.antiAliasing) + delta + all.size) % all.size
             onUpdateSettings(settings.copy(preset = GraphicsPreset.PERSONALIZADO, antiAliasing = all[next]))
         }
-        4 -> {
+        5 -> {
             val all = ShadowQuality.entries
             val next = (all.indexOf(settings.shadowQuality) + delta + all.size) % all.size
             onUpdateSettings(settings.copy(preset = GraphicsPreset.PERSONALIZADO, shadowQuality = all[next]))
         }
-        5 -> {
+        6 -> {
             val all = ReflectionQuality.entries
             val next = (all.indexOf(settings.reflectionQuality) + delta + all.size) % all.size
             onUpdateSettings(settings.copy(preset = GraphicsPreset.PERSONALIZADO, reflectionQuality = all[next]))
         }
-        6 -> {
+        7 -> {
             val all = AtmosphereQuality.entries
             val next = (all.indexOf(settings.atmosphereQuality) + delta + all.size) % all.size
             onUpdateSettings(settings.copy(preset = GraphicsPreset.PERSONALIZADO, atmosphereQuality = all[next]))
         }
-        7 -> onUpdateSettings(
-            settings.copy(
-                preset = GraphicsPreset.PERSONALIZADO,
-                particleDensity = ((settings.particleDensity + delta * 0.15f) * 100f).roundToInt() / 100f
-                    .coerceIn(0.25f, 1.50f)
-            )
-        )
         8 -> onUpdateSettings(
             settings.copy(
                 preset = GraphicsPreset.PERSONALIZADO,
-                motionBlurEnabled = !settings.motionBlurEnabled
+                particleDensity = stepClampedPercent(settings.particleDensity, delta * 0.15f, 0.25f, 1.50f)
             )
         )
         9 -> onUpdateSettings(
             settings.copy(
                 preset = GraphicsPreset.PERSONALIZADO,
-                motionBlurStrength = ((settings.motionBlurStrength + delta * 0.15f) * 100f).roundToInt() / 100f
-                    .coerceIn(0.0f, 1.25f)
+                motionBlurEnabled = !settings.motionBlurEnabled
             )
         )
         10 -> onUpdateSettings(
             settings.copy(
                 preset = GraphicsPreset.PERSONALIZADO,
-                rearViewMirrorEnabled = !settings.rearViewMirrorEnabled
+                motionBlurStrength = stepClampedPercent(settings.motionBlurStrength, delta * 0.15f, 0.0f, 1.25f)
             )
         )
         11 -> onUpdateSettings(
             settings.copy(
                 preset = GraphicsPreset.PERSONALIZADO,
-                resolutionScale = ((settings.resolutionScale + delta * 0.05f) * 100f).roundToInt() / 100f
-                    .coerceIn(0.65f, 1.25f)
+                rearViewMirrorEnabled = !settings.rearViewMirrorEnabled
             )
         )
         12 -> onUpdateSettings(
             settings.copy(
                 preset = GraphicsPreset.PERSONALIZADO,
-                bloomGlowStrength = ((settings.bloomGlowStrength + delta * 0.15f) * 100f).roundToInt() / 100f
-                    .coerceIn(0.0f, 1.40f)
+                resolutionScale = stepClampedPercent(settings.resolutionScale, delta * 0.05f, 0.65f, 1.25f)
             )
         )
-        13 -> onUpdateSettings(settings.copy(showFpsCounter = !settings.showFpsCounter))
+        13 -> onUpdateSettings(
+            settings.copy(
+                preset = GraphicsPreset.PERSONALIZADO,
+                bloomGlowStrength = stepClampedPercent(settings.bloomGlowStrength, delta * 0.15f, 0.0f, 1.40f)
+            )
+        )
+        14 -> onUpdateSettings(settings.copy(showFpsCounter = !settings.showFpsCounter))
     }
 }
 
 @Composable
 fun OptionsOverlay(
     settings: GraphicsSettings,
+    aiDifficulty: AiDifficulty = AiDifficulty.INTERMEDIARIO,
+    isRelentlessUnlocked: Boolean = false,
     focusedRow: Int,
     onFocusRow: (Int) -> Unit,
     onUpdateSettings: (GraphicsSettings) -> Unit,
+    onSelectAiDifficulty: (AiDifficulty) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -303,184 +316,208 @@ fun OptionsOverlay(
                     }
                 }
 
-                // Row 1: Draw Distance
+                // Row 1: AI Difficulty (Implacável strictly hidden until game is completed!)
+                item {
+                    val diffColor = if (aiDifficulty == AiDifficulty.IMPLACAVEL) androidx.compose.ui.graphics.Color(0xFFFF3B30) else SignalCyan
+                    OptionStepperRow(
+                        label = "DIFICULDADE DA IA",
+                        value = aiDifficulty.label,
+                        isFocused = focusedRow == 1,
+                        testTag = "options_ai_difficulty",
+                        valueColor = diffColor,
+                        onStep = { d ->
+                            onFocusRow(1)
+                            adjustOptionRow(
+                                settings = settings,
+                                aiDifficulty = aiDifficulty,
+                                isRelentlessUnlocked = isRelentlessUnlocked,
+                                rowIndex = 1,
+                                delta = d,
+                                onUpdateSettings = onUpdateSettings,
+                                onSelectAiDifficulty = onSelectAiDifficulty
+                            )
+                        }
+                    )
+                }
+
+                // Row 2: Draw Distance
                 item {
                     OptionStepperRow(
                         label = "DISTÂNCIA DE VISÃO",
                         value = "${(settings.drawDistanceScale * 100).roundToInt()}% (${settings.effectiveDrawFarPlane().toInt()}m)",
-                        isFocused = focusedRow == 1,
+                        isFocused = focusedRow == 2,
                         testTag = "gfx_draw_distance",
                         onStep = { d ->
-                            onFocusRow(1)
-                            adjustOptionRow(settings, 1, d, onUpdateSettings)
+                            onFocusRow(2)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 2, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 2: Detail Density
+                // Row 3: Detail Density
                 item {
                     OptionStepperRow(
                         label = "DENSIDADE DE DETALHES",
                         value = "${(settings.detailDensity * 100).roundToInt()}%",
-                        isFocused = focusedRow == 2,
+                        isFocused = focusedRow == 3,
                         testTag = "gfx_detail_density",
                         onStep = { d ->
-                            onFocusRow(2)
-                            adjustOptionRow(settings, 2, d, onUpdateSettings)
+                            onFocusRow(3)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 3, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 3: Anti-Aliasing
+                // Row 4: Anti-Aliasing
                 item {
                     OptionStepperRow(
                         label = "ANTI-SERRILHADO (AA)",
                         value = settings.antiAliasing.label,
-                        isFocused = focusedRow == 3,
+                        isFocused = focusedRow == 4,
                         testTag = "gfx_aa_mode",
                         onStep = { d ->
-                            onFocusRow(3)
-                            adjustOptionRow(settings, 3, d, onUpdateSettings)
+                            onFocusRow(4)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 4, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 4: Shadows
+                // Row 5: Shadows
                 item {
                     OptionStepperRow(
                         label = "QUALIDADE DE SOMBRAS",
                         value = settings.shadowQuality.label,
-                        isFocused = focusedRow == 4,
+                        isFocused = focusedRow == 5,
                         testTag = "gfx_shadows",
                         onStep = { d ->
-                            onFocusRow(4)
-                            adjustOptionRow(settings, 4, d, onUpdateSettings)
+                            onFocusRow(5)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 5, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 5: Reflections
+                // Row 6: Reflections
                 item {
                     OptionStepperRow(
                         label = "REFLEXOS DA PINTURA",
                         value = settings.reflectionQuality.label,
-                        isFocused = focusedRow == 5,
+                        isFocused = focusedRow == 6,
                         testTag = "gfx_reflections",
                         onStep = { d ->
-                            onFocusRow(5)
-                            adjustOptionRow(settings, 5, d, onUpdateSettings)
+                            onFocusRow(6)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 6, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 6: Atmosphere
+                // Row 7: Atmosphere
                 item {
                     OptionStepperRow(
                         label = "ATMOSFERA & NEBLINA",
                         value = settings.atmosphereQuality.label,
-                        isFocused = focusedRow == 6,
+                        isFocused = focusedRow == 7,
                         testTag = "gfx_atmosphere",
                         onStep = { d ->
-                            onFocusRow(6)
-                            adjustOptionRow(settings, 6, d, onUpdateSettings)
+                            onFocusRow(7)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 7, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 7: Particles
+                // Row 8: Particles
                 item {
                     OptionStepperRow(
                         label = "DENSIDADE DE PARTÍCULAS",
                         value = "${(settings.particleDensity * 100).roundToInt()}%",
-                        isFocused = focusedRow == 7,
+                        isFocused = focusedRow == 8,
                         testTag = "gfx_particles",
                         onStep = { d ->
-                            onFocusRow(7)
-                            adjustOptionRow(settings, 7, d, onUpdateSettings)
+                            onFocusRow(8)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 8, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 8: Motion Blur toggle
+                // Row 9: Motion Blur toggle
                 item {
                     OptionToggleRow(
                         label = "MOTION BLUR",
                         enabled = settings.motionBlurEnabled,
-                        isFocused = focusedRow == 8,
+                        isFocused = focusedRow == 9,
                         testTag = "gfx_motion_blur_toggle",
                         onToggle = {
-                            onFocusRow(8)
-                            adjustOptionRow(settings, 8, 1, onUpdateSettings)
+                            onFocusRow(9)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 9, 1, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 9: Motion Blur strength
+                // Row 10: Motion Blur strength
                 item {
                     OptionStepperRow(
                         label = "FORÇA DO MOTION BLUR",
                         value = "${(settings.motionBlurStrength * 100).roundToInt()}%",
-                        isFocused = focusedRow == 9,
+                        isFocused = focusedRow == 10,
                         testTag = "gfx_motion_blur_strength",
                         onStep = { d ->
-                            onFocusRow(9)
-                            adjustOptionRow(settings, 9, d, onUpdateSettings)
+                            onFocusRow(10)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 10, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 10: Rear-View Mirror toggle
+                // Row 11: Rear-View Mirror toggle
                 item {
                     OptionToggleRow(
                         label = "RETROVISOR 3D AO VIVO",
                         enabled = settings.rearViewMirrorEnabled,
-                        isFocused = focusedRow == 10,
+                        isFocused = focusedRow == 11,
                         testTag = "gfx_rear_mirror_toggle",
                         onToggle = {
-                            onFocusRow(10)
-                            adjustOptionRow(settings, 10, 1, onUpdateSettings)
+                            onFocusRow(11)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 11, 1, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 11: Resolution Scale
+                // Row 12: Resolution Scale
                 item {
                     OptionStepperRow(
                         label = "ESCALA DE RESOLUÇÃO",
                         value = "${(settings.resolutionScale * 100).roundToInt()}%",
-                        isFocused = focusedRow == 11,
+                        isFocused = focusedRow == 12,
                         testTag = "gfx_res_scale",
                         onStep = { d ->
-                            onFocusRow(11)
-                            adjustOptionRow(settings, 11, d, onUpdateSettings)
+                            onFocusRow(12)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 12, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 12: Bloom / Glow
+                // Row 13: Bloom / Glow
                 item {
                     OptionStepperRow(
                         label = "BRILHO / GLOW (BLOOM)",
                         value = "${(settings.bloomGlowStrength * 100).roundToInt()}%",
-                        isFocused = focusedRow == 12,
+                        isFocused = focusedRow == 13,
                         testTag = "gfx_bloom",
                         onStep = { d ->
-                            onFocusRow(12)
-                            adjustOptionRow(settings, 12, d, onUpdateSettings)
+                            onFocusRow(13)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 13, d, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }
 
-                // Row 13: FPS Counter
+                // Row 14: FPS Counter
                 item {
                     OptionToggleRow(
                         label = "CONTADOR DE FPS",
                         enabled = settings.showFpsCounter,
-                        isFocused = focusedRow == 13,
+                        isFocused = focusedRow == 14,
                         testTag = "gfx_fps_toggle",
                         onToggle = {
-                            onFocusRow(13)
-                            adjustOptionRow(settings, 13, 1, onUpdateSettings)
+                            onFocusRow(14)
+                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 14, 1, onUpdateSettings, onSelectAiDifficulty)
                         }
                     )
                 }

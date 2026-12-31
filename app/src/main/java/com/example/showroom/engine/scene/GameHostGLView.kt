@@ -77,6 +77,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     @Volatile private var lastShellshockSeq = 0
     @Volatile private var lastPickupSeq = 0
     @Volatile private var lastRepairSeq = 0
+    @Volatile private var lastCollisionHapticSeq = 0
     @Volatile private var lastScrapeHapticMs = 0L
 
     // Showroom gesture tracking
@@ -113,6 +114,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var hudSteerLeft = false
     private var hudSteerRight = false
     private var hudBrakeHeld = false
+    private var hudHandbrakeHeld = false
     private var hudNitroHeld = false
     private var autoThrottleEnabled = true
     private var swipePointerId = -1
@@ -224,6 +226,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         hudSteerLeft = false
         hudSteerRight = false
         hudBrakeHeld = false
+        hudHandbrakeHeld = false
         hudNitroHeld = false
         autoThrottleEnabled = true
         swipePointerId = -1
@@ -247,6 +250,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         lastShellshockSeq = 0
         lastPickupSeq = 0
         lastRepairSeq = 0
+        lastCollisionHapticSeq = 0
         lastScrapeHapticMs = 0L
     }
 
@@ -339,6 +343,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                     },
                     onAudioTick = { snap, shiftSeq, colSeq, colIntensity ->
                         raceAudioEngine?.update(snap, shiftSeq, colSeq, colIntensity)
+                        if (colSeq != lastCollisionHapticSeq) {
+                            lastCollisionHapticSeq = colSeq
+                            if (colIntensity > 0.08f) {
+                                raceHaptics?.triggerGlanceBump(colIntensity)
+                            }
+                        }
                     },
                     onCombatEvents = { events, scrapeIntensity ->
                         val vib = raceHaptics ?: return@RaceRenderer
@@ -478,6 +488,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     fun setHudBrakeHeld(held: Boolean) {
         activeSource = ActiveInputSource.TOUCH_AUTO
         hudBrakeHeld = held
+        pushInput()
+    }
+
+    fun setHudHandbrakeHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudHandbrakeHeld = held
         pushInput()
     }
 
@@ -994,7 +1010,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
             if (gamepadL2Btn || keyBrake || hudBrakeHeld) 1f else 0f
         )
 
-        val handbrake = if (gamepadHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f
+        val handbrake = if (gamepadHandbrakeHeld || hudHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f
 
         val nitroHeld = gamepadNitroHeld || hudNitroHeld ||
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_LEFT) ||

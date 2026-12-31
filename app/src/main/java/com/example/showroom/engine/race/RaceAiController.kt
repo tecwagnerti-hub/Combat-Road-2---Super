@@ -256,7 +256,7 @@ class RaceAiController(
 
             val idx = proj.sampleIndex
             val speedNow = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
-            val usableHalfW = (ms.halfWidth - 3.4f).coerceAtLeast(4.2f)
+            val usableHalfW = (ms.halfWidth - 3.9f).coerceAtLeast(3.4f)
             val myTotalProg = (rival.lap - 1) + rival.progress
 
             // Check Silverstone Nitro Boost Pads!
@@ -272,11 +272,14 @@ class RaceAiController(
                 }
             }
 
-            // 2. Personalized racing line per pilot & difficulty (distinct apex cut, straight bias & mistakes!)
+            // 2. Personalized racing line per pilot (breaks "ant colony" with genuine spread & dynamic weaving!)
             val cornerTightness = (abs(kappa[idx]) / 0.0085f).coerceIn(0f, 1f)
-            val baseLine = idealLane[idx] * ((0.42f + aiDifficulty.cornerLineSkill * 0.58f) * apexCut).coerceIn(0.25f, 1.15f)
-            val personalStraightBias = (p?.lineOffsetBias ?: 0f) * usableHalfW * 0.45f
-            var desiredLane = baseLine + (personalStraightBias + rival.targetLane * 0.35f) * (1f - cornerTightness * 0.80f)
+            val baseLine = idealLane[idx] * ((0.38f + aiDifficulty.cornerLineSkill * 0.56f) * apexCut).coerceIn(0.22f, 1.08f)
+            val pilotPhase = (rival.progress * 6.283185f * 2.0f) + mSeed * 0.73f
+            val dynamicRoam = sin(pilotPhase) * usableHalfW * 0.16f
+            val personalStraightBias = ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.68f) + dynamicRoam
+            var desiredLane = baseLine * (0.65f + cornerTightness * 0.35f) +
+                (personalStraightBias + rival.targetLane * 0.30f) * (1f - cornerTightness * 0.62f)
 
             // Desynchronized human mistakes — amplified dynamically on FACIL when the player is losing!
             val effectiveMistakeRate = (aiDifficulty.mistakeRate + easyEmpathy * 0.38f).coerceIn(0.01f, 0.78f)
@@ -340,13 +343,29 @@ class RaceAiController(
                 }
             }
 
+            fun isCandidateLaneClear(candidateLat: Float, skipSelfIdx: Int): Boolean {
+                if (abs(candidateLat) > usableHalfW) return false
+                for (kIdx in rivals.indices) {
+                    if (kIdx == skipSelfIdx) continue
+                    val c = rivals[kIdx]
+                    if (c.respawnTimer > 0f) continue
+                    val da = wrapProgressDelta(c.progress - rival.progress) * track.totalLength
+                    if (da in -3.5f..22f && abs(c.lateralOffset - candidateLat) < 3.0f) return false
+                }
+                if (!isPlayerCrashing) {
+                    val daP = wrapProgressDelta(playerProgress - rival.progress) * track.totalLength
+                    if (daP in -3.5f..22f && abs(playerLateralOffset - candidateLat) < 3.0f) return false
+                }
+                return true
+            }
+
             fun evaluateTrafficCar(otherProg: Float, otherLat: Float, otherSpeed: Float, isPlayer: Boolean) {
                 val dAlong = wrapProgressDelta(otherProg - rival.progress) * track.totalLength
-                if (dAlong !in -4.8f..48f) return
+                if (dAlong !in -5.2f..56f) return
                 val latSep = rival.lateralOffset - otherLat
 
-                if (dAlong < 5.5f) {
-                    // Side-by-side courtesy: hold firm line with clean door-to-door space
+                if (dAlong < 6.2f) {
+                    // Side-by-side clean door-to-door spacing
                     if (abs(latSep) < carPassWidth) {
                         val side = if (latSep >= 0f) 1f else -1f
                         desiredLane = (otherLat + side * carPassWidth).coerceIn(-usableHalfW, usableHalfW)
@@ -356,49 +375,54 @@ class RaceAiController(
 
                 // Slipstream drafting behind a car on fast stretches!
                 val onFastStretch = abs(kappa[idx]) < 0.0048f
-                if (onFastStretch && dAlong in 7.0f..36.0f && abs(latSep) < 3.6f && aiDifficulty.slipstreamSkill > 0.1f) {
+                if (onFastStretch && dAlong in 10.0f..38f && abs(latSep) < 3.4f && aiDifficulty.slipstreamSkill > 0.1f) {
                     draftingActive = true
-                    if (dAlong > 15.5f && speedNow <= otherSpeed + 9f) {
-                        // Tuck right behind in the tow to gather massive slingshot speed!
+                    if (dAlong > 21.0f && speedNow <= otherSpeed + 6f) {
                         desiredLane = otherLat.coerceIn(-usableHalfW, usableHalfW)
                         return
                     }
                 }
 
-                // Time to slingshot / overtake cleanly with HYSTERESIS (zero left-right flickering!)
+                // Proactive multi-car-aware overtaking with lane clearance check!
                 val closing = speedNow - otherSpeed
                 val latToDesired = abs(otherLat - desiredLane)
-                if (latToDesired < carPassWidth + 0.4f && (closing > -5f || dAlong < 20f)) {
+                if (latToDesired < carPassWidth + 0.6f && (closing > -7f || dAlong < 28f)) {
+                    val leftOpt = otherLat - carPassWidth - 1.1f
+                    val rightOpt = otherLat + carPassWidth + 1.1f
+                    val leftClear = isCandidateLaneClear(leftOpt, rIdx)
+                    val rightClear = isCandidateLaneClear(rightOpt, rIdx)
+
                     val chosenSide = if (rival.laneCommitTimer > 0f && rival.committedPassSide != 0) {
-                        rival.committedPassSide
+                        val prevOpt = otherLat + rival.committedPassSide * (carPassWidth + 1.1f)
+                        if (isCandidateLaneClear(prevOpt, rIdx)) rival.committedPassSide
+                        else if (leftClear) -1
+                        else if (rightClear) 1
+                        else rival.committedPassSide
                     } else {
-                        val leftOpt = otherLat - carPassWidth - 0.8f
-                        val rightOpt = otherLat + carPassWidth + 0.8f
-                        val leftClear = leftOpt >= -usableHalfW
-                        val rightClear = rightOpt <= usableHalfW
                         val nextK = kappa[(idx + 12) % count]
-                        // Prefer INSIDE line of upcoming corner when overtaking (dive-bomb!)
                         val insidePref = if (abs(nextK) > 0.0035f) -sign(nextK).toInt() else 0
                         val s = when {
                             leftClear && !rightClear -> -1
                             rightClear && !leftClear -> 1
+                            !leftClear && !rightClear -> if (otherLat > 0f) -1 else 1
                             insidePref != 0 && (aiDifficulty.diveBombSkill * ovBold) > 0.25f -> insidePref
                             abs(leftOpt - idealLane[idx]) <= abs(rightOpt - idealLane[idx]) -> -1
                             else -> 1
                         }
                         rival.committedPassSide = s
-                        rival.laneCommitTimer = 1.35f // commit smoothly — eliminates jitter!
+                        rival.laneCommitTimer = 1.45f
                         s
                     }
-                    desiredLane = (otherLat + chosenSide * (carPassWidth + 0.8f)).coerceIn(-usableHalfW, usableHalfW)
+                    desiredLane = (otherLat + chosenSide * (carPassWidth + 1.1f)).coerceIn(-usableHalfW, usableHalfW)
 
                     if (isPlayer && abs(kappa[(idx + 12) % count]) > 0.0045f && dAlong < 24f) {
                         diveBombBonus = maxOf(diveBombBonus, aiDifficulty.diveBombSkill * ovBold)
                     }
 
-                    // Gentle throttle lift only if directly bumper-to-bumper behind and still blocked
-                    if (dAlong < 12.5f && abs(latSep) < 2.5f && otherSpeed < speedNow) {
-                        trafficSpeedCap = min(trafficSpeedCap, otherSpeed + (dAlong - 4f).coerceAtLeast(0f) * 0.8f)
+                    // Active bumper-to-bumper speed cap so trailing cars NEVER plow through the car ahead
+                    if (dAlong < 17.5f && abs(latSep) < 2.85f && otherSpeed < speedNow + 4f) {
+                        val gapMargin = (dAlong - 6.2f).coerceAtLeast(0f)
+                        trafficSpeedCap = min(trafficSpeedCap, (otherSpeed - 2.0f + gapMargin * 0.55f).coerceAtLeast(10f))
                     }
                 }
             }
@@ -452,16 +476,19 @@ class RaceAiController(
             val brakeCmd: Float
 
             if (ms.isLoop && rival.loopExitGraceTimer <= 0f) {
-                // Analytical lock inside the giant 360° vertical loop — cars rocket smoothly upside-down & EXIT cleanly!
-                val targetLat = rival.plannedLane.coerceIn(-ms.halfWidth + 2.8f, ms.halfWidth - 2.8f)
+                // Analytical lock inside the giant 360° vertical loop with individual pace & lane dodging!
+                val maxLoopLat = (ms.halfWidth - 2.9f).coerceAtLeast(3.2f)
+                val targetLat = rival.plannedLane.coerceIn(-maxLoopLat, maxLoopLat)
                 val latDiff = targetLat - rival.lateralOffset
-                val newLat = rival.lateralOffset + latDiff * (1f - exp(-dt * 4.0).toFloat())
-                val loopSpeed = (speedNow + (carAccelMs2 * 1.55f) * dt).coerceIn(64f, maxOf(carTopSpeedMs * 1.28f, 94f))
+                val newLat = (rival.lateralOffset + latDiff * (1f - exp(-dt * 5.0).toFloat())).coerceIn(-maxLoopLat, maxLoopLat)
+                val loopMax = (maxOf(carTopSpeedMs * 1.24f, 92f) * (0.94f + (personalSkill - 0.94f) * 0.9f))
+                    .let { min(it, trafficSpeedCap.coerceAtLeast(66f)) }
+                val loopSpeed = (speedNow + (carAccelMs2 * 1.55f) * dt).coerceIn(66f, maxOf(loopMax, 70f))
                 val ds = loopSpeed * dt
                 val nextProg = (rival.progress + ds * invTrackLen) % 1f
                 if (rival.progress > 0.85f && nextProg < 0.15f) rival.lap += 1
                 rival.progress = nextProg
-                // CRITICAL: update hintSampleIdx so next tick NEVER snaps back to loop entry!
+                rival.lateralOffset = newLat
                 rival.hintSampleIdx = ((nextProg * count).toInt()) % count
                 track.sampleInto(nextProg, lookSample)
                 rival.position = Vec3(
@@ -621,11 +648,11 @@ class RaceAiController(
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
 
-            // Smooth barrier containment (no abrupt yaw snapping!)
+            // Strict barrier containment so AI cars never drift off track edges!
             val maxAllowedLat = if (rival.airY > 0.4f || rival.wobbleTimer > 0.4f) {
-                ms.halfWidth + 2.2f
+                ms.halfWidth + 1.2f
             } else {
-                ms.halfWidth - 1.45f
+                ms.halfWidth - 2.25f
             }
             val nextLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
             if (abs(nextLat) > maxAllowedLat) {
@@ -674,30 +701,101 @@ class RaceAiController(
             rival.wheelSpinDeg = (rival.wheelSpinDeg + (fwdSpeed / circ) * 360f * dt) % 360f
         }
 
-        // 8. Smooth spring-based lateral separation between rivals (prevents teleport popping!)
-        val minSep = 2.55f
-        val minSepSq = minSep * minSep
+        // 8. Solid aligned AI-to-AI OBB collision separation (INCLUDING inside the 360° loop via track-local space!)
+        val halfW = 1.06f
+        val halfL = 2.34f
+        val loopLatMin = 2.28f
+        val loopLongMin = 4.75f
         for (i in 0 until rivals.size) {
             val a = rivals[i]
-            if (a.respawnTimer > 0f || a.isOnLoop) continue
+            if (a.respawnTimer > 0f) continue
             for (j in i + 1 until rivals.size) {
                 val b = rivals[j]
-                if (b.respawnTimer > 0f || b.isOnLoop) continue
+                if (b.respawnTimer > 0f) continue
+
+                if (a.isOnLoop && b.isOnLoop) {
+                    val dArc = wrapProgressDelta(b.progress - a.progress) * track.totalLength
+                    val dLat = b.lateralOffset - a.lateralOffset
+                    if (abs(dArc) < loopLongMin && abs(dLat) < loopLatMin) {
+                        val penLat = loopLatMin - abs(dLat)
+                        val penLong = loopLongMin - abs(dArc)
+                        val maxLat = (track.samples[a.hintSampleIdx.coerceIn(0, count - 1)].halfWidth - 2.8f).coerceAtLeast(3.2f)
+                        if (penLat <= penLong) {
+                            val sgn = if (dLat >= 0f) 1f else -1f
+                            val shift = penLat * 0.52f
+                            a.lateralOffset = (a.lateralOffset - sgn * shift).coerceIn(-maxLat, maxLat)
+                            b.lateralOffset = (b.lateralOffset + sgn * shift).coerceIn(-maxLat, maxLat)
+                            a.plannedLane = a.lateralOffset
+                            b.plannedLane = b.lateralOffset
+                        } else {
+                            val sgn = if (dArc >= 0f) 1f else -1f
+                            val dP = (sgn * penLong * 0.50f) * invTrackLen
+                            a.progress = (a.progress - dP + 1f) % 1f
+                            b.progress = (b.progress + dP + 1f) % 1f
+                            if (sgn > 0f && a.speedMs > b.speedMs) a.speedMs = maxOf(66f, b.speedMs)
+                            else if (sgn < 0f && b.speedMs > a.speedMs) b.speedMs = maxOf(66f, a.speedMs)
+                        }
+                        track.sampleInto(a.progress, lookSample)
+                        a.position = Vec3(
+                            lookSample.posX + lookSample.rightX * a.lateralOffset,
+                            lookSample.posY + lookSample.rightY * a.lateralOffset,
+                            lookSample.posZ + lookSample.rightZ * a.lateralOffset
+                        )
+                        track.sampleInto(b.progress, lookSample)
+                        b.position = Vec3(
+                            lookSample.posX + lookSample.rightX * b.lateralOffset,
+                            lookSample.posY + lookSample.rightY * b.lateralOffset,
+                            lookSample.posZ + lookSample.rightZ * b.lateralOffset
+                        )
+                    }
+                    continue
+                }
+
+                // Skip cars on vertically separated decks (bridges/tunnels)
+                if (abs(a.position.y - b.position.y) > 2.6f) continue
                 val dx = b.position.x - a.position.x
                 val dz = b.position.z - a.position.z
-                val d2 = dx * dx + dz * dz
-                if (d2 in 0.001f..minSepSq) {
-                    val d = sqrt(d2)
-                    val nx = dx / d
-                    val nz = dz / d
-                    val pen = minSep - d
-                    val push = pen * 0.28f
-                    a.position = Vec3(a.position.x - nx * push, a.position.y, a.position.z - nz * push)
-                    b.position = Vec3(b.position.x + nx * push, b.position.y, b.position.z + nz * push)
-                    // Bias lateral velocity gently apart so they separate organically instead of vibrating!
-                    val impulse = pen * 2.2f
-                    a.velX -= nx * impulse; a.velZ -= nz * impulse
-                    b.velX += nx * impulse; b.velZ += nz * impulse
+                if (dx * dx + dz * dz > 30f) continue
+
+                val yawA = a.yawDeg * DEG_TO_RAD
+                val aFX = sin(yawA); val aFZ = cos(yawA)
+                val aRX = -cos(yawA); val aRZ = sin(yawA)
+                val yawB = b.yawDeg * DEG_TO_RAD
+                val bFX = sin(yawB); val bFZ = cos(yawB)
+                val bRX = -cos(yawB); val bRZ = sin(yawB)
+
+                var minOverlap = Float.MAX_VALUE
+                var bestNx = 0f
+                var bestNz = 0f
+                var separated = false
+                for (axisIdx in 0 until 4) {
+                    val ax = when (axisIdx) { 0 -> aRX; 1 -> aFX; 2 -> bRX; else -> bFX }
+                    val az = when (axisIdx) { 0 -> aRZ; 1 -> aFZ; 2 -> bRZ; else -> bFZ }
+                    val pA = abs(ax * aRX + az * aRZ) * halfW + abs(ax * aFX + az * aFZ) * halfL
+                    val pB = abs(ax * bRX + az * bRZ) * halfW + abs(ax * bFX + az * bFZ) * halfL
+                    val dist = dx * ax + dz * az
+                    val overlap = (pA + pB) - abs(dist)
+                    if (overlap <= 0f) {
+                        separated = true
+                        break
+                    }
+                    if (overlap < minOverlap) {
+                        minOverlap = overlap
+                        val sgn = if (dist >= 0f) 1f else -1f
+                        bestNx = ax * sgn
+                        bestNz = az * sgn
+                    }
+                }
+                if (!separated && minOverlap > 0f && minOverlap < 4.5f) {
+                    val push = minOverlap * 0.52f
+                    a.position = Vec3(a.position.x - bestNx * push, a.position.y, a.position.z - bestNz * push)
+                    b.position = Vec3(b.position.x + bestNx * push, b.position.y, b.position.z + bestNz * push)
+                    val relVn = (b.velX - a.velX) * bestNx + (b.velZ - a.velZ) * bestNz
+                    if (relVn < 0f) {
+                        val impulse = -0.58f * relVn
+                        a.velX -= bestNx * impulse; a.velZ -= bestNz * impulse
+                        b.velX += bestNx * impulse; b.velZ += bestNz * impulse
+                    }
                 }
             }
         }

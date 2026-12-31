@@ -1,11 +1,4 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import org.gradle.api.DefaultTask
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.tasks.InputDirectory
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
 
 plugins {
   alias(libs.plugins.android.application)
@@ -90,49 +83,6 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
-
-abstract class BundleSourceAssetsTask : DefaultTask() {
-  @get:InputDirectory
-  @get:PathSensitive(PathSensitivity.RELATIVE)
-  abstract val sourceDir: DirectoryProperty
-
-  @get:OutputDirectory
-  abstract val outputDir: DirectoryProperty
-
-  @TaskAction
-  fun generate() {
-    val srcRoot = sourceDir.get().asFile
-    val outRoot = outputDir.get().asFile.resolve("source_export")
-    if (outRoot.exists()) outRoot.deleteRecursively()
-    outRoot.mkdirs()
-
-    val entries = mutableListOf<String>()
-    srcRoot.walkTopDown()
-      .filter { it.isFile && it.extension == "kt" }
-      .sortedBy { it.relativeTo(srcRoot).invariantSeparatorsPath }
-      .forEach { file ->
-        val rel = file.relativeTo(srcRoot).invariantSeparatorsPath
-        val dest = outRoot.resolve(rel)
-        dest.parentFile?.mkdirs()
-        file.copyTo(dest, overwrite = true)
-        entries.add(rel)
-      }
-    outRoot.resolve("manifest.txt").writeText(entries.joinToString("\n"))
-  }
-}
-
-androidComponents {
-  onVariants { variant ->
-    val taskName = "bundleSourceAssets${variant.name.replaceFirstChar { it.uppercase() }}"
-    val bundleTask = tasks.register<BundleSourceAssetsTask>(taskName) {
-      sourceDir.set(layout.projectDirectory.dir("src/main/java/com/example"))
-    }
-    variant.sources.assets?.addGeneratedSourceDirectory(
-      bundleTask,
-      BundleSourceAssetsTask::outputDir
-    )
-  }
-}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

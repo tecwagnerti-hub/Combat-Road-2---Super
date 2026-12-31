@@ -53,36 +53,36 @@ internal object TrackDefinitionsB {
         hasTunnel = true,
         terrainBankStrength = 0.95f,
         controlPoints = listOf(
-            // Pit straight along harborfront
-            cp(0f, 3f, -120f, 10.6f, "RETA DO PORTO"),
-            cp(0f, 3f, -25f, 10.6f, "LARGADA / CHEGADA"),
-            cp(0f, 4f, 65f, 10.4f, "SAINTE DÉVOTE"),
-            // Sainte Dévote sharp right uphill climb
-            cp(28f, 9f, 125f, 10.0f, "SAINTE DÉVOTE"),
-            cp(52f, 18f, 195f, 10.2f, "BEAURIVAGE"),
+            // Elevated harborfront Pit Straight (cleanly crosses OVER the Piscina underpass tunnel!)
+            cp(0f, 11.5f, -120f, 10.6f, "RETA DO PORTO", bridge = true),
+            cp(0f, 10.0f, -25f, 10.6f, "LARGADA / CHEGADA"),
+            cp(0f, 8.5f, 65f, 10.4f, "SAINTE DÉVOTE"),
+            // Sainte Dévote wide uphill climb
+            cp(32f, 11f, 130f, 10.2f, "SAINTE DÉVOTE"),
+            cp(58f, 18f, 200f, 10.2f, "BEAURIVAGE"),
             // Casino Square sweeping crest
-            cp(105f, 24f, 232f, 10.2f, "PRAÇA DO CASSINO"),
-            cp(168f, 23f, 212f, 10.0f, "PRAÇA DO CASSINO"),
-            // Mirabeau drop into Fairmont Hairpin
-            cp(195f, 17f, 162f, 9.8f, "MIRABEAU"),
-            cp(162f, 12f, 122f, 9.6f, "HAIRPIN FAIRMONT"),
-            cp(122f, 9f, 145f, 9.6f, "HAIRPIN FAIRMONT"),
-            cp(145f, 6f, 82f, 9.8f, "PORTIER"),
-            cp(195f, 4f, 32f, 10.0f, "ENTRADA DO TÚNEL", tunnel = true),
+            cp(112f, 24f, 238f, 10.2f, "PRAÇA DO CASSINO"),
+            cp(182f, 23f, 218f, 10.2f, "PRAÇA DO CASSINO"),
+            // Mirabeau -> wide sweeping Fairmont Hairpin (generous turning radius, zero invading walls!)
+            cp(218f, 17f, 165f, 10.0f, "MIRABEAU"),
+            cp(196f, 12f, 112f, 10.0f, "HAIRPIN FAIRMONT"),
+            cp(142f, 10f, 108f, 10.0f, "HAIRPIN FAIRMONT"),
+            cp(148f, 7f, 62f, 10.0f, "PORTIER"),
+            cp(202f, 4f, 22f, 10.2f, "ENTRADA DO TÚNEL", tunnel = true),
             // Iconic covered Monaco Tunnel curving along seafront!
-            cp(202f, 4f, -45f, 10.4f, "TÚNEL DE MÔNACO", tunnel = true),
-            cp(168f, 4f, -125f, 10.4f, "TÚNEL DE MÔNACO", tunnel = true),
-            cp(115f, 3.5f, -172f, 10.4f, "TÚNEL DE MÔNACO", tunnel = true),
-            // Nouvelle Chicane exit
-            cp(68f, 3f, -182f, 10.2f, "NOUVELLE CHICANE"),
-            cp(32f, 3f, -155f, 10.0f, "TABAC"),
-            // Swimming Pool harbor chicane
-            cp(-28f, 3f, -185f, 10.0f, "PISCINA"),
-            cp(-72f, 3f, -162f, 10.0f, "PISCINA"),
-            // Rascasse tight harbor hairpin
-            cp(-92f, 3f, -212f, 9.8f, "LA RASCASSE"),
-            cp(-48f, 3f, -242f, 9.8f, "LA RASCASSE"),
-            cp(-2f, 3f, -210f, 10.4f, "ANTHONY NOGHÈS")
+            cp(206f, 3.0f, -52f, 10.4f, "TÚNEL DE MÔNACO", tunnel = true),
+            cp(172f, 2.5f, -128f, 10.4f, "TÚNEL DE MÔNACO", tunnel = true),
+            cp(116f, 2.0f, -172f, 10.4f, "TÚNEL DE MÔNACO", tunnel = true),
+            // Nouvelle Chicane -> Tabac underpass diving cleanly UNDER the Pit Straight overpass!
+            cp(64f, 1.5f, -178f, 10.2f, "NOUVELLE CHICANE", tunnel = true),
+            cp(22f, 1.2f, -162f, 10.2f, "TÚNEL DO PORTO", tunnel = true),
+            // Swimming Pool harbor chicane exiting underpass
+            cp(-40f, 2.0f, -182f, 10.2f, "PISCINA"),
+            cp(-92f, 3.5f, -168f, 10.2f, "PISCINA"),
+            // La Rascasse wide sweeping climb back to the Pit Straight deck
+            cp(-116f, 7.0f, -218f, 10.0f, "LA RASCASSE"),
+            cp(-62f, 10.5f, -252f, 10.2f, "LA RASCASSE"),
+            cp(-6f, 12.0f, -214f, 10.4f, "ANTHONY NOGHÈS", bridge = true)
         )
     )
 
@@ -203,11 +203,11 @@ internal object TrackDefinitionsB {
         hasTunnel = true,
         terrainBankStrength = 1.05f,
         controlPoints = listOf(
-            // Main straight descending to T1-T2
-            cp(0f, 7f, -135f, 12.0f, "RETA DOS BOXES"),
-            cp(0f, 5f, -15f, 12.0f, "LARGADA / CHEGADA"),
-            cp(2f, 4f, 115f, 12.0f, "CURVA 1-2"),
-            cp(52f, 4f, 185f, 11.4f, "CURVA 1-2"),
+            // Main straight descending cleanly underneath the high crossover bridge exit
+            cp(0f, 5.0f, -135f, 12.0f, "RETA DOS BOXES"),
+            cp(0f, 3.8f, -15f, 12.0f, "LARGADA / CHEGADA"),
+            cp(2f, 3.5f, 115f, 12.0f, "CURVA 1-2"),
+            cp(52f, 4.0f, 185f, 11.4f, "CURVA 1-2"),
             // Famous rhythmic S-Curves climbing up
             cp(115f, 6f, 162f, 11.0f, "S DE SUZUKA"),
             cp(138f, 8f, 108f, 11.0f, "S DE SUZUKA"),
@@ -216,28 +216,28 @@ internal object TrackDefinitionsB {
             // Dunlop sweeping uphill right -> Degner 1 & 2
             cp(248f, 14f, -45f, 11.2f, "CURVA DUNLOP"),
             cp(212f, 13f, -112f, 11.0f, "DEGNER 1-2"),
-            // Passing UNDER the Crossover Bridge at (125, y=3.5, z=-115) -> Illuminated Mountain Tunnel!
-            cp(165f, 5f, -115f, 11.4f, "SOB A PONTE EM 8"),
-            cp(122f, 3.5f, -115f, 11.4f, "SOB A PONTE EM 8"),
-            cp(78f, 4f, -115f, 11.4f, "TÚNEL DA MONTANHA", tunnel = true),
-            // West Loop: illuminated concrete tunnel replacing clipping hillside -> Hairpin
-            cp(32f, 6f, -162f, 11.2f, "TÚNEL DA MONTANHA", tunnel = true),
-            cp(55f, 8f, -218f, 11.2f, "200R"),
+            // Passing cleanly UNDER the Crossover Bridge at (122, y=3.0, z=-115) -> low concrete underpass tunnel
+            cp(165f, 4.0f, -115f, 11.4f, "SOB A PONTE EM 8"),
+            cp(122f, 2.8f, -115f, 11.4f, "SOB A PONTE EM 8"),
+            cp(78f, 3.0f, -115f, 11.4f, "TÚNEL DA MONTANHA", tunnel = true),
+            // West Loop low tunnel safely below bridge ramps -> Hairpin
+            cp(32f, 4.0f, -162f, 11.2f, "TÚNEL DA MONTANHA", tunnel = true),
+            cp(55f, 7.5f, -218f, 11.2f, "200R"),
             cp(125f, 9f, -255f, 11.4f, "200R"),
             cp(195f, 10f, -295f, 11.6f, "SPOON CURVE"),
-            cp(225f, 11f, -245f, 11.6f, "SPOON CURVE"),
-            cp(215f, 14f, -185f, 11.8f, "SUBIDA DA PONTE", bridge = true),
-            // ELEVATED CROSSOVER BRIDGE flying RIGHT OVER (122, y=19, z=-115)! (~15.5m vertical clearance!)
-            cp(145f, 19f, -135f, 11.8f, "PONTE DE SUZUKA", bridge = true),
-            cp(122f, 19.5f, -115f, 11.8f, "PONTE DE SUZUKA", bridge = true),
-            cp(95f, 18.5f, -92f, 11.8f, "PONTE DE SUZUKA", bridge = true),
-            cp(52f, 14f, -62f, 11.8f, "RETA 130R", bridge = true),
-            // High-speed 130R left-hander into Casio Triangle chicane
-            cp(-28f, 10f, -25f, 11.8f, "CURVA 130R"),
-            cp(-112f, 8f, -55f, 11.8f, "CURVA 130R"),
-            cp(-142f, 8f, -115f, 11.4f, "CASIO TRIANGLE"),
-            cp(-92f, 8f, -148f, 11.4f, "CASIO TRIANGLE"),
-            cp(-32f, 7.5f, -168f, 12.0f, "RETA DOS BOXES")
+            cp(225f, 11.5f, -245f, 11.6f, "SPOON CURVE"),
+            cp(215f, 15.5f, -185f, 11.8f, "SUBIDA DA PONTE", bridge = true),
+            // ELEVATED CROSSOVER BRIDGE soaring clearly above road & tunnel (~23m vertical clearance!)
+            cp(145f, 20.5f, -135f, 11.8f, "PONTE DE SUZUKA", bridge = true),
+            cp(122f, 21.0f, -115f, 11.8f, "PONTE DE SUZUKA", bridge = true),
+            cp(95f, 20.2f, -92f, 11.8f, "PONTE DE SUZUKA", bridge = true),
+            cp(52f, 17.8f, -62f, 11.8f, "RETA 130R", bridge = true),
+            // High-speed 130R left-hander descending smoothly back to ground level
+            cp(-28f, 12.5f, -25f, 11.8f, "CURVA 130R", bridge = true),
+            cp(-112f, 8.5f, -55f, 11.8f, "CURVA 130R"),
+            cp(-142f, 7.5f, -115f, 11.4f, "CASIO TRIANGLE"),
+            cp(-92f, 7.0f, -148f, 11.4f, "CASIO TRIANGLE"),
+            cp(-32f, 6.0f, -168f, 12.0f, "RETA DOS BOXES")
         )
     )
 

@@ -114,8 +114,7 @@ object TrackMeshGenerator {
         val mbEmissives = MeshBuilder()
 
         val asphaltDark = Color4.fromHex(theme.asphaltTintHex)
-        val asphaltLight = darkenOrLift(asphaltDark, 1.14f)
-        val grooveCol = darkenOrLift(asphaltDark, 0.80f)
+        val grooveCol = darkenOrLift(asphaltDark, 0.90f)
         val asphaltLine = Color4.fromHex(0xDCE3EB)
         val centerDash = Color4.fromHex(0xA4B0BE)
         val kerbColA = Color4.fromHex(theme.kerbPrimaryHex)
@@ -165,7 +164,7 @@ object TrackMeshGenerator {
             val u0 = s0.up
             val u1 = s1.up
 
-            val baseCol = if ((i / 2) % 2 == 0) asphaltDark else asphaltLight
+            val baseCol = asphaltDark
             val inner0 = hw0 * 0.46f
             val inner1 = hw1 * 0.46f
             val lineW = 0.38f
@@ -256,7 +255,7 @@ object TrackMeshGenerator {
             }
 
             if (s0.isTunnel) {
-                TrackPropsBuilder.buildTunnelArchSegment(mbProps, mbEmissives, s0, s1, i, theme)
+                TrackPropsBuilder.buildTunnelArchSegment(mbProps, mbEmissives, s0, s1, i, theme, track)
             }
 
             // Kerbs tinted per circuit (e.g. Monza green/red/white, Catalunya red/yellow, Silverstone cyan/orange!)
@@ -417,15 +416,16 @@ object TrackMeshGenerator {
                     }
                 }
             } else if (biome == TrackBiome.MONACO_HARBOR) {
-                // Tiered pastel Mediterranean hillside buildings on the city side & moored white yachts on the harbor side!
-                if (i % buildingStep == 0 && !s0.isTunnel) {
-                    val cityPos = Vec3(s0.position.x + r0.x * (hw0 + 18f), s0.position.y - 1f, s0.position.z + r0.z * (hw0 + 18f))
-                    if (isClearOfTrack(track, cityPos, 13f)) {
+                // Optimized Mediterranean buildings & harbor yachts strictly clear of track & hairpins
+                val monacoStep = maxOf(buildingStep, 16)
+                if (i % monacoStep == 0 && !s0.isTunnel && !s0.isBridge) {
+                    val cityPos = Vec3(s0.position.x + r0.x * (hw0 + 26f), s0.position.y - 1f, s0.position.z + r0.z * (hw0 + 26f))
+                    if (isClearOfTrack(track, cityPos, 22f)) {
                         TrackPropsBuilder.buildMonacoBuilding(mbProps, mbEmissives, cityPos, atan2(s0.forward.x, s0.forward.z), i)
                     }
-                    if (i % (buildingStep * 2) == 0 && s0.position.y < 14f) {
-                        val yachtPos = Vec3(s0.position.x - r0.x * (hw0 + 28f), VALLEY_Y + 0.2f, s0.position.z - r0.z * (hw0 + 28f))
-                        if (isClearOfTrack(track, yachtPos, 18f)) {
+                    if (i % (monacoStep * 2) == 0 && s0.position.y < 14f) {
+                        val yachtPos = Vec3(s0.position.x - r0.x * (hw0 + 32f), VALLEY_Y + 0.2f, s0.position.z - r0.z * (hw0 + 32f))
+                        if (isClearOfTrack(track, yachtPos, 24f)) {
                             TrackPropsBuilder.buildMonacoYacht(mbProps, yachtPos, atan2(s0.forward.x, s0.forward.z) + 0.3f, 0.85f + (i % 3) * 0.22f)
                         }
                     }
@@ -534,9 +534,14 @@ object TrackMeshGenerator {
             val dx = vx - other.position.x
             val dz = vz - other.position.z
             val edgeDist = sqrt(dx * dx + dz * dz) - other.halfWidth
-            if (edgeDist < 34f) {
-                val clearance = ((edgeDist - 12f) / 22f).coerceIn(0f, 1f)
-                val safeMax = other.position.y - 1.2f + clearance * 28f
+            if (edgeDist < 38f) {
+                val clearance = ((edgeDist - 14f) / 24f).coerceIn(0f, 1f)
+                val safeMax = if (other.isBridge && other.position.y > s.position.y + 4f) {
+                    // Never allow embankments to rise anywhere near a bridge deck overhead
+                    other.position.y - 4.2f
+                } else {
+                    other.position.y - 1.2f + clearance * 28f
+                }
                 if (targetY > safeMax) targetY = safeMax
             }
         }

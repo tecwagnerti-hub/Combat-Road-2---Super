@@ -31,6 +31,7 @@ object SettingsStore {
     private const val KEY_SHOW_FPS = "gfx_show_fps"
     private const val KEY_SELECTED_TRACK = "selected_track_id"
     private const val KEY_RELENTLESS_UNLOCKED = "pro_beaten_unlocked_relentless"
+    private const val KEY_WON_TRACK_IDS = "won_track_ids"
 
     private inline fun <reified T : Enum<T>> readEnum(raw: String?, fallback: T): T {
         if (raw == null) return fallback
@@ -47,6 +48,23 @@ object SettingsStore {
             .edit()
             .putBoolean(KEY_RELENTLESS_UNLOCKED, true)
             .apply()
+    }
+
+    fun recordTrackWinAndCheckUnlock(context: Context, trackId: String, allTrackIds: Collection<String>): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getStringSet(KEY_WON_TRACK_IDS, emptySet()) ?: emptySet()
+        val updated = existing.toMutableSet().apply { add(trackId) }
+        val wasUnlocked = prefs.getBoolean(KEY_RELENTLESS_UNLOCKED, false)
+        val completedAll = allTrackIds.isNotEmpty() && updated.containsAll(allTrackIds)
+        prefs.edit()
+            .putStringSet(KEY_WON_TRACK_IDS, updated)
+            .apply {
+                if (completedAll && !wasUnlocked) {
+                    putBoolean(KEY_RELENTLESS_UNLOCKED, true)
+                }
+            }
+            .apply()
+        return completedAll && !wasUnlocked
     }
 
     fun loadAiDifficulty(context: Context): AiDifficulty {

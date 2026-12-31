@@ -747,94 +747,43 @@ class ShaderProgram {
                 float distToCam = length(uCameraPos - vWorldPos);
 
                 // ------------------------------------------------------------------
-                // 2. Track-Locked Fine-Grain Asphalt + Blur-Style Speed Motion Blur
-                //    Anchored strictly to vTrackUV (x=width m, y=arc length m):
-                //      • Zero sliding north / zero world-space drift across curves
-                //      • Crisp visibility from bumper through mid-distance to horizon
-                //      • Directional longitudinal motion blur near the car at high speed
+                // 2. Clean Stylized Low-Poly Matte Slate Asphalt
+                //    Fast single-sample shading anchored to vTrackUV (x=width, y=arc):
+                //      • Zero longitudinal scratches or blotchy grain
+                //      • Soft racing-line grooves + clean shoulder contrast
+                //      • Crisp sunlight sheen & fast mobile GPU performance
                 // ------------------------------------------------------------------
                 if (uRoadPass > 0.5) {
                     vec2 uv = vTrackUV;
-                    float fwRoadU = 0.0;
-                    float fwRoadV = 0.0;
-                    #ifdef DERIVATIVES_SUPPORTED
-                    fwRoadU = fwidth(uv.x);
-                    fwRoadV = fwidth(uv.y);
-                    #endif
-                    float fwRoadMax = max(fwRoadU, fwRoadV);
 
-                    // Progressive fwidth AA: stays crisp near car & ahead, softens only toward far horizon
-                    float fMacro = aaFade(fwRoadMax * 0.10, 0.38, 1.45);
-                    float fCoarse = aaFade(fwRoadMax * 0.90, 0.45, 1.80);
-                    float fFine = aaFade(fwRoadMax * 2.80, 0.42, 1.60);
-                    float fSpark = aaFade(fwRoadMax * 7.20, 0.38, 1.40);
+                    // Gentle broad tarmac tone variation (smooth, zero streaks or speckles)
+                    float macroPatch = valueNoise2D(vec2(uv.x * 0.06, uv.y * 0.025) + vec2(2.4, -1.7));
+                    float macroTone = (macroPatch - 0.5) * 0.026;
 
-                    // Distance from player car & current speed drive near-car longitudinal motion blur
-                    float distToCar = length(vWorldPos - uCarPos);
-                    float speedFactor = clamp((uSpeed - 7.0) / 68.0, 0.0, 1.0);
-                    float blurNear = 1.0 - smoothstep(2.0, 29.0, distToCar);
-                    float blurAmount = blurNear * speedFactor;
-
-                    // Multi-tap directional blur along vTrackUV.y (100% locked to track curves, zero UV warping!)
-                    float nCenter = sampleRoadGrit(uv, fCoarse, fFine, fSpark);
-                    float roadGrit = nCenter;
-                    if (blurAmount > 0.02) {
-                        float stepV = blurAmount * 0.68;
-                        float s1 = sampleRoadGrit(vec2(uv.x, uv.y + stepV), fCoarse, fFine, fSpark);
-                        float s2 = sampleRoadGrit(vec2(uv.x, uv.y - stepV), fCoarse, fFine, fSpark);
-                        float s3 = sampleRoadGrit(vec2(uv.x, uv.y + stepV * 2.15), fCoarse, fFine, fSpark);
-                        float s4 = sampleRoadGrit(vec2(uv.x, uv.y - stepV * 2.15), fCoarse, fFine, fSpark);
-                        float blurred = nCenter * 0.28 + (s1 + s2) * 0.22 + (s3 + s4) * 0.14;
-                        roadGrit = mix(nCenter, blurred, smoothstep(0.02, 0.35, blurAmount));
-                    }
-
-                    // Broad track-locked tarmac tone variation (no cobbles, no sliding!)
-                    float tonePatch = mix(0.5, simplex2D(vec2(uv.x * 0.11, uv.y * 0.045) + vec2(2.4, -1.7)), fMacro);
-                    float wearVar = mix(0.5, valueNoise2D(vec2(uv.x * 0.35, uv.y * 0.16) + vec2(-4.1, 3.3)), fMacro);
-
-                    // Subtle longitudinal racing-line rubber grooves locked to vTrackUV.x (guides eye around curves)
-                    float txL = (uv.x + 3.1) * 0.52;
-                    float txR = (uv.x - 3.1) * 0.52;
+                    // Subtle longitudinal racing-line darkening & crisp outer edge lift
+                    float txL = (uv.x + 3.0) * 0.44;
+                    float txR = (uv.x - 3.0) * 0.44;
                     float tireGroove = clamp(exp(-txL * txL) + exp(-txR * txR), 0.0, 1.0);
-                    float edgeShade = smoothstep(6.0, 12.2, abs(uv.x));
+                    float edgeShade = smoothstep(5.6, 11.8, abs(uv.x));
+                    float grooveTone = -tireGroove * 0.028 + edgeShade * 0.018;
 
-                    // High-speed directional micro-streak ribbon anchored strictly along track UV tangent
-                    float streakNoise = valueNoise2D(vec2(uv.x * 6.5, uv.y * 0.14));
-                    float speedStreak = (streakNoise - 0.5) * 0.055 * blurAmount * max(fMacro, fCoarse);
+                    // Subtle asphalt facet/rib rhythm every ~18m for crisp speed feel without scratching
+                    float slabPhase = fract(uv.y * 0.055);
+                    float slabJoint = (1.0 - smoothstep(0.0, 0.045, min(slabPhase, 1.0 - slabPhase))) * -0.012;
+                    float distFadeDetail = 1.0 - smoothstep(35.0, 120.0, distToCam);
 
-                    // Delicate heightfield for natural grazing sunlight across compacted tarmac grain
-                    float roadHeight = (roadGrit - 0.5) * (0.72 - blurAmount * 0.42) * max(fCoarse, fFine)
-                        + (tonePatch - 0.5) * 0.08 * fMacro;
+                    vec3 N = Ngeom;
 
-                    float dRoadHdx = 0.0;
-                    float dRoadHdy = 0.0;
-                    #ifdef DERIVATIVES_SUPPORTED
-                    dRoadHdx = dFdx(roadHeight);
-                    dRoadHdy = dFdy(roadHeight);
-                    #endif
-
-                    float bumpStrength = (0.18 * (1.0 - blurAmount * 0.55)) * max(fFine, fCoarse * 0.72);
-                    vec3 N = perturbNormalFromDerivs(Ngeom, dPdx, dPdy, dRoadHdx, dRoadHdy, bumpStrength);
-
-                    // Crisp authentic compacted asphalt aggregate (dark basalt + fine silica speckles)
-                    float chipSpec = mix(0.5, hash21(floor(uv * 24.0) + vec2(17.1, 9.3)), fSpark);
-                    float gritTone = (roadGrit - 0.5) * 0.115 * max(fCoarse, fFine * 0.90)
-                        + (chipSpec - 0.5) * 0.032 * fSpark * (1.0 - blurAmount * 0.85);
-                    float macroTone = (tonePatch - 0.5) * 0.030 + (wearVar - 0.5) * 0.018;
-                    float grooveTone = -tireGroove * 0.026 + edgeShade * 0.014;
+                    // Clean uniform matte slate base lifted slightly for clear low-poly readability
+                    vec3 asphaltBase = max(baseColor * vec3(1.04, 1.06, 1.12), vec3(0.095, 0.105, 0.125));
                     vec3 asphaltCol = clamp(
-                        baseColor * vec3(0.95, 0.96, 0.99) + vec3(gritTone + macroTone + grooveTone + speedStreak * 0.85),
-                        vec3(0.032, 0.034, 0.038),
-                        vec3(0.32, 0.33, 0.35)
+                        asphaltBase + vec3(macroTone + grooveTone + slabJoint * distFadeDetail),
+                        vec3(0.055, 0.062, 0.075),
+                        vec3(0.32, 0.34, 0.38)
                     );
 
-                    // Realistic matte-satin asphalt roughness (porous pockets matte, tiny quartz flecks & tire tracks smoother)
-                    float mineralGlint = smoothstep(0.74, 0.95, max(roadGrit, chipSpec * 0.96)) * fSpark * (1.0 - blurAmount * 0.80);
-                    float roadRough = clamp(
-                        0.85 - tireGroove * 0.15 + (roadGrit - 0.5) * 0.16 + (tonePatch - 0.5) * 0.10 - mineralGlint * 0.32,
-                        0.46,
-                        0.96
-                    );
+                    // Clean matte-satin roughness (racing line slightly smoother)
+                    float roadRough = clamp(0.84 - tireGroove * 0.14 + (macroPatch - 0.5) * 0.06, 0.58, 0.94);
 
                     vec3 Lsun = normalize(vec3(0.46, 0.62, 0.63));
                     vec3 Llow = normalize(vec3(0.32, 0.18, 0.93));
@@ -843,10 +792,10 @@ class ShaderProgram {
                     float NdotLlow = max(dot(N, Llow), 0.0);
 
                     float hemiR = N.y * 0.5 + 0.5;
-                    vec3 ambientRoad = mix(vec3(0.09, 0.10, 0.12), uFillColor.rgb * 0.30 + uKeyColor.rgb * 0.24, hemiR);
-                    vec3 diffuse = asphaltCol * (ambientRoad * 0.92 + uKeyColor.rgb * uKeyColor.a * NdotLsun * 0.72);
+                    vec3 ambientRoad = mix(vec3(0.11, 0.12, 0.15), uFillColor.rgb * 0.32 + uKeyColor.rgb * 0.24, hemiR);
+                    vec3 diffuse = asphaltCol * (ambientRoad * 0.95 + uKeyColor.rgb * uKeyColor.a * NdotLsun * 0.72);
 
-                    vec3 F0 = vec3(0.032);
+                    vec3 F0 = vec3(0.030);
                     vec3 Hsun = normalize(Lsun + V);
                     vec3 Hlow = normalize(Llow + V);
                     float Dsun = D_GGX(max(dot(N, Hsun), 0.0), roadRough);
@@ -854,16 +803,16 @@ class ShaderProgram {
                     vec3 Fsun = F_Schlick(max(dot(Hsun, V), 0.0), F0);
                     vec3 specSun = (Dsun * Gsun * Fsun) / max(4.0 * NdotV * NdotLsun, 0.001) * NdotLsun;
 
-                    // Subtle realistic tarmac sheen (never wet/plastic)
+                    // Soft low-angle tarmac sheen
                     float stretch = max(dot(N, Hlow), 0.0001);
-                    float lowSheen = pow(stretch, mix(24.0, 9.0, roadRough)) * (1.0 - roadRough * 0.78);
-                    vec3 specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.55) * lowSheen * (0.14 + 0.34 * NdotLlow);
+                    float lowSheen = pow(stretch, mix(22.0, 9.0, roadRough)) * (1.0 - roadRough * 0.76);
+                    vec3 specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.55) * lowSheen * (0.12 + 0.30 * NdotLlow);
 
                     // Restrained Fresnel sky bounce at grazing horizon angles
                     vec3 R = reflect(-V, N);
                     vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
                     vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
-                    float grazingLift = 0.14 + 0.44 * pow(max(1.0 - dot(Ngeom, V), 0.0001), 3.6);
+                    float grazingLift = 0.12 + 0.38 * pow(max(1.0 - NdotV, 0.0001), 3.6);
                     vec3 fresnelBounce = envRoad * Fenv * (1.0 - roadRough * 0.80) * grazingLift;
 
                     vec3 brakeSpill =

@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import android.os.SystemClock
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,6 +134,7 @@ fun RaceHudOverlay(
     onSteerLeftChanged: (Boolean) -> Unit,
     onSteerRightChanged: (Boolean) -> Unit,
     onBrakeChanged: (Boolean) -> Unit,
+    onDriftChanged: (Boolean) -> Unit = {},
     onToggleAutoThrottle: () -> Unit,
     onNitroTap: () -> Unit,
     onSwitchCamera: () -> Unit,
@@ -670,6 +672,18 @@ fun RaceHudOverlay(
                     letterSpacing = 0.8.sp
                 ),
                 color = if (hud.autoThrottle) SignalCyan else Color.White.copy(alpha = 0.82f)
+            )
+        }
+
+        // 5b. BOTTOM-CENTER: Ergonomic dual-action Brake / Drift touch button (1x hold = FREIO, 2x tap+hold = DRIFT)
+        if (!isPaused && hud.isRaceStarted && !hud.isFinished && !hud.isCrashing) {
+            CenterBrakeDriftButton(
+                onBrakeChanged = onBrakeChanged,
+                onDriftChanged = onDriftChanged,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+                    .testTag("race_center_brake_drift_button")
             )
         }
 
@@ -1478,3 +1492,111 @@ private fun CircularNitroButton(
     }
 }
 
+@Composable
+private fun CenterBrakeDriftButton(
+    onBrakeChanged: (Boolean) -> Unit,
+    onDriftChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentOnBrake by rememberUpdatedState(onBrakeChanged)
+    val currentOnDrift by rememberUpdatedState(onDriftChanged)
+    // 0 = idle, 1 = brake (single press & hold), 2 = drift (double tap & hold)
+    var activeMode by remember { mutableStateOf(0) }
+    var lastDownMs by remember { mutableStateOf(0L) }
+
+    val bgColor = when (activeMode) {
+        1 -> CrimsonAlert.copy(alpha = 0.42f)
+        2 -> SignalCyan.copy(alpha = 0.36f)
+        else -> Color(0x5210141B)
+    }
+    val borderColor = when (activeMode) {
+        1 -> RaceOrange.copy(alpha = 0.92f)
+        2 -> SignalCyan.copy(alpha = 0.95f)
+        else -> Color.White.copy(alpha = 0.28f)
+    }
+    val titleText = when (activeMode) {
+        1 -> "FREIO"
+        2 -> "DRIFT"
+        else -> "FREIO"
+    }
+    val titleColor = when (activeMode) {
+        1 -> Color.White
+        2 -> Color(0xFFE0FAFF)
+        else -> Color.White.copy(alpha = 0.86f)
+    }
+    val hintText = when (activeMode) {
+        1 -> "SEGURAR: FREANDO"
+        2 -> "DUPLO TOQUE: DRIFT"
+        else -> "1× FREIO  •  2× DRIFT"
+    }
+    val hintColor = when (activeMode) {
+        1 -> RaceAmber.copy(alpha = 0.95f)
+        2 -> SignalCyan.copy(alpha = 0.95f)
+        else -> Color.White.copy(alpha = 0.56f)
+    }
+
+    Box(
+        modifier = modifier
+            .size(width = 148.dp, height = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .border(
+                width = if (activeMode != 0) 2.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .semantics {
+                contentDescription = "Freio e Drift. Segure para frear ou toque duas vezes para fazer drift."
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    val now = SystemClock.uptimeMillis()
+                    val isDoubleTap = lastDownMs > 0L && (now - lastDownMs) <= 320L
+                    if (isDoubleTap) {
+                        lastDownMs = 0L
+                        activeMode = 2
+                        currentOnBrake(false)
+                        currentOnDrift(true)
+                    } else {
+                        lastDownMs = now
+                        activeMode = 1
+                        currentOnDrift(false)
+                        currentOnBrake(true)
+                    }
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        activeMode = 0
+                        currentOnBrake(false)
+                        currentOnDrift(false)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = titleText,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    fontStyle = FontStyle.Italic,
+                    letterSpacing = 1.6.sp,
+                    shadow = HudStrokeShadow
+                ),
+                color = titleColor
+            )
+            Text(
+                text = hintText,
+                fontFamily = JetBrainsMonoFont,
+                fontSize = 7.8.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                color = hintColor,
+                maxLines = 1,
+                overflow = TextOverflow.Clip
+            )
+        }
+    }
+}

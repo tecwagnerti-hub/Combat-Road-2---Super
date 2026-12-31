@@ -148,17 +148,14 @@ internal object TrackPropsBuilder {
     }
 
     fun buildMonacoBuilding(mbProps: MeshBuilder, mbEmissives: MeshBuilder, base: Vec3, rotY: Float, seed: Int) {
-        val width = 10f + (seed % 3) * 3.5f
-        val depth = 11f + ((seed / 2) % 3) * 3.2f
-        val height = 16f + (seed % 5) * 9.5f
+        val width = 10f + (seed % 3) * 3.0f
+        val depth = 11f + ((seed / 2) % 3) * 2.8f
+        val height = 15f + (seed % 4) * 8.5f
         val palette = listOf(0xE8D3BAL, 0xDFBFA3L, 0xE2C9B0L, 0xF0DFCEL, 0xD1C5B4L)
         val wallCol = Color4.fromHex(palette[seed % palette.size])
         val roofCol = Color4.fromHex(0xA8583B)
-        mbProps.addChamferedPrism(base + Vec3(0f, height * 0.5f, 0f), width * 0.5f, height * 0.5f, depth * 0.5f, 0.25f, wallCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
-        mbProps.addChamferedPrism(base + Vec3(0f, height + 0.5f, 0f), width * 0.52f, 0.45f, depth * 0.52f, 0.1f, roofCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
-        if (seed % 3 == 0) {
-            mbEmissives.addChamferedPrism(base + Vec3(0f, height * 0.72f, 0f), width * 0.51f, 0.35f, depth * 0.51f, 0.05f, Color4.fromHex(0xFFF3C4), VertexMaterial(0f, 0.4f, emissive = 0.65f, clearCoat = 0f), rotY = rotY)
-        }
+        mbProps.addChamferedPrism(base + Vec3(0f, height * 0.5f, 0f), width * 0.5f, height * 0.5f, depth * 0.5f, 0.18f, wallCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
+        mbProps.addChamferedPrism(base + Vec3(0f, height + 0.45f, 0f), width * 0.51f, 0.40f, depth * 0.51f, 0.08f, roofCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
     }
 
     fun buildMonacoYacht(mbProps: MeshBuilder, pos: Vec3, rotY: Float, scale: Float) {
@@ -180,13 +177,29 @@ internal object TrackPropsBuilder {
         s0: TrackSample,
         s1: TrackSample,
         i: Int,
-        theme: TrackEnvironmentTheme
+        theme: TrackEnvironmentTheme,
+        track: InterlagosTrack? = null
     ) {
         val isSuzuka = theme.biome == TrackBiome.SUZUKA_JAPAN
-        val wallH = 4.6f
-        val roofH = 8.4f
-        val hw0 = s0.halfWidth + 4.8f
-        val hw1 = s1.halfWidth + 4.8f
+        val nearBridgeOverpass = track != null && run {
+            val samples = track.samples
+            var hit = false
+            for (k in samples.indices step 3) {
+                val o = samples[k]
+                if (!o.isBridge) continue
+                val dx = o.position.x - s0.position.x
+                val dz = o.position.z - s0.position.z
+                if (dx * dx + dz * dz < 46f * 46f && o.position.y > s0.position.y + 4f) {
+                    hit = true
+                    break
+                }
+            }
+            hit
+        }
+        val wallH = if (nearBridgeOverpass) 4.2f else 4.6f
+        val roofH = if (nearBridgeOverpass) 7.4f else 8.4f
+        val hw0 = s0.halfWidth + 4.4f
+        val hw1 = s1.halfWidth + 4.4f
         val wallCol = if (isSuzuka) {
             if ((i / 2) % 2 == 0) Color4.fromHex(0x6E737A) else Color4.fromHex(0x5E636A)
         } else {
@@ -200,20 +213,20 @@ internal object TrackPropsBuilder {
         val lB1 = s1.position - s1.right * hw1
         val lW0 = lB0 + Vec3(0f, wallH, 0f)
         val lW1 = lB1 + Vec3(0f, wallH, 0f)
-        val lS0 = s0.position - s0.right * (hw0 * 0.56f) + Vec3(0f, roofH - 0.6f, 0f)
-        val lS1 = s1.position - s1.right * (hw1 * 0.56f) + Vec3(0f, roofH - 0.6f, 0f)
+        val lS0 = s0.position - s0.right * (hw0 * 0.56f) + Vec3(0f, roofH - 0.5f, 0f)
+        val lS1 = s1.position - s1.right * (hw1 * 0.56f) + Vec3(0f, roofH - 0.5f, 0f)
 
         val rB0 = s0.position + s0.right * hw0
         val rB1 = s1.position + s1.right * hw1
         val rW0 = rB0 + Vec3(0f, wallH, 0f)
         val rW1 = rB1 + Vec3(0f, wallH, 0f)
-        val rS0 = s0.position + s0.right * (hw0 * 0.56f) + Vec3(0f, roofH - 0.6f, 0f)
-        val rS1 = s1.position + s1.right * (hw1 * 0.56f) + Vec3(0f, roofH - 0.6f, 0f)
+        val rS0 = s0.position + s0.right * (hw0 * 0.56f) + Vec3(0f, roofH - 0.5f, 0f)
+        val rS1 = s1.position + s1.right * (hw1 * 0.56f) + Vec3(0f, roofH - 0.5f, 0f)
 
         val cT0 = s0.position + Vec3(0f, roofH, 0f)
         val cT1 = s1.position + Vec3(0f, roofH, 0f)
 
-        // Smooth 5-panel interior arch (zero sharp box corners, zero clipping terrain!)
+        // Smooth 5-panel interior arch (clean concrete shell under bridges!)
         mbProps.addDoubleSidedQuad(lB0, lB1, lW1, lW0, wallCol, mat)
         mbProps.addDoubleSidedQuad(lW0, lW1, lS1, lS0, roofCol, mat)
         mbProps.addDoubleSidedQuad(lS0, lS1, cT1, cT0, roofCol, mat)
@@ -221,18 +234,20 @@ internal object TrackPropsBuilder {
         mbProps.addDoubleSidedQuad(rS0, rS1, rW1, rW0, roofCol, mat)
         mbProps.addDoubleSidedQuad(rW0, rW1, rB1, rB0, wallCol, mat)
 
-        // Outer solid hillside cap wrapping around the concrete tunnel arch
-        val outerTopL0 = s0.position - s0.right * (hw0 + 18f) + Vec3(0f, -1f, 0f)
-        val outerTopL1 = s1.position - s1.right * (hw1 + 18f) + Vec3(0f, -1f, 0f)
-        val outerTopR0 = s0.position + s0.right * (hw0 + 18f) + Vec3(0f, -1f, 0f)
-        val outerTopR1 = s1.position + s1.right * (hw1 + 18f) + Vec3(0f, -1f, 0f)
-        val ridgeL0 = s0.position - s0.right * (hw0 * 0.45f) + Vec3(0f, roofH + 5.5f, 0f)
-        val ridgeL1 = s1.position - s1.right * (hw1 * 0.45f) + Vec3(0f, roofH + 5.5f, 0f)
-        val ridgeR0 = s0.position + s0.right * (hw0 * 0.45f) + Vec3(0f, roofH + 5.5f, 0f)
-        val ridgeR1 = s1.position + s1.right * (hw1 * 0.45f) + Vec3(0f, roofH + 5.5f, 0f)
-        mbProps.addDoubleSidedQuad(outerTopL0, outerTopL1, ridgeL1, ridgeL0, mountainShell, mat)
-        mbProps.addDoubleSidedQuad(ridgeL0, ridgeL1, ridgeR1, ridgeR0, mountainShell, mat)
-        mbProps.addDoubleSidedQuad(ridgeR0, ridgeR1, outerTopR1, outerTopR0, mountainShell, mat)
+        // Only wrap a hillside cap when NO bridge passes overhead
+        if (!nearBridgeOverpass) {
+            val outerTopL0 = s0.position - s0.right * (hw0 + 16f) + Vec3(0f, -1f, 0f)
+            val outerTopL1 = s1.position - s1.right * (hw1 + 16f) + Vec3(0f, -1f, 0f)
+            val outerTopR0 = s0.position + s0.right * (hw0 + 16f) + Vec3(0f, -1f, 0f)
+            val outerTopR1 = s1.position + s1.right * (hw1 + 16f) + Vec3(0f, -1f, 0f)
+            val ridgeL0 = s0.position - s0.right * (hw0 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
+            val ridgeL1 = s1.position - s1.right * (hw1 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
+            val ridgeR0 = s0.position + s0.right * (hw0 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
+            val ridgeR1 = s1.position + s1.right * (hw1 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
+            mbProps.addDoubleSidedQuad(outerTopL0, outerTopL1, ridgeL1, ridgeL0, mountainShell, mat)
+            mbProps.addDoubleSidedQuad(ridgeL0, ridgeL1, ridgeR1, ridgeR0, mountainShell, mat)
+            mbProps.addDoubleSidedQuad(ridgeR0, ridgeR1, outerTopR1, outerTopR0, mountainShell, mat)
+        }
 
         // Continuous warm amber ceiling light strips (matching Suzuka & Monaco references!)
         if (i % 3 == 0) {
@@ -288,34 +303,36 @@ internal object TrackPropsBuilder {
         mbProps.addDoubleSidedQuad(lBot0, lBot1, lTop1, lTop0, steelLight, steelMat)
         mbProps.addDoubleSidedQuad(rTop0, rTop1, rBot1, rBot0, steelLight, steelMat)
 
-        // Glowing cyan/orange side neon guardrails racing around 360°!
-        val neonCol = if ((i / 2) % 2 == 0) Color4.fromHex(theme.accentGlowHex) else Color4.fromHex(theme.secondaryGlowHex)
-        val railH = 1.55f
+        // Sleek low-profile neon side guardrails (clean sightline like Sonic / Sega All-Stars!)
+        val neonCol = if ((i / 4) % 2 == 0) Color4.fromHex(theme.accentGlowHex) else Color4.fromHex(theme.secondaryGlowHex)
+        val railH = 1.15f
         val lRailTop0 = lTop0 + s0.up * railH
         val lRailTop1 = lTop1 + s1.up * railH
         val rRailTop0 = rTop0 + s0.up * railH
         val rRailTop1 = rTop1 + s1.up * railH
         mbProps.addDoubleSidedQuad(lTop0, lTop1, lRailTop1, lRailTop0, steelLight, steelMat)
         mbProps.addDoubleSidedQuad(rTop0, rTop1, rRailTop1, rRailTop0, steelLight, steelMat)
-        mbEmissives.addDoubleSidedQuad(lTop0 + s0.up * 0.92f, lTop1 + s1.up * 0.92f, lRailTop1 + s1.up * 0.08f, lRailTop0 + s1.up * 0.08f, neonCol, VertexMaterial.EMISSIVE_STRONG)
-        mbEmissives.addDoubleSidedQuad(rTop0 + s0.up * 0.92f, rTop1 + s1.up * 0.92f, rRailTop1 + s1.up * 0.08f, rRailTop0 + s1.up * 0.08f, neonCol, VertexMaterial.EMISSIVE_STRONG)
+        mbEmissives.addDoubleSidedQuad(lTop0 + s0.up * 0.85f, lTop1 + s1.up * 0.85f, lRailTop1 + s1.up * 0.05f, lRailTop0 + s0.up * 0.05f, neonCol, VertexMaterial.EMISSIVE_STRONG)
+        mbEmissives.addDoubleSidedQuad(rTop0 + s0.up * 0.85f, rTop1 + s1.up * 0.85f, rRailTop1 + s1.up * 0.05f, rRailTop0 + s0.up * 0.05f, neonCol, VertexMaterial.EMISSIVE_STRONG)
 
-        // Massive HOLLOW steel truss arches strictly OUTSIDE the track edges (zero clearance intrusion!)
-        if (i % 5 == 0) {
-            val archH = 14.5f
-            val outSpread = 2.6f
+        // Wide, tall, completely open outer structural ribs (ZERO bars blocking the road or chase camera!)
+        if (i % 10 == 0) {
+            val archH = 26.0f
+            val outSpread = 4.6f
             val lBase = lTop0 - s0.right * outSpread
             val rBase = rTop0 + s0.right * outSpread
-            val lMid = lBase + s0.up * (archH * 0.65f)
-            val rMid = rBase + s0.up * (archH * 0.65f)
-            val apex = s0.position + s0.up * archH
-            mbProps.addStrut(lBot0 - s0.right * outSpread, lMid, 0.58f, 4, steelLight, steelMat)
-            mbProps.addStrut(rBot0 + s0.right * outSpread, rMid, 0.58f, 4, steelLight, steelMat)
-            mbProps.addStrut(lMid, apex, 0.50f, 4, steelLight, steelMat)
-            mbProps.addStrut(rMid, apex, 0.50f, 4, steelLight, steelMat)
-            // Neon inner halo lining the outer steel arch
-            mbEmissives.addStrut(lMid - s0.up * 0.5f, apex - s0.up * 0.5f, 0.30f, 4, neonCol, VertexMaterial.EMISSIVE_STRONG)
-            mbEmissives.addStrut(rMid - s0.up * 0.5f, apex - s0.up * 0.5f, 0.30f, 4, neonCol, VertexMaterial.EMISSIVE_STRONG)
+            val lLegTop = lBase + s0.up * (archH * 0.72f)
+            val rLegTop = rBase + s0.up * (archH * 0.72f)
+            val lShoulder = s0.position - s0.right * (hw0 * 0.62f) + s0.up * archH
+            val rShoulder = s0.position + s0.right * (hw0 * 0.62f) + s0.up * archH
+            mbProps.addStrut(lBot0 - s0.right * outSpread, lLegTop, 0.52f, 4, steelLight, steelMat)
+            mbProps.addStrut(rBot0 + s0.right * outSpread, rLegTop, 0.52f, 4, steelLight, steelMat)
+            mbProps.addStrut(lLegTop, lShoulder, 0.44f, 4, steelLight, steelMat)
+            mbProps.addStrut(rLegTop, rShoulder, 0.44f, 4, steelLight, steelMat)
+            mbProps.addStrut(lShoulder, rShoulder, 0.42f, 4, steelLight, steelMat)
+            // Subtle neon accents along outer vertical side legs only — sky & road stay crystal clear!
+            mbEmissives.addStrut(lBase + s0.up * 1.4f, lLegTop - s0.up * 1.4f, 0.22f, 4, neonCol, VertexMaterial.EMISSIVE_STRONG)
+            mbEmissives.addStrut(rBase + s0.up * 1.4f, rLegTop - s0.up * 1.4f, 0.22f, 4, neonCol, VertexMaterial.EMISSIVE_STRONG)
         }
 
         // Angled EXTERNAL A-frame foundation piers FAR OUTSIDE the deck — checked against ALL track samples!
