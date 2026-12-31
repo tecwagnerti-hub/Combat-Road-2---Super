@@ -122,7 +122,7 @@ object KorsenV10Builder {
         }
 
         // 3. Recessed wheel wells + flush wheel arches + sculpted side pods & carbon aero skirts
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.145f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 1.02f, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
             mb.addWheelArchFlare(sign * 1.03f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)

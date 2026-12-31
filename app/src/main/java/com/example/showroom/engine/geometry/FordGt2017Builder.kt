@@ -263,7 +263,7 @@ object FordGt2017Builder {
         }
 
         // 3. Carve real recessed wheel-well cavities & flush OEM stamped wheel lips + deep liners
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.145f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 1.00f, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
             mb.addWheelArchFlare(sign * 1.01f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)

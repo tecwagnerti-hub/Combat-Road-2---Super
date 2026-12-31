@@ -62,7 +62,7 @@ object Porscha911Builder {
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, matteBlack, VertexMaterial.DARK_PLASTIC, centerCrownBoost = 0.008f)
 
         // Wheel wells & arch flares (prominent front fenders & ultra-wide 911 RS rear hips)
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.145f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 0.98f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
             mb.addWheelArchFlare(sign * 1.01f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)

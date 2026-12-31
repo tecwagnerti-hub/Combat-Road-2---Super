@@ -137,7 +137,7 @@ object AventadorSvjBuilder {
         )
 
         // 2. Carve real recessed wheel-well cavities & smooth OEM stamped fender lips + deep liners
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.145f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 1.03f, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
             mb.addWheelArchFlare(sign * 1.04f, rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)

@@ -61,7 +61,7 @@ object Feratti250GtoBuilder {
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, paint.brighten(0.84f), paintMat, centerCrownBoost = 0.018f)
 
         // Classic recessed wheel wells & subtle vintage wheel arch rolled lips
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.17f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.132f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 0.88f, rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.765f)
             mb.addWheelArchFlare(sign * 0.885f, rWheel, zRear, rWheel + 0.014f, rWheel + 0.034f, 0.052f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.825f)

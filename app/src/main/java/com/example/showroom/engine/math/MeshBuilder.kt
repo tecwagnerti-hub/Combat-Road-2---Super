@@ -487,79 +487,94 @@ class MeshBuilder {
         color: Color4,
         material: VertexMaterial,
         maxTopY: Float = centerY + outerRadius + 0.01f,
-        wellDepth: Float = 0.34f
+        wellDepth: Float = 0.125f
     ) {
         val sign = if (centerX >= 0f) 1f else -1f
         val smoothSegs = segments.coerceAtLeast(36)
-        // Deep matte-black wheel-well liner housing enclosing the full tire + brake assembly
-        val wellColor = Color4.fromHex(0x0B0D12)
-        val wellMat = VertexMaterial.DARK_PLASTIC
 
-        // Ultra-sleek feathered stamped metal edge (zero bulging flare, zero step!)
-        val sleekLipThickness = (outerRadius - innerRadius).coerceIn(0.016f, 0.026f)
-        val sleekOutRoll = (width * 0.24f).coerceIn(0.015f, 0.026f)
-        val archTopClear = centerY + innerRadius + 0.008f
+        // Match the inner wheel-well liner to a darkened shadow tint of the car's own paint
+        // so seams blend naturally with the bodywork instead of showing a stark black slab.
+        val wellColor = Color4(
+            (color.r * 0.34f).coerceIn(0.03f, 0.45f),
+            (color.g * 0.34f).coerceIn(0.03f, 0.45f),
+            (color.b * 0.34f).coerceIn(0.03f, 0.45f),
+            1f
+        )
+        val wellMat = VertexMaterial(
+            metallic = (material.metallic * 0.42f).coerceAtMost(0.28f),
+            roughness = 0.56f,
+            emissive = 0f,
+            clearCoat = 0.16f
+        )
+
+        // Slim, crisp OEM stamped fender lip with subtle sculpted relief ("relevo")
+        val sleekLipThickness = (outerRadius - innerRadius).coerceIn(0.010f, 0.018f)
+        val sleekOutRoll = (width * 0.18f).coerceIn(0.010f, 0.018f)
+        val archTopClear = centerY + innerRadius + 0.004f
         val safeCapY = maxOf(maxTopY, archTopClear)
-        val effectiveDepth = wellDepth.coerceIn(0.28f, 0.42f)
+        // Shallow compact recess — just deep enough to tuck behind the outer rim/wheel face
+        // without piercing tapered noses, hoods, or rear quarter panels.
+        val effectiveDepth = wellDepth.coerceIn(0.09f, 0.14f)
 
         val anchorRings = ArrayList<List<Vec3>>(smoothSegs + 1)
         val linerRings = ArrayList<List<Vec3>>(smoothSegs + 1)
         for (i in 0..smoothSegs) {
             val t = i.toFloat() / smoothSegs
-            // Smooth semi-circular sweep terminating neatly into lower bumper & rocker sill
-            val angle = (-0.08f + t * 1.16f) * PI.toFloat()
+            // Tight semi-circular sweep terminating neatly at the rocker sill & lower bumper
+            val angle = (-0.03f + t * 1.06f) * PI.toFloat()
             val cz = cos(angle)
             val sy = sin(angle)
 
-            // Quintic smoothstep feather melts both ends invisibly into the body sheetmetal
+            // Quintic smoothstep feather melts both ends seamlessly into the body sheetmetal
             val endBlend = sin(t * PI.toFloat()).coerceIn(0f, 1f)
             val smoothTaper = endBlend * endBlend * endBlend * (endBlend * (endBlend * 6f - 15f) + 10f)
             val rollOut = sleekOutRoll * smoothTaper
 
-            val rBlend = innerRadius + sleekLipThickness * (0.55f + 0.45f * smoothTaper)
-            val rBrow = innerRadius + sleekLipThickness * (0.30f + 0.28f * smoothTaper)
-            val rLip = innerRadius + 0.005f
+            val rBlend = innerRadius + sleekLipThickness * (0.50f + 0.50f * smoothTaper)
+            val rBrow = innerRadius + sleekLipThickness * (0.24f + 0.28f * smoothTaper)
+            val rLip = innerRadius + 0.004f
             val rInner = innerRadius - 0.002f
             val rLiner = (innerRadius - 0.004f).coerceAtLeast(0.12f)
+            // Taper the shallow inner edge slightly inward so it always stays concealed beneath the fender skin
+            val rBack = (innerRadius - 0.016f).coerceAtLeast(0.11f)
 
-            // Stamped thin edge sits cleanly right over the fender face without reaching the hood
-            val xDeepBody = centerX - sign * 0.062f
-            val xMid = centerX + sign * (rollOut * 0.50f)
-            val xLip = centerX + sign * (rollOut + 0.008f)
-            val xReturn = centerX + sign * (rollOut - 0.012f)
-            val xWellMid = centerX - sign * (effectiveDepth * 0.48f)
+            val xDeepBody = centerX - sign * 0.022f
+            val xMid = centerX + sign * (rollOut * 0.52f)
+            val xLip = centerX + sign * (rollOut + 0.006f)
+            val xReturn = centerX + sign * (rollOut - 0.008f)
             val xWellBack = centerX - sign * effectiveDepth
 
-            val yBlend = (centerY + sy * rBlend).coerceIn(0.14f, safeCapY + 0.004f)
-            val yBrow = (centerY + sy * rBrow).coerceIn(0.14f, safeCapY + 0.002f)
-            val yLip = (centerY + sy * rLip).coerceIn(0.14f, safeCapY)
-            val yInner = (centerY + sy * rInner).coerceIn(0.14f, (yLip - 0.005f).coerceAtLeast(0.14f))
-            val yLiner = (centerY + sy * rLiner).coerceIn(0.14f, safeCapY - 0.004f)
+            val yBlend = (centerY + sy * rBlend).coerceIn(0.145f, safeCapY + 0.002f)
+            val yBrow = (centerY + sy * rBrow).coerceIn(0.145f, safeCapY + 0.001f)
+            val yLip = (centerY + sy * rLip).coerceIn(0.145f, safeCapY)
+            val yInner = (centerY + sy * rInner).coerceIn(0.145f, (yLip - 0.004f).coerceAtLeast(0.145f))
+            val yLiner = (centerY + sy * rLiner).coerceIn(0.145f, safeCapY - 0.006f)
+            val yBack = (centerY + sy * rBack).coerceIn(0.150f, safeCapY - 0.018f)
 
             val pAnchor = Vec3(xDeepBody, yBlend, centerZ + cz * rBlend)
             val pMid = Vec3(xMid, yBrow, centerZ + cz * rBrow)
             val pLip = Vec3(xLip, yLip, centerZ + cz * rLip)
             val pReturn = Vec3(xReturn, yInner, centerZ + cz * rInner)
-            val pWellRim = Vec3(xReturn - sign * 0.025f, yLiner, centerZ + cz * rLiner)
+            val pWellRim = Vec3(xReturn - sign * 0.014f, yLiner, centerZ + cz * rLiner)
 
+            // Winding verified so outer painted lip normals face cleanly OUTWARD (+sign X / +Y)
             if (sign > 0f) {
-                anchorRings.add(listOf(pAnchor, pMid, pLip, pReturn, pWellRim))
-            } else {
                 anchorRings.add(listOf(pAnchor, pWellRim, pReturn, pLip, pMid))
+            } else {
+                anchorRings.add(listOf(pAnchor, pMid, pLip, pReturn, pWellRim))
             }
 
-            // Full 3D cylindrical wheel-well liner barrel extending cleanly behind the tire & brake disc
-            val lOuter = Vec3(xReturn - sign * 0.008f, yLiner, centerZ + cz * rLiner)
-            val lMid = Vec3(xWellMid, yLiner, centerZ + cz * rLiner)
-            val lBack = Vec3(xWellBack, yLiner, centerZ + cz * rLiner)
+            // Thin, shallow curved inner arch liner ("caixa de roda") facing inward toward the tire
+            val lOuter = Vec3(xReturn - sign * 0.006f, yLiner, centerZ + cz * rLiner)
+            val lBack = Vec3(xWellBack, yBack, centerZ + cz * (rBack * 0.95f))
             if (sign > 0f) {
-                linerRings.add(listOf(lOuter, lMid, lBack))
+                linerRings.add(listOf(lBack, lOuter))
             } else {
-                linerRings.add(listOf(lBack, lMid, lOuter))
+                linerRings.add(listOf(lOuter, lBack))
             }
         }
 
-        // Solid closed 5-vertex stamped lip loft; entire exterior face & rolled edge are body-painted!
+        // Crisp body-painted stamped fender lip; only the tucked underside return uses shadowed wellColor
         addLoft(
             rings = anchorRings,
             color = color,
@@ -569,54 +584,59 @@ class MeshBuilder {
             capEnd = true,
             ringColorFn = { _, segIdx ->
                 if (sign > 0f) {
-                    if (segIdx == 3) wellColor else color
-                } else {
                     if (segIdx == 1) wellColor else color
+                } else {
+                    if (segIdx == 3) wellColor else color
                 }
             },
             ringMaterialFn = { _, segIdx ->
                 if (sign > 0f) {
-                    if (segIdx == 3) wellMat else material
-                } else {
                     if (segIdx == 1) wellMat else material
+                } else {
+                    if (segIdx == 3) wellMat else material
                 }
             }
         )
 
-        // Inner cylindrical wheel-well arch liner ("caixa de roda") — double-sided so never culled!
-        for (i in 0 until linerRings.size - 1) {
-            val r0 = linerRings[i]
-            val r1 = linerRings[i + 1]
-            for (j in 0 until r0.size - 1) {
-                addDoubleSidedQuad(r0[j], r1[j], r1[j + 1], r0[j + 1], wellColor, wellMat)
-            }
-        }
+        // Single-sided inward-facing shallow liner strip (no unnecessary double-sided outer wall)
+        addLoft(
+            rings = linerRings,
+            color = wellColor,
+            material = wellMat,
+            closedRing = false
+        )
 
-        // Deep inner wheel-well backplate ("parede interna") tucked cleanly behind the entire tire & rotor
+        // Compact recessed backing plate tucked strictly inside the tapered inner arch rim
         val xWall = centerX - sign * effectiveDepth
         val wellCenter = Vec3(xWall, centerY, centerZ)
+        val rBackCap = (innerRadius - 0.016f).coerceAtLeast(0.11f)
         for (i in 0 until smoothSegs) {
             val t0 = i.toFloat() / smoothSegs
             val t1 = (i + 1).toFloat() / smoothSegs
-            val a0 = (-0.08f + t0 * 1.16f) * PI.toFloat()
-            val a1 = (-0.08f + t1 * 1.16f) * PI.toFloat()
-            val rBack = (innerRadius - 0.004f).coerceAtLeast(0.12f)
-            val p0 = Vec3(xWall, (centerY + sin(a0) * rBack).coerceIn(0.14f, safeCapY - 0.004f), centerZ + cos(a0) * rBack)
-            val p1 = Vec3(xWall, (centerY + sin(a1) * rBack).coerceIn(0.14f, safeCapY - 0.004f), centerZ + cos(a1) * rBack)
+            val a0 = (-0.03f + t0 * 1.06f) * PI.toFloat()
+            val a1 = (-0.03f + t1 * 1.06f) * PI.toFloat()
+            val p0 = Vec3(
+                xWall,
+                (centerY + sin(a0) * rBackCap).coerceIn(0.150f, safeCapY - 0.018f),
+                centerZ + cos(a0) * (rBackCap * 0.95f)
+            )
+            val p1 = Vec3(
+                xWall,
+                (centerY + sin(a1) * rBackCap).coerceIn(0.150f, safeCapY - 0.018f),
+                centerZ + cos(a1) * (rBackCap * 0.95f)
+            )
             if (sign > 0f) {
                 addTri(wellCenter, p1, p0, wellColor, wellMat)
-                addTri(wellCenter, p0, p1, wellColor, wellMat)
             } else {
                 addTri(wellCenter, p0, p1, wellColor, wellMat)
-                addTri(wellCenter, p1, p0, wellColor, wellMat)
             }
         }
     }
 
     /**
-     * Smoothly recesses painted body-loft side flank vertices inward inside the front and rear
-     * wheel-arch zones so tires NEVER clip through exterior bodywork, while strictly preserving
-     * hood tops, upper fender crowns, and underbody pans.
+     * Smoothly molds lower vertical body-loft side flank vertices inward strictly inside the
+     * front and rear wheel openings so tires clear the chassis cleanly, while preserving the
+     * car's own paint color, upper fender crowns, hood tops, doors, and underbody pans.
      */
     fun recessWheelWells(
         zFront: Float,
@@ -626,14 +646,11 @@ class MeshBuilder {
         startVertex: Int = 0
     ) {
         val fpv = MeshData.FLOATS_PER_VERTEX
-        val rFull = wheelRadius + 0.022f
-        val rOuter = wheelRadius + 0.056f
+        val rFull = wheelRadius + 0.006f
+        val rOuter = wheelRadius + 0.034f
         val rOuterSq = rOuter * rOuter
-        val linerR = 0x0B / 255f
-        val linerG = 0x0D / 255f
-        val linerB = 0x12 / 255f
         val minY = 0.165f
-        val maxY = wheelRadius * 2f + 0.035f
+        val maxY = wheelRadius * 2f + 0.004f
         val total = vertexCount
         val safeStart = startVertex.coerceIn(0, total)
         for (v in safeStart until total) {
@@ -643,9 +660,9 @@ class MeshBuilder {
             val z = data[base + 2]
             val absX = if (x >= 0f) x else -x
             if (absX <= wellInnerHalfWidth || y <= minY || y >= maxY) continue
-            // Only push vertical/angled side flank vertices — NEVER deform upward-facing fender/hood crowns!
+            // Only mold near-vertical lower side flanks — NEVER deform sloped fender shoulders or hoods!
             val absNx = kotlin.math.abs(data[base + 3])
-            if (absNx < 0.30f) continue
+            if (absNx < 0.55f) continue
 
             val dy = y - wheelRadius
             val dzF = z - zFront
@@ -665,14 +682,15 @@ class MeshBuilder {
             val sign = if (x >= 0f) 1f else -1f
             val targetAbsX = absX + (wellInnerHalfWidth - absX) * blend
             data[base] = sign * targetAbsX
-            // Darken deeply recessed cavity faces into matte wheel-well liner
-            if (blend > 0.55f && (absX - targetAbsX) > 0.035f) {
-                data[base + 6] = linerR
-                data[base + 7] = linerG
-                data[base + 8] = linerB
-                data[base + 10] = 0.04f // metallic
-                data[base + 11] = 0.80f // roughness
-                data[base + 13] = 0.0f  // clearCoat
+            // Subtle body-color ambient occlusion only inside deeply tucked inner wheel cavity
+            if (blend > 0.50f && absNx >= 0.65f && dist < wheelRadius + 0.004f && (absX - targetAbsX) > 0.020f) {
+                val shade = 0.42f + (1f - blend) * 0.45f
+                data[base + 6] = (data[base + 6] * shade).coerceIn(0.03f, 1f)
+                data[base + 7] = (data[base + 7] * shade).coerceIn(0.03f, 1f)
+                data[base + 8] = (data[base + 8] * shade).coerceIn(0.03f, 1f)
+                data[base + 10] *= 0.45f // soften metallic
+                data[base + 11] = maxOf(data[base + 11], 0.56f) // satin liner roughness
+                data[base + 13] *= 0.25f // soften clearCoat
             }
         }
     }

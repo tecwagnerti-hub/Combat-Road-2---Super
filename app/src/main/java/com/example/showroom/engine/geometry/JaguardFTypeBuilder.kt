@@ -59,7 +59,7 @@ object JaguardFTypeBuilder {
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, carbon, VertexMaterial.CARBON_FIBER, centerCrownBoost = 0.016f)
 
         // Wheel wells, arch flares + twin clamshell hood vents + side fender vents
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.145f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 0.97f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
             mb.addWheelArchFlare(sign * 0.98f, rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)

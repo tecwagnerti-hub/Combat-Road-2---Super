@@ -82,7 +82,7 @@ object Bmv507Builder {
         )
 
         // Wheel wells, arch flares + iconic twin chrome side fender vents
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.17f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.132f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 0.89f, rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.765f)
             mb.addWheelArchFlare(sign * 0.895f, rWheel, zRear, rWheel + 0.014f, rWheel + 0.032f, 0.050f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)

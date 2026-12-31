@@ -63,7 +63,7 @@ object Mercedez300SlBuilder {
         CarLoftSupport.emitBodyLoft(mb, smoothed, paint, paintMat, darkTrim, chrome, VertexMaterial.CHROME, centerCrownBoost = 0.016f)
 
         // Signature 300SL recessed wheel wells & raised "eyebrow" fender strakes
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.17f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.132f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * 0.89f, rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
             mb.addWheelArchFlare(sign * 0.895f, rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)

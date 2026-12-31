@@ -232,7 +232,7 @@ object CarExteriorBuilder {
             ShowroomCarId.MONZA_RS -> 1.02f
             else -> 0.98f
         }
-        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.185f)
+        mb.recessWheelWells(zFront, zRear, rWheel, trackX - 0.145f)
         for (sign in listOf(-1f, 1f)) {
             mb.addWheelArchFlare(sign * frontArchX, rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
             mb.addWheelArchFlare(sign * rearArchX, rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
