@@ -928,9 +928,9 @@ class RaceRenderer(
                 val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
                 val carFwdX = sin(yawRad)
                 val carFwdZ = cos(yawRad)
-                // Anchor cleanly behind & below the rear bumper on the dark road surface (never over taillights/spoiler!)
-                val backDist = if (cameraMode == RaceCameraMode.HELI) 2.90f else 2.58f
-                val anchorY = if (cameraMode == RaceCameraMode.HELI) pPos.y + 0.55f else pPos.y - 0.14f
+                // Anchor cleanly over the lower rear bumper & exhaust shadow matching the reference image
+                val backDist = if (cameraMode == RaceCameraMode.HELI) 2.55f else 2.22f
+                val anchorY = if (cameraMode == RaceCameraMode.HELI) pPos.y + 0.42f else pPos.y + 0.08f
                 bagWorldAnchor[0] = pPos.x - carFwdX * backDist
                 bagWorldAnchor[1] = anchorY
                 bagWorldAnchor[2] = pPos.z - carFwdZ * backDist
@@ -939,9 +939,9 @@ class RaceRenderer(
                 if (bagClipPos[3] > 0.08f) {
                     val ndcX = bagClipPos[0] / bagClipPos[3]
                     val ndcY = bagClipPos[1] / bagClipPos[3]
-                    val screenYDrop = if (cameraMode == RaceCameraMode.HELI) 0.03f else 0.056f
+                    val screenYDrop = if (cameraMode == RaceCameraMode.HELI) 0.015f else 0.022f
                     val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.30f, 0.70f)
-                    val targetY = ((1f - ndcY) * 0.5f + screenYDrop).coerceIn(0.66f, 0.895f)
+                    val targetY = ((1f - ndcY) * 0.5f + screenYDrop).coerceIn(0.68f, 0.875f)
                     bagScreenX += (targetX - bagScreenX) * 0.36f
                     bagScreenY += (targetY - bagScreenY) * 0.36f
                     bagScreenVisible = true

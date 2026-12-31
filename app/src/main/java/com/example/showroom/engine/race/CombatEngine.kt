@@ -40,6 +40,8 @@ class CombatEngine(
         private set
     var selectedSlotIndex: Int = 0
         private set
+    var pickupsVisible: Boolean = false
+        private set
 
     private var nextId = 1
     private var randSeed = 0x51A9F321u
@@ -98,8 +100,8 @@ class CombatEngine(
         val startGridPos = track.getStartGridTransform(0).first
         val startProg = track.project(startGridPos).progress
         val firstRowProg = 42f / track.totalLength.coerceAtLeast(100f)
-        val spacingMeters = (195f / powerUpSettings.spawnFrequency.coerceIn(0.5f, 1.5f))
-        val rowCount = (track.totalLength / spacingMeters).toInt().coerceIn(16, 72)
+        val spacingMeters = (300f / powerUpSettings.spawnFrequency.coerceIn(0.5f, 1.5f))
+        val rowCount = (track.totalLength / spacingMeters).toInt().coerceIn(10, 48)
         val laneOffsets = floatArrayOf(-4.8f, 0f, 4.8f)
         var id = 1
         val rs = MutableTrackSample()
@@ -153,6 +155,7 @@ class CombatEngine(
         powerUpHitsDealtCount = 0
         powerUpHitsTakenCount = 0
         selectedSlotIndex = 0
+        pickupsVisible = false
 
         events.lastToast = ""
         events.toastTimer = 0f
@@ -168,14 +171,21 @@ class CombatEngine(
     }
 
     fun selectSlot(index: Int) {
-        if (index in bagSlots.indices) {
+        if (index in bagSlots.indices && bagSlots[index] != null) {
             selectedSlotIndex = index
         }
     }
 
     fun cycleSlot(delta: Int) {
         val n = bagSlots.size
-        selectedSlotIndex = ((selectedSlotIndex + delta) % n + n) % n
+        val step = if (delta >= 0) 1 else -1
+        for (offset in 1..n) {
+            val candidate = ((selectedSlotIndex + step * offset) % n + n) % n
+            if (bagSlots[candidate] != null) {
+                selectedSlotIndex = candidate
+                return
+            }
+        }
     }
 
     fun discardSelectedSlot(): Boolean {
@@ -660,6 +670,7 @@ class CombatEngine(
         playerLat: Float,
         playerSpeedMs: Float,
         playerIntangible: Boolean,
+        raceElapsedSec: Float = 999f,
         rivals: List<AiRivalState>,
         onPlayerFullNitro: () -> Unit,
         onPlayerMineHit: (impactPos: Vec3, speedMs: Float) -> Unit,
@@ -679,11 +690,13 @@ class CombatEngine(
         updateSmoke(dt)
 
         if (!combatEnabled || !isRaceStarted || isFinished) {
+            pickupsVisible = false
             events.incomingBoltWarning = false
             events.lockedRivalIndex = -2
             events.lockedRivalDist = 0f
             return
         }
+        pickupsVisible = raceElapsedSec >= 16f
 
         val yawRad = playerYawDeg * (PI.toFloat() / 180f)
         val fwdX = sin(yawRad)
@@ -708,28 +721,30 @@ class CombatEngine(
             events.lockedRivalDist = lDist
         }
 
-        // 1. Track pickup collection & respawn
-        for (p in pickups) {
-            if (p.respawnTimer > 0f) {
-                p.respawnTimer = (p.respawnTimer - dt).coerceAtLeast(0f)
-                continue
-            }
-            if (!playerIntangible) {
-                val dx = playerPos.x - p.position.x
-                val dz = playerPos.z - p.position.z
-                if (dx * dx + dz * dz < 3.4f * 3.4f) {
-                    if (grantPowerUpToPlayer(p.type, onPlayerFullNitro)) {
-                        p.respawnTimer = 8.0f
-                        powerUpsCollectedCount++
+        // 1. Track pickup collection & respawn (only active after 16s of racing!)
+        if (pickupsVisible) {
+            for (p in pickups) {
+                if (p.respawnTimer > 0f) {
+                    p.respawnTimer = (p.respawnTimer - dt).coerceAtLeast(0f)
+                    continue
+                }
+                if (!playerIntangible) {
+                    val dx = playerPos.x - p.position.x
+                    val dz = playerPos.z - p.position.z
+                    if (dx * dx + dz * dz < 3.4f * 3.4f) {
+                        if (grantPowerUpToPlayer(p.type, onPlayerFullNitro)) {
+                            p.respawnTimer = 8.0f
+                            powerUpsCollectedCount++
+                        }
                     }
                 }
-            }
-            for (r in rivals) {
-                if (p.respawnTimer > 0f) break
-                val dx = r.position.x - p.position.x
-                val dz = r.position.z - p.position.z
-                if (dx * dx + dz * dz < 3.0f * 3.0f) {
-                    p.respawnTimer = 8.0f
+                for (r in rivals) {
+                    if (p.respawnTimer > 0f) break
+                    val dx = r.position.x - p.position.x
+                    val dz = r.position.z - p.position.z
+                    if (dx * dx + dz * dz < 3.0f * 3.0f) {
+                        p.respawnTimer = 8.0f
+                    }
                 }
             }
         }
@@ -1150,8 +1165,10 @@ class CombatEngine(
             }
         }
 
-        // 5. Balanced AI Rival Combat Actions (makes Combat Road feel truly alive!)
-        updateRivalCombat(dt, playerPos, rivals)
+        // 5. Balanced AI Rival Combat Actions (starts after 16s alongside track pickups)
+        if (pickupsVisible) {
+            updateRivalCombat(dt, playerPos, rivals)
+        }
     }
 
     private fun updateRivalCombat(dt: Float, playerPos: Vec3, rivals: List<AiRivalState>) {

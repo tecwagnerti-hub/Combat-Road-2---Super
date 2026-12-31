@@ -179,17 +179,19 @@ class CombatEffects3D(playerPaintHex: Long) {
         if (isCombat) {
             // 3a. Soft Gaussian neon light reflection pools on tarmac beneath pickups, mines, bolts & repair
             setVfxMode(shader, 8f)
-            for (p in combat.pickups) {
-                if (p.respawnTimer > 0f) continue
-                if (!isWithinRange(p.position, camPos, 300f)) continue
-                val col = Color4.fromHex(p.type.colorHex)
-                setVfxParams(shader, 0f, (p.id * 0.43f) % 10f, 0.56f, 1f)
-                setVfxColors(shader, col.r, col.g, col.b, 0.85f, 0f, 0f, 0f, 0f)
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.99f, p.position.z)
-                Matrix.scaleM(modelMatrix, 0, 2.75f, 1f, 2.75f)
-                upload(shader, vpMatrix)
-                gndQuad.draw(shader)
+            if (combat.pickupsVisible) {
+                for (p in combat.pickups) {
+                    if (p.respawnTimer > 0f) continue
+                    if (!isWithinRange(p.position, camPos, 300f)) continue
+                    val col = Color4.fromHex(p.type.colorHex)
+                    setVfxParams(shader, 0f, (p.id * 0.43f) % 10f, 0.56f, 1f)
+                    setVfxColors(shader, col.r, col.g, col.b, 0.85f, 0f, 0f, 0f, 0f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.99f, p.position.z)
+                    Matrix.scaleM(modelMatrix, 0, 2.75f, 1f, 2.75f)
+                    upload(shader, vpMatrix)
+                    gndQuad.draw(shader)
+                }
             }
             for (h in combat.hazards) {
                 if (!h.active || h.kind != HazardKind.MINE) continue
@@ -227,31 +229,33 @@ class CombatEffects3D(playerPaintHex: Long) {
                 gndQuad.draw(shader)
             }
 
-            // 3b. Blur Holographic Floating Track Pickup Badges (matches image_f48c0758.png!)
-            for (p in combat.pickups) {
-                if (p.respawnTimer > 0f) continue
-                if (!isWithinRange(p.position, camPos, 320f)) continue
-                val col = Color4.fromHex(p.type.colorHex)
-                val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.14f
-                val py = p.position.y + 0.34f + bob
+            // 3b. Blur Holographic Floating Track Pickup Badges (appear at 16s)
+            if (combat.pickupsVisible) {
+                for (p in combat.pickups) {
+                    if (p.respawnTimer > 0f) continue
+                    if (!isWithinRange(p.position, camPos, 320f)) continue
+                    val col = Color4.fromHex(p.type.colorHex)
+                    val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.14f
+                    val py = p.position.y + 0.34f + bob
 
-                setVfxMode(shader, 9f)
-                setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.10f, 0f)
-                setVfxColors(shader, col.r, col.g, col.b, 0.95f, 1f, 1f, 1f, 1f)
-                drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
+                    setVfxMode(shader, 9f)
+                    setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.10f, 0f)
+                    setVfxColors(shader, col.r, col.g, col.b, 0.95f, 1f, 1f, 1f, 1f)
+                    drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
 
-                // Crisp emissive icon glyph centered inside the glowing frosted square
-                val glyph = pickupGlyphBuffers[p.type]
-                if (glyph != null) {
-                    setVfxMode(shader, 0f)
-                    val faceYawDeg = Math.toDegrees(
-                        atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
-                    ).toFloat()
-                    Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
-                    Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
-                    upload(shader, vpMatrix)
-                    glyph.draw(shader)
+                    // Crisp emissive icon glyph centered inside the glowing frosted square
+                    val glyph = pickupGlyphBuffers[p.type]
+                    if (glyph != null) {
+                        setVfxMode(shader, 0f)
+                        val faceYawDeg = Math.toDegrees(
+                            atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
+                        ).toFloat()
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
+                        Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
+                        upload(shader, vpMatrix)
+                        glyph.draw(shader)
+                    }
                 }
             }
 

@@ -2099,6 +2099,7 @@ class RacePhysicsEngine(
             playerLat = playerProj.lateralOffset,
             playerSpeedMs = speedMs,
             playerIntangible = isRespawnGhost || isCrashing,
+            raceElapsedSec = raceElapsedSec,
             rivals = rivals,
             onPlayerFullNitro = {
                 if (raceElapsedSec >= 15f) {
