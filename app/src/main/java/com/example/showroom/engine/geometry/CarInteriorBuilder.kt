@@ -56,45 +56,30 @@ object CarInteriorBuilder {
             )
         }
 
-        val rings = canopyStations.mapIndexed { idx, (z, yTop, halfW) ->
-            val yBase = when (idx) {
-                0 -> yTop - 0.02f
-                canopyStations.lastIndex -> yTop - 0.02f
-                else -> (yTop - 0.35f).coerceAtLeast(0.72f)
-            }
-            val baseW = (halfW + if (idx in 1..6) 0.16f else 0.08f).coerceAtMost(0.84f)
-            listOf(
-                Vec3(baseW, yBase, z),
-                Vec3(halfW * 0.96f, yTop - 0.05f, z),
-                Vec3(halfW * 0.50f, yTop + 0.01f, z),
-                Vec3(0f, yTop + 0.025f, z),
-                Vec3(-halfW * 0.50f, yTop + 0.01f, z),
-                Vec3(-halfW * 0.96f, yTop - 0.05f, z),
-                Vec3(-baseW, yBase, z)
-            )
-        }
-
-        mb.addLoft(
-            rings = rings,
-            color = glassColor,
-            material = glassMat,
-            closedRing = false,
-            capStart = true,
-            capEnd = true
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassColor,
+            glassMat = glassMat,
+            beltFloorY = 0.72f,
+            sideOutPad = 0.16f,
+            endPad = 0.08f,
+            addBPillar = false,
+            addWindowTrim = true
         )
 
-        // Real, thick, sculpted, watertight painted roof panel (never missing or glass-shaded!)
-        val roofStations = canopyStations.subList(2, 6).map { (z, yTop, hw) ->
+        // Sleek sculpted watertight painted roof panel strictly over the flat roof span
+        val roofStations = canopyStations.subList(3, 6).map { (z, yTop, hw) ->
             Triple(z, yTop, hw * 0.98f)
         }
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
             stations = roofStations,
-            paint = if (car == ShowroomCarId.VULCAN_GT3) paintColor else paintColor,
+            paint = paintColor,
             paintMat = paintMat,
             railColor = carbon,
             railMat = VertexMaterial.CARBON_FIBER,
-            thickness = 0.052f,
+            thickness = 0.038f,
             addAntennaFin = (car != ShowroomCarId.MONZA_RS)
         )
 

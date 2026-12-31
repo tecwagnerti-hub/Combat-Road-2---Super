@@ -40,50 +40,47 @@ object CarDetailAssembly {
         paintMat: VertexMaterial,
         railColor: Color4 = paint.brighten(0.92f),
         railMat: VertexMaterial = paintMat,
-        thickness: Float = 0.048f,
+        thickness: Float = 0.038f,
         addAntennaFin: Boolean = false
     ) {
         if (stations.size < 2) return
-        // Smoothly subdivide roof curve so cap follows curved glasshouse with zero plank gap!
-        val subDivs = 6
+        // Gentle monotone subdivision so the roof panel stays sleek and NEVER balloons upward!
+        val subDivs = 3
         val smooth = ArrayList<Triple<Float, Float, Float>>((stations.size - 1) * subDivs + 1)
         for (i in 0 until stations.size - 1) {
             val s0 = stations[(i - 1).coerceAtLeast(0)]
             val s1 = stations[i]
             val s2 = stations[i + 1]
             val s3 = stations[(i + 2).coerceAtMost(stations.lastIndex)]
+            val minY = minOf(s1.second, s2.second) - 0.004f
+            val maxY = maxOf(s1.second, s2.second) + 0.004f
             for (k in 0 until subDivs) {
                 val t = k.toFloat() / subDivs
-                smooth.add(
-                    Triple(
-                        CarLoftSupport.catmull(s0.first, s1.first, s2.first, s3.first, t),
-                        CarLoftSupport.catmull(s0.second, s1.second, s2.second, s3.second, t),
-                        CarLoftSupport.catmull(s0.third, s1.third, s2.third, s3.third, t)
-                    )
-                )
+                val z = CarLoftSupport.catmull(s0.first, s1.first, s2.first, s3.first, t)
+                val y = CarLoftSupport.catmull(s0.second, s1.second, s2.second, s3.second, t).coerceIn(minY, maxY)
+                val hw = CarLoftSupport.catmull(s0.third, s1.third, s2.third, s3.third, t)
+                smooth.add(Triple(z, y, hw))
             }
         }
         smooth.add(stations.last())
 
-        val effectiveThickness = thickness.coerceAtLeast(0.056f)
+        // Sleek low-profile crown hugging the greenhouse tightly (no puffy dome / afro overhang!)
+        val effectiveThickness = thickness.coerceIn(0.030f, 0.044f)
         val rings = smooth.map { (z, yTop, hw) ->
-            // Seat roof skin tightly over glass crown (+0.025f) and extend skirt deeply into glass edge
-            val h = yTop + 0.012f
-            val hBot = h - effectiveThickness - 0.028f
-            val shoulderW = hw * 0.96f
+            val h = yTop + 0.002f
+            val hBot = h - effectiveThickness
+            val shoulderW = hw * 0.94f
             listOf(
                 Vec3(shoulderW * 0.98f, hBot, z),
-                Vec3(shoulderW * 1.00f, h - 0.038f, z),
-                Vec3(shoulderW * 0.88f, h + 0.008f, z),
-                Vec3(shoulderW * 0.56f, h + 0.024f, z),
-                Vec3(shoulderW * 0.24f, h + 0.031f, z),
-                Vec3(0f, h + 0.034f, z),
-                Vec3(-shoulderW * 0.24f, h + 0.031f, z),
-                Vec3(-shoulderW * 0.56f, h + 0.024f, z),
-                Vec3(-shoulderW * 0.88f, h + 0.008f, z),
-                Vec3(-shoulderW * 1.00f, h - 0.038f, z),
+                Vec3(shoulderW * 1.00f, h - 0.020f, z),
+                Vec3(shoulderW * 0.86f, h + 0.003f, z),
+                Vec3(shoulderW * 0.54f, h + 0.011f, z),
+                Vec3(0f, h + 0.014f, z),
+                Vec3(-shoulderW * 0.54f, h + 0.011f, z),
+                Vec3(-shoulderW * 0.86f, h + 0.003f, z),
+                Vec3(-shoulderW * 1.00f, h - 0.020f, z),
                 Vec3(-shoulderW * 0.98f, hBot, z),
-                Vec3(0f, hBot + 0.006f, z)
+                Vec3(0f, hBot + 0.004f, z)
             )
         }
         mb.addLoft(
@@ -95,43 +92,43 @@ object CarDetailAssembly {
             capEnd = true,
             ringColorFn = { _, segIdx ->
                 when (segIdx) {
-                    0, 9, 10, 11 -> darkTrim
-                    1, 8 -> railColor
+                    0, 7, 8, 9 -> darkTrim
+                    1, 6 -> railColor
                     else -> paint
                 }
             },
             ringMaterialFn = { _, segIdx ->
                 when (segIdx) {
-                    0, 9, 10, 11 -> VertexMaterial.DARK_PLASTIC
-                    1, 8 -> railMat
+                    0, 7, 8, 9 -> VertexMaterial.DARK_PLASTIC
+                    1, 6 -> railMat
                     else -> paintMat
                 }
             }
         )
 
-        // Flush rubber header weatherstrips biting tightly into windshield & rear glass transitions
+        // Crisp flush header weatherstrips along windshield & rear glass seams
         val front = smooth.first()
         val rear = smooth.last()
         mb.addChamferedPrism(
-            Vec3(0f, front.second + 0.006f, front.first - 0.008f),
-            front.third * 0.91f, 0.010f, 0.018f, 0.004f,
+            Vec3(0f, front.second + 0.002f, front.first - 0.006f),
+            front.third * 0.90f, 0.007f, 0.014f, 0.003f,
             darkTrim, VertexMaterial.DARK_PLASTIC
         )
         mb.addChamferedPrism(
-            Vec3(0f, rear.second + 0.006f, rear.first + 0.008f),
-            rear.third * 0.91f, 0.010f, 0.018f, 0.004f,
+            Vec3(0f, rear.second + 0.002f, rear.first + 0.006f),
+            rear.third * 0.90f, 0.007f, 0.014f, 0.003f,
             darkTrim, VertexMaterial.DARK_PLASTIC
         )
 
-        // Flush side drip-channel trim following the smooth subdivided roof arc
+        // Flush side drip-channel trim rails
         for (sign in listOf(-1f, 1f)) {
             for (i in 0 until smooth.size - 1) {
                 val (z0, y0, hw0) = smooth[i]
                 val (z1, y1, hw1) = smooth[i + 1]
                 mb.addStrut(
-                    Vec3(sign * (hw0 * 0.855f), y0 + 0.014f, z0),
-                    Vec3(sign * (hw1 * 0.855f), y1 + 0.014f, z1),
-                    radius = 0.005f, sides = 6,
+                    Vec3(sign * (hw0 * 0.855f), y0 + 0.005f, z0),
+                    Vec3(sign * (hw1 * 0.855f), y1 + 0.005f, z1),
+                    radius = 0.0045f, sides = 5,
                     color = matteBlack, material = VertexMaterial.DARK_PLASTIC
                 )
             }
@@ -139,12 +136,129 @@ object CarDetailAssembly {
 
         if (addAntennaFin) {
             val fz = rear.first + 0.14f
-            val fy = rear.second + 0.042f
+            val fy = rear.second + 0.022f
             mb.addExtrudedYZ(
-                polygonYZ = listOf(fy to (fz + 0.07f), (fy + 0.048f) to (fz - 0.05f), fy to (fz - 0.06f)),
-                x0 = -0.012f, x1 = 0.012f,
+                polygonYZ = listOf(fy to (fz + 0.07f), (fy + 0.044f) to (fz - 0.05f), fy to (fz - 0.06f)),
+                x0 = -0.011f, x1 = 0.011f,
                 color = carbon, material = VertexMaterial.CARBON_FIBER, bevelScale = 0.72f
             )
+        }
+    }
+
+    /**
+     * Builds a smooth, high-resolution curved glass greenhouse with clamped longitudinal
+     * and transverse interpolation, flush B-pillar window dividers, and beltline weatherstrips.
+     */
+    fun buildSculptedGreenhouse(
+        mb: MeshBuilder,
+        canopyStations: List<Triple<Float, Float, Float>>,
+        glassCol: Color4,
+        glassMat: VertexMaterial,
+        beltFloorY: Float,
+        sideOutPad: Float = 0.15f,
+        endPad: Float = 0.06f,
+        dividerCol: Color4 = darkTrim,
+        dividerMat: VertexMaterial = VertexMaterial.DARK_PLASTIC,
+        trimCol: Color4 = matteBlack,
+        trimMat: VertexMaterial = VertexMaterial.DARK_PLASTIC,
+        longSubDivs: Int = 3,
+        bPillarFraction: Float = 0.54f,
+        addBPillar: Boolean = true,
+        addWindowTrim: Boolean = true
+    ) {
+        if (canopyStations.size < 3) return
+        val lastIdx = canopyStations.lastIndex
+        val smooth = ArrayList<Pair<Triple<Float, Float, Float>, Float>>((lastIdx) * longSubDivs + 1)
+        for (i in 0 until lastIdx) {
+            val s0 = canopyStations[(i - 1).coerceAtLeast(0)]
+            val s1 = canopyStations[i]
+            val s2 = canopyStations[i + 1]
+            val s3 = canopyStations[(i + 2).coerceAtMost(lastIdx)]
+            val minY = minOf(s1.second, s2.second) - 0.006f
+            val maxY = maxOf(s1.second, s2.second) + 0.006f
+            for (k in 0 until longSubDivs) {
+                val t = k.toFloat() / longSubDivs
+                val uGlobal = (i + t) / lastIdx.toFloat()
+                val z = CarLoftSupport.catmull(s0.first, s1.first, s2.first, s3.first, t)
+                val y = CarLoftSupport.catmull(s0.second, s1.second, s2.second, s3.second, t).coerceIn(minY, maxY)
+                val hw = CarLoftSupport.catmull(s0.third, s1.third, s2.third, s3.third, t)
+                smooth.add(Triple(z, y, hw) to uGlobal)
+            }
+        }
+        smooth.add(canopyStations.last() to 1f)
+
+        val cRings = smooth.map { (st, uGlobal) ->
+            val (z, yTop, hw) = st
+            // Taper end bases smoothly to meet hood cowl and rear deck cleanly
+            val endBlend = (sin((uGlobal * PI).toDouble()).toFloat()).coerceIn(0f, 1f)
+            val yBase = (yTop - (0.02f + 0.34f * endBlend)).coerceAtLeast(beltFloorY)
+            val bw = hw + endPad + (sideOutPad - endPad) * endBlend
+            val raw = listOf(
+                Vec3(bw, yBase, z),
+                Vec3(bw * 0.94f, yBase + (yTop - yBase) * 0.50f, z),
+                Vec3(hw * 0.91f, yTop - 0.042f, z),
+                Vec3(hw * 0.56f, yTop + 0.002f, z),
+                Vec3(0f, yTop + 0.010f, z),
+                Vec3(-hw * 0.56f, yTop + 0.002f, z),
+                Vec3(-hw * 0.91f, yTop - 0.042f, z),
+                Vec3(-bw * 0.94f, yBase + (yTop - yBase) * 0.50f, z),
+                Vec3(-bw, yBase, z)
+            )
+            // Gentle 1-pass corner smoothing across transverse glass arch (9 -> 13 silky-smooth verts)
+            val rounded = ArrayList<Vec3>(13)
+            rounded.add(raw.first())
+            for (j in 1 until raw.lastIndex) {
+                val p0 = raw[j - 1]; val p1 = raw[j]; val p2 = raw[j + 1]
+                rounded.add(Vec3(p0.x * 0.22f + p1.x * 0.56f + p2.x * 0.22f, p0.y * 0.22f + p1.y * 0.56f + p2.y * 0.22f, z))
+                if (j == 2 || j == 3 || j == 4 || j == 5) {
+                    rounded.add(Vec3((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f, z))
+                }
+            }
+            rounded.add(raw.last())
+            rounded
+        }
+        mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
+
+        // Add visible B-pillar side-window divider separating front door glass & rear quarter glass!
+        if (addBPillar) {
+            val targetIdx = (smooth.lastIndex * bPillarFraction.coerceIn(0.35f, 0.72f)).toInt().coerceIn(2, smooth.lastIndex - 2)
+            val (stB, uB) = smooth[targetIdx]
+            val (zB, yTopB, hwB) = stB
+            val endBlendB = (sin((uB * PI).toDouble()).toFloat()).coerceIn(0f, 1f)
+            val yBaseB = (yTopB - (0.02f + 0.34f * endBlendB)).coerceAtLeast(beltFloorY)
+            val bwB = hwB + endPad + (sideOutPad - endPad) * endBlendB
+            for (sign in listOf(-1f, 1f)) {
+                buildFlushPillar(
+                    mb = mb,
+                    sideSign = sign,
+                    spinePoints = listOf(
+                        Vec3(sign * (bwB - 0.002f), yBaseB + 0.005f, zB - 0.035f),
+                        Vec3(sign * (bwB * 0.94f), (yBaseB + yTopB) * 0.52f, zB - 0.012f),
+                        Vec3(sign * (hwB * 0.91f), yTopB - 0.018f, zB + 0.010f)
+                    ),
+                    widths = listOf(0.044f, 0.040f, 0.036f),
+                    thicknesses = listOf(0.026f, 0.024f, 0.024f),
+                    color = dividerCol,
+                    material = dividerMat
+                )
+            }
+        }
+
+        // Flush side beltline window weatherstrip sills delineating door glass cleanly
+        if (addWindowTrim) {
+            for (sign in listOf(-1f, 1f)) {
+                for (i in 1 until smooth.size - 2) {
+                    val (st0, u0) = smooth[i]
+                    val (st1, u1) = smooth[i + 1]
+                    val e0 = (sin((u0 * PI).toDouble()).toFloat()).coerceIn(0f, 1f)
+                    val e1 = (sin((u1 * PI).toDouble()).toFloat()).coerceIn(0f, 1f)
+                    val y0 = (st0.second - (0.02f + 0.34f * e0)).coerceAtLeast(beltFloorY) + 0.008f
+                    val y1 = (st1.second - (0.02f + 0.34f * e1)).coerceAtLeast(beltFloorY) + 0.008f
+                    val x0 = sign * (st0.third + endPad + (sideOutPad - endPad) * e0 + 0.002f)
+                    val x1 = sign * (st1.third + endPad + (sideOutPad - endPad) * e1 + 0.002f)
+                    mb.addStrut(Vec3(x0, y0, st0.first), Vec3(x1, y1, st1.first), 0.007f, 5, trimCol, trimMat)
+                }
+            }
         }
     }
 
@@ -656,7 +770,7 @@ object CarDetailAssembly {
     ) {
         if (spinePoints.size < 2 || spinePoints.size != widths.size || spinePoints.size != thicknesses.size) return
         // Subdivide spine with Catmull-Rom so A/C-pillars curve smoothly and stay glued to glass edge
-        val subDivs = 4
+        val subDivs = 3
         val sPts = ArrayList<Vec3>((spinePoints.size - 1) * subDivs + 1)
         val sW = ArrayList<Float>((spinePoints.size - 1) * subDivs + 1)
         val sT = ArrayList<Float>((spinePoints.size - 1) * subDivs + 1)

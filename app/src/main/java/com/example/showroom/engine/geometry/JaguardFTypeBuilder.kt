@@ -60,8 +60,8 @@ object JaguardFTypeBuilder {
 
         // Wheel arch flares + twin clamshell hood vents + side fender vents
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.058f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.80f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.040f, 0.066f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.885f)
             // Long hood twin recessed R-spec heat extractors
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.745f, 1.38f), 0.095f, 0.010f, 0.16f, 0.004f, matteBlack, VertexMaterial.DARK_PLASTIC, rotX = 0.12f)
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.752f, 1.38f), 0.082f, 0.005f, 0.012f, 0.002f, chrome, VertexMaterial.CHROME, rotX = 0.12f)
@@ -124,29 +124,27 @@ object JaguardFTypeBuilder {
             Triple(-1.24f, 1.04f, 0.58f),
             Triple(-1.72f, 0.86f, 0.56f)
         )
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = if (idx == 0 || idx == canopyStations.lastIndex) yTop - 0.02f else (yTop - 0.34f).coerceAtLeast(0.80f)
-            val bw = hw + if (idx in 1..4) 0.16f else 0.06f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.90f, yTop - 0.05f, z),
-                Vec3(hw * 0.46f, yTop + 0.015f, z),
-                Vec3(0f, yTop + 0.025f, z),
-                Vec3(-hw * 0.46f, yTop + 0.015f, z),
-                Vec3(-hw * 0.90f, yTop - 0.05f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.80f,
+            sideOutPad = 0.16f,
+            endPad = 0.06f,
+            trimCol = chrome,
+            trimMat = VertexMaterial.CHROME,
+            bPillarFraction = 0.54f
+        )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
             railMat = VertexMaterial.CHROME,
-            thickness = 0.058f
+            thickness = 0.038f
         )
 
         for (sign in listOf(-1f, 1f)) {

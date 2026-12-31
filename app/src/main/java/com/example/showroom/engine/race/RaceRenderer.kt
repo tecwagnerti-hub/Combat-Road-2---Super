@@ -2034,17 +2034,15 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uRevIntensity, if (nitroOn) 0.9f else 0f)
         if (shader.uNitroActive >= 0) GLES20.glUniform1f(shader.uNitroActive, if (nitroOn) 1f else 0f)
 
-        // Headlights activate automatically at night/dusk, inside tunnels, in rain/wetness, or in heavy fog
+        // Headlights activate naturally at night/dusk, inside tunnels, in rain/wetness, or in heavy fog (OFF in clear daylight!)
         val weatherBeam = maxOf(
-            if (theme.weather.wetness > 0.15f) (theme.weather.wetness * 1.15f).coerceIn(0.48f, 1.0f) else 0f,
-            if (theme.weather.fogDensityScale > 1.05f) ((theme.weather.fogDensityScale - 0.90f) * 1.25f).coerceIn(0.42f, 1.0f) else 0f
+            if (theme.weather.wetness > 0.20f) (theme.weather.wetness * 0.72f).coerceIn(0.42f, 0.64f) else 0f,
+            if (theme.weather.fogDensityScale > 1.08f) ((theme.weather.fogDensityScale - 0.92f) * 0.85f).coerceIn(0.38f, 0.62f) else 0f
         )
-        val headlightOn = if (theme.isNightOrDusk || physics.isPlayerInTunnel) {
-            1.0f
-        } else if (weatherBeam > 0f) {
-            weatherBeam
-        } else {
-            0.24f
+        val headlightOn = when {
+            theme.isNightOrDusk || physics.isPlayerInTunnel -> 0.78f
+            weatherBeam > 0f -> weatherBeam
+            else -> 0.0f
         }
         if (shader.uHeadlightStrength >= 0) GLES20.glUniform1f(shader.uHeadlightStrength, headlightOn)
 

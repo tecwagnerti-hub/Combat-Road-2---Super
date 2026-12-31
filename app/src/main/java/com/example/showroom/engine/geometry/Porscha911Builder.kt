@@ -63,8 +63,8 @@ object Porscha911Builder {
 
         // Wheel arch flares (prominent front fenders & ultra-wide 911 RS rear hips)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
-            mb.addWheelArchFlare(sign * (trackX + 0.04f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.062f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
+            mb.addWheelArchFlare(sign * (trackX + 0.04f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.072f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.875f)
             // Classic front fender RS carbon wheel-arch vent gills
             for (g in 0..2) {
                 mb.addChamferedPrism(
@@ -129,29 +129,25 @@ object Porscha911Builder {
             Triple(-0.96f, 1.07f, 0.58f),
             Triple(-1.48f, 0.89f, 0.58f)
         )
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = if (idx == 0 || idx == canopyStations.lastIndex) yTop - 0.02f else (yTop - 0.36f).coerceAtLeast(0.76f)
-            val bw = hw + if (idx in 1..4) 0.17f else 0.07f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.90f, yTop - 0.055f, z),
-                Vec3(hw * 0.46f, yTop + 0.015f, z),
-                Vec3(0f, yTop + 0.025f, z),
-                Vec3(-hw * 0.46f, yTop + 0.015f, z),
-                Vec3(-hw * 0.90f, yTop - 0.055f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.76f,
+            sideOutPad = 0.17f,
+            endPad = 0.07f,
+            bPillarFraction = 0.52f
+        )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.92f),
             railMat = paintMat,
-            thickness = 0.058f
+            thickness = 0.038f
         )
 
         for (sign in listOf(-1f, 1f)) {

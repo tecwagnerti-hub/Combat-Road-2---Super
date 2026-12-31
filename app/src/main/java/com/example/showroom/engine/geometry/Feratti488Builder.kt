@@ -61,8 +61,8 @@ object Feratti488Builder {
 
         // Wheel arch flares
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.038f, 0.062f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.755f)
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.042f, 0.070f, 64, paint.brighten(1.04f), paintMat, maxTopY = 0.845f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.038f, 0.062f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.755f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.042f, 0.070f, 36, paint.brighten(1.04f), paintMat, maxTopY = 0.845f)
         }
 
         // Crisp panel shut-lines, flush handles & sculpted side intakes
@@ -142,29 +142,25 @@ object Feratti488Builder {
             Triple(-0.74f, 1.04f, 0.57f),
             Triple(-1.18f, 0.90f, 0.56f)
         )
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = if (idx == 0 || idx == canopyStations.lastIndex) yTop - 0.02f else (yTop - 0.34f).coerceAtLeast(0.72f)
-            val bw = hw + if (idx in 1..4) 0.15f else 0.06f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.92f, yTop - 0.05f, z),
-                Vec3(hw * 0.48f, yTop + 0.015f, z),
-                Vec3(0f, yTop + 0.025f, z),
-                Vec3(-hw * 0.48f, yTop + 0.015f, z),
-                Vec3(-hw * 0.92f, yTop - 0.05f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.72f,
+            sideOutPad = 0.15f,
+            endPad = 0.06f,
+            bPillarFraction = 0.58f
+        )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.92f),
             railMat = paintMat,
-            thickness = 0.058f
+            thickness = 0.038f
         )
 
         // Sweeping painted flying C-pillar buttresses framing the glass V8 bay

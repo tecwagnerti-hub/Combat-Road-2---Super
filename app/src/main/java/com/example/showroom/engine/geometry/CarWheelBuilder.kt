@@ -57,7 +57,7 @@ object CarWheelBuilder {
         mb.addLatheX(
             center = Vec3.ZERO,
             profileRX = tireProfile,
-            segments = 72,
+            segments = 40,
             color = tireColor,
             material = VertexMaterial.MATTE_RUBBER,
             colorFn = { pIdx, _ ->
@@ -100,7 +100,7 @@ object CarWheelBuilder {
             rimInnerR to -halfWidth * 0.76f,
             rimOuterR to -halfWidth * 0.86f
         )
-        mb.addLatheX(Vec3.ZERO, barrelProfile, 72, barrelColor, VertexMaterial.ALLOY_METAL)
+        mb.addLatheX(Vec3.ZERO, barrelProfile, 40, barrelColor, VertexMaterial.ALLOY_METAL)
 
         // Mirror-polished outer rim lip flange
         val lipProfile = listOf(
@@ -108,7 +108,7 @@ object CarWheelBuilder {
             (rimOuterR - 0.020f) to halfWidth * 0.935f,
             (rimOuterR - 0.022f) to halfWidth * 0.80f
         )
-        mb.addLatheX(Vec3.ZERO, lipProfile, 72, alloyColor.brighten(1.10f), VertexMaterial.CHROME)
+        mb.addLatheX(Vec3.ZERO, lipProfile, 40, alloyColor.brighten(1.10f), VertexMaterial.CHROME)
 
         // Tire valve stem detail
         mb.addStrut(
@@ -123,7 +123,7 @@ object CarWheelBuilder {
             0.088f to halfWidth * 0.40f,
             0.098f to halfWidth * 0.22f
         )
-        mb.addLatheX(Vec3.ZERO, hubProfile, 48, barrelColor.brighten(1.15f), VertexMaterial.ALLOY_METAL)
+        mb.addLatheX(Vec3.ZERO, hubProfile, 24, barrelColor.brighten(1.15f), VertexMaterial.ALLOY_METAL)
 
         val spokeMat = VertexMaterial.ALLOY_METAL
         when (config.rimStyle) {
@@ -137,8 +137,8 @@ object CarWheelBuilder {
                         val p0 = Vec3(halfWidth * 0.36f, sin(a0) * 0.072f, cos(a0) * 0.072f)
                         val pMid = Vec3(halfWidth * 0.68f, sin(aMid) * (rimOuterR * 0.56f), cos(aMid) * (rimOuterR * 0.56f))
                         val p1 = Vec3(halfWidth * 0.80f, sin(a1) * (rimOuterR - 0.018f), cos(a1) * (rimOuterR - 0.018f))
-                        mb.addStrut(p0, pMid, radius = 0.017f, sides = 8, color = alloyColor, material = spokeMat)
-                        mb.addStrut(pMid, p1, radius = 0.015f, sides = 8, color = alloyColor.brighten(1.06f), material = spokeMat)
+                        mb.addStrut(p0, pMid, radius = 0.017f, sides = 6, color = alloyColor, material = spokeMat)
+                        mb.addStrut(pMid, p1, radius = 0.015f, sides = 6, color = alloyColor.brighten(1.06f), material = spokeMat)
                     }
                     // Accent lug boss between split spokes
                     val lx = halfWidth * 0.44f
@@ -270,9 +270,9 @@ object CarWheelBuilder {
             rotorR to -0.026f,
             hatR to -0.026f
         )
-        mb.addLatheX(Vec3.ZERO, rotorProfile, 48, Color4.fromHex(0x8B94A0), VertexMaterial.BRAKE_DISC)
+        mb.addLatheX(Vec3.ZERO, rotorProfile, 24, Color4.fromHex(0x8B94A0), VertexMaterial.BRAKE_DISC)
         // Dark floating anodized aluminum inner hat
-        mb.addLatheX(Vec3.ZERO, listOf(0.06f to 0.030f, hatR to 0.030f, hatR to -0.018f), 32, Color4.fromHex(0x282E38), VertexMaterial.ALLOY_METAL)
+        mb.addLatheX(Vec3.ZERO, listOf(0.06f to 0.030f, hatR to 0.030f, hatR to -0.018f), 16, Color4.fromHex(0x282E38), VertexMaterial.ALLOY_METAL)
         // 8 floating steel bobbins & angled rotor cooling slots
         for (i in 0 until 8) {
             val a = (i * 2.0 * PI / 8.0).toFloat()

@@ -77,7 +77,7 @@ object AventadorSvjBuilder {
             Station(-2.36f, 0.31f, 0.72f, 0.40f, 0.80f, 0.51f, 0.84f, 0.70f, 0.83f, 0.72f, 0.60f, 0.71f)
         )
 
-        val subDivs = 10
+        val subDivs = 5
         val smoothedStations = ArrayList<Station>()
         for (i in 0 until rawStations.size - 1) {
             val s0 = rawStations[(i - 1).coerceAtLeast(0)]
@@ -138,8 +138,8 @@ object AventadorSvjBuilder {
 
         // 2. Ultra-smooth 40-segment flush OEM stamped fender lips (just like the real Aventador photo!)
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.768f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.85f)
         }
 
         // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
@@ -193,40 +193,25 @@ object AventadorSvjBuilder {
             Triple(-0.92f, 0.99f, 0.60f),
             Triple(-1.42f, 0.87f, 0.58f)
         )
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = when (idx) {
-                0 -> yTop - 0.02f
-                canopyStations.lastIndex -> yTop - 0.02f
-                else -> (yTop - 0.34f).coerceAtLeast(0.72f)
-            }
-            val bw = hw + if (idx in 1..5) 0.16f else 0.08f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.94f, yTop - 0.05f, z),
-                Vec3(hw * 0.48f, yTop + 0.01f, z),
-                Vec3(0f, yTop + 0.02f, z),
-                Vec3(-hw * 0.48f, yTop + 0.01f, z),
-                Vec3(-hw * 0.94f, yTop - 0.05f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(
-            rings = cRings,
-            color = glassCol,
-            material = glassMat,
-            closedRing = false,
-            capStart = true,
-            capEnd = true
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.72f,
+            sideOutPad = 0.16f,
+            endPad = 0.08f,
+            bPillarFraction = 0.54f
         )
-        // Real, thick, sculpted, watertight painted SVJ roof panel!
+        // Sleek watertight painted SVJ roof panel strictly over the flat wedge roof!
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = canopyStations.subList(2, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = carbon,
             railMat = VertexMaterial.CARBON_FIBER,
-            thickness = 0.058f,
+            thickness = 0.038f,
             addAntennaFin = false
         )
 

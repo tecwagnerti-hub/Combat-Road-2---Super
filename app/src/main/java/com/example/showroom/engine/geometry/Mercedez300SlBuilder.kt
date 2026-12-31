@@ -64,8 +64,8 @@ object Mercedez300SlBuilder {
 
         // Signature 300SL raised "eyebrow" fender strakes arching over front & rear wheels!
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 64, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 64, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.79f)
+            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.015f, rWheel + 0.036f, 0.056f, 36, paint.brighten(1.06f), paintMat, maxTopY = 0.83f)
 
             // Raised eyebrow horizontal crease above each wheel arch
             mb.addChamferedPrism(Vec3(sign * 0.895f, 0.765f, zFront - 0.02f), 0.028f, 0.016f, 0.36f, 0.008f, paint.brighten(1.08f), paintMat)
@@ -137,29 +137,29 @@ object Mercedez300SlBuilder {
         for (sign in listOf(-1f, 1f)) {
             mb.addChamferedPrism(Vec3(sign * 0.24f, 0.90f, -0.34f), 0.16f, 0.16f, 0.10f, 0.025f, redLeather, VertexMaterial.MATTE_RUBBER)
         }
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = if (idx == 0 || idx == canopyStations.lastIndex) yTop - 0.02f else (yTop - 0.34f).coerceAtLeast(0.79f)
-            val bw = hw + if (idx in 1..4) 0.15f else 0.05f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.90f, yTop - 0.05f, z),
-                Vec3(hw * 0.46f, yTop + 0.015f, z),
-                Vec3(0f, yTop + 0.025f, z),
-                Vec3(-hw * 0.46f, yTop + 0.015f, z),
-                Vec3(-hw * 0.90f, yTop - 0.05f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.79f,
+            sideOutPad = 0.15f,
+            endPad = 0.05f,
+            dividerCol = chrome,
+            dividerMat = VertexMaterial.CHROME,
+            trimCol = chrome,
+            trimMat = VertexMaterial.CHROME,
+            bPillarFraction = 0.56f
+        )
 
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(1, 5).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = chrome,
             railMat = VertexMaterial.CHROME,
-            thickness = 0.058f
+            thickness = 0.038f
         )
 
         for (sign in listOf(-1f, 1f)) {

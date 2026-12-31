@@ -123,8 +123,8 @@ object KorsenV10Builder {
 
         // 3. Flush wheel arches + sculpted side pods & carbon aero skirts
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.72f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.76f)
             // Side intake blade recessed smoothly ahead of rear haunch
             mb.addChamferedPrism(Vec3(sign * 0.86f, 0.44f, -0.58f), 0.045f, 0.16f, 0.12f, 0.010f, Color4.fromHex(0x06080B), VertexMaterial.MATTE_RUBBER)
             mb.addChamferedPrism(Vec3(sign * 0.905f, 0.44f, -0.56f), 0.018f, 0.17f, 0.09f, 0.005f, carbon, VertexMaterial.CARBON_FIBER)
@@ -142,30 +142,28 @@ object KorsenV10Builder {
             Triple(-1.26f, 0.86f, 0.42f),
             Triple(-1.74f, 0.72f, 0.34f)
         )
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = if (idx == 0 || idx == canopyStations.lastIndex) yTop - 0.02f else (yTop - 0.32f).coerceAtLeast(0.68f)
-            val bw = hw + if (idx in 1..4) 0.16f else 0.05f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.88f, yTop - 0.045f, z),
-                Vec3(hw * 0.42f, yTop + 0.012f, z),
-                Vec3(0f, yTop + 0.022f, z),
-                Vec3(-hw * 0.42f, yTop + 0.012f, z),
-                Vec3(-hw * 0.88f, yTop - 0.045f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(cRings, glassCol, glassMat, closedRing = false, capStart = true, capEnd = true)
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.68f,
+            sideOutPad = 0.16f,
+            endPad = 0.05f,
+            dividerCol = carbon,
+            dividerMat = VertexMaterial.CARBON_FIBER,
+            bPillarFraction = 0.50f
+        )
 
-        // Solid sculpted LMP painted roof panel + dark carbon side rails (eliminates giant glass bubble!)
+        // Solid sculpted LMP painted roof panel strictly over cabin roof (leaves panoramic front windshield open!)
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(1, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
+            stations = canopyStations.subList(2, 4).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.99f) },
             paint = paint,
             paintMat = paintMat,
             railColor = carbon,
             railMat = VertexMaterial.CARBON_FIBER,
-            thickness = 0.058f,
+            thickness = 0.038f,
             addAntennaFin = false
         )
 

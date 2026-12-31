@@ -35,7 +35,7 @@ object CarLoftSupport {
         return 0.5f * ((2f * p1) + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
     }
 
-    fun smoothStations(raw: List<BodyStation>, subDivs: Int = 8): List<BodyStation> {
+    fun smoothStations(raw: List<BodyStation>, subDivs: Int = 4): List<BodyStation> {
         val out = ArrayList<BodyStation>((raw.size - 1) * subDivs + 1)
         for (i in 0 until raw.size - 1) {
             val s0 = raw[(i - 1).coerceAtLeast(0)]
@@ -74,20 +74,28 @@ object CarLoftSupport {
             val p1 = base[i]
             val p2 = base[(i + 1) % n]
             val p3 = base[(i + 2) % n]
-            out.add(p1)
-            // Keep sharp underbody/sill crease crisp on segments 0 and n-1; smoothly curve sides/fenders/hood
-            val isFlatEdge = (i == 0 || i == n - 1)
-            out.add(
-                if (isFlatEdge) {
-                    (p1 + p2) * 0.5f
-                } else {
+            // Anchor flat underbody/sill seam (0, 1, n-2, n-1); round lateral shoulders & hood corners smoothly
+            // with zero overshoot so sides never look pointy or pinched!
+            val isSideOrTop = i in 2..(n - 3)
+            if (isSideOrTop) {
+                out.add(
                     Vec3(
-                        catmull(p0.x, p1.x, p2.x, p3.x, 0.5f),
-                        catmull(p0.y, p1.y, p2.y, p3.y, 0.5f),
+                        p0.x * 0.20f + p1.x * 0.60f + p2.x * 0.20f,
+                        p0.y * 0.20f + p1.y * 0.60f + p2.y * 0.20f,
                         p1.z
                     )
-                }
-            )
+                )
+                out.add(
+                    Vec3(
+                        p0.x * 0.05f + p1.x * 0.45f + p2.x * 0.45f + p3.x * 0.05f,
+                        p0.y * 0.05f + p1.y * 0.45f + p2.y * 0.45f + p3.y * 0.05f,
+                        p1.z
+                    )
+                )
+            } else {
+                out.add(p1)
+                out.add((p1 + p2) * 0.5f)
+            }
         }
         return out
     }
@@ -167,7 +175,7 @@ object CarLoftSupport {
         podMat: VertexMaterial = VertexMaterial.PAINT_TOOL
     ) {
         fun xform(local: Vec3): Vec3 = local.rotateX(tiltBackRad).rotateY(yawRad) + center
-        val segs = 28
+        val segs = 18
         val darkHousing = Color4.fromHex(0x10151C)
         val reflectorChrome = Color4.fromHex(0xB8C4D4)
 
@@ -231,14 +239,14 @@ object CarLoftSupport {
             mb.addStrut(
                 xform(Vec3(c0 * radius * 0.99f, s0 * radius * 0.99f, 0.014f)),
                 xform(Vec3(c1 * radius * 0.99f, s1 * radius * 0.99f, 0.014f)),
-                radius = radius * 0.11f, sides = 8,
+                radius = radius * 0.11f, sides = 6,
                 color = bezelColor, material = VertexMaterial.CHROME
             )
             if (addHaloRing && !fourPointDrl) {
                 mb.addStrut(
                     xform(Vec3(c0 * radius * 0.72f, s0 * radius * 0.72f, 0.016f)),
                     xform(Vec3(c1 * radius * 0.72f, s1 * radius * 0.72f, 0.016f)),
-                    radius = radius * 0.055f, sides = 6,
+                    radius = radius * 0.055f, sides = 5,
                     color = Color4.fromHex(0xF6FBFF), material = VertexMaterial.EMISSIVE_STRONG
                 )
             }
@@ -248,13 +256,13 @@ object CarLoftSupport {
         mb.addStrut(
             xform(Vec3(0f, 0f, -radius * 0.64f)),
             xform(Vec3(0f, 0f, -0.004f)),
-            radius = radius * 0.44f, sides = 20,
+            radius = radius * 0.44f, sides = 12,
             color = darkHousing, material = VertexMaterial.DARK_PLASTIC
         )
         mb.addStrut(
             xform(Vec3(0f, 0f, -radius * 0.12f)),
             xform(Vec3(0f, 0f, 0.010f)),
-            radius = radius * 0.40f, sides = 20,
+            radius = radius * 0.40f, sides = 12,
             color = bezelColor, material = VertexMaterial.CHROME
         )
         mb.addStrut(

@@ -71,20 +71,20 @@ object Bmv507Builder {
             sillMat = VertexMaterial.CHROME,
             centerCrownBoost = 0.014f,
             extraColorFn = { rIdx, segIdx ->
-                val origSpan = rIdx / 8
+                val origSpan = rIdx / 4
                 // Color the recessed open cockpit interior tub warm saddle tan!
                 if (origSpan in 5..6 && segIdx in 5..8) tanDark else null
             },
             extraMatFn = { rIdx, segIdx ->
-                val origSpan = rIdx / 8
+                val origSpan = rIdx / 4
                 if (origSpan in 5..6 && segIdx in 5..8) VertexMaterial.MATTE_RUBBER else null
             }
         )
 
         // Wheel arch flares + iconic twin chrome side fender vents
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.765f)
-            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.014f, rWheel + 0.032f, 0.050f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
+            mb.addWheelArchFlare(sign * (trackX + 0.01f), rWheel, zFront, rWheel + 0.014f, rWheel + 0.032f, 0.048f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.765f)
+            mb.addWheelArchFlare(sign * (trackX + 0.015f), rWheel, zRear, rWheel + 0.014f, rWheel + 0.032f, 0.050f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.78f)
 
             // Signature 507 recessed horizontal side fender vent w/ brushed chrome spears
             mb.addChamferedPrism(Vec3(sign * 0.875f, 0.61f, 0.64f), 0.012f, 0.064f, 0.165f, 0.006f, darkTrim, VertexMaterial.DARK_PLASTIC)

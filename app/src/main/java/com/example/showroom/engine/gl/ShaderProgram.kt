@@ -452,7 +452,7 @@ class ShaderProgram {
                 return (ruby * diffSum * 0.28 + hotCoral * specSum * 0.42) * strength;
             }
 
-            // --- Dual warm-halogen to crisp-xenon headlight cones illuminating road, tunnels, walls & cars ---
+            // --- Dual warm-halogen to crisp-xenon headlight cones (natural balanced automotive throw) ---
             vec3 evalHeadlightBeamForCar(
                 vec3 fragPos,
                 vec3 N,
@@ -461,47 +461,46 @@ class ShaderProgram {
                 vec2 carFwd,
                 float globalStrength
             ) {
-                if (globalStrength <= 0.01 || carData.y < -500.0) return vec3(0.0);
+                if (globalStrength <= 0.05 || carData.y < -500.0) return vec3(0.0);
                 float fwdLen = length(carFwd);
                 if (fwdLen < 0.05) return vec3(0.0);
                 vec2 f = carFwd / fwdLen;
                 vec2 rel = fragPos.xz - carData.xz;
                 float alongFwd = dot(rel, f);
-                if (alongFwd < 1.0 || alongFwd > 72.0) return vec3(0.0);
-                float maxDy = min(2.8 + alongFwd * 0.34, 8.2);
-                float dy = abs(fragPos.y - (carData.y + 0.55));
+                if (alongFwd < 1.2 || alongFwd > 52.0) return vec3(0.0);
+                float maxDy = min(2.4 + alongFwd * 0.26, 5.8);
+                float dy = abs(fragPos.y - (carData.y + 0.50));
                 if (dy > maxDy) return vec3(0.0);
 
                 vec2 right = vec2(-f.y, f.x);
                 float lat = dot(rel, right);
-                float spread = 0.68 + alongFwd * 0.175;
-                if (abs(lat) > spread * 2.25 + 1.8) return vec3(0.0);
+                float spread = 0.62 + alongFwd * 0.145;
+                if (abs(lat) > spread * 2.0 + 1.4) return vec3(0.0);
 
-                float latL = lat + 0.68;
-                float latR = lat - 0.68;
-                float beamW = 0.56 + alongFwd * 0.155;
+                float latL = lat + 0.64;
+                float latR = lat - 0.64;
+                float beamW = 0.48 + alongFwd * 0.125;
                 float coneL = exp(-(latL * latL) / (beamW * beamW));
                 float coneR = exp(-(latR * latR) / (beamW * beamW));
-                float dualCone = min(coneL + coneR * 0.96, 1.48);
+                float dualCone = min(coneL + coneR * 0.94, 1.15);
 
-                float nearFade = smoothstep(1.0, 3.2, alongFwd);
-                float farFade = 1.0 - smoothstep(28.0, 72.0, alongFwd);
-                float distFall = 1.0 / (1.0 + alongFwd * 0.042 + alongFwd * alongFwd * 0.0012);
-                float elevFade = 1.0 - smoothstep(maxDy * 0.55, maxDy, dy);
-                float horizAlign = smoothstep(0.10, 0.42, fwdLen);
+                float nearFade = smoothstep(1.2, 4.2, alongFwd);
+                float farFade = 1.0 - smoothstep(20.0, 52.0, alongFwd);
+                float distFall = 1.0 / (1.0 + alongFwd * 0.064 + alongFwd * alongFwd * 0.0020);
+                float elevFade = 1.0 - smoothstep(maxDy * 0.56, maxDy, dy);
+                float horizAlign = smoothstep(0.12, 0.45, fwdLen);
                 float beam = dualCone * nearFade * farFade * distFall * elevFade * horizAlign * globalStrength;
-                if (beam <= 0.002) return vec3(0.0);
+                if (beam <= 0.003) return vec3(0.0);
 
-                // Directional wrap: strongly illuminates oncoming barriers/tunnel walls/cars and grazing tarmac
-                vec3 lampOrigin = vec3(carData.x + f.x * 1.9, carData.y + 0.62, carData.z + f.y * 1.9);
+                vec3 lampOrigin = vec3(carData.x + f.x * 1.9, carData.y + 0.58, carData.z + f.y * 1.9);
                 vec3 toLamp = normalize(lampOrigin - fragPos);
                 float facing = max(dot(N, toLamp), 0.0);
-                float roadBounce = 0.38 + 0.62 * max(N.y, 0.0);
-                float wrap = max(facing * 0.92 + 0.16, roadBounce * 0.82);
+                float roadBounce = 0.50 + 0.50 * max(N.y, 0.0);
+                float wrap = max(facing * 0.78 + 0.12, roadBounce * 0.72);
 
-                float sheenBoost = mix(1.38, 0.94, surfRough);
-                vec3 xenon = mix(vec3(1.0, 0.94, 0.80), vec3(0.92, 0.97, 1.0), smoothstep(3.0, 20.0, alongFwd) * 0.44);
-                return xenon * (beam * wrap * sheenBoost * 1.72);
+                float sheenBoost = mix(1.18, 0.90, surfRough);
+                vec3 xenon = mix(vec3(1.0, 0.93, 0.78), vec3(0.94, 0.97, 1.0), smoothstep(3.0, 18.0, alongFwd) * 0.35);
+                return xenon * (beam * wrap * sheenBoost * 0.94);
             }
 
             // --- Procedural FBM & SDF helpers for AAA volumetric Blur VFX ---
@@ -797,30 +796,30 @@ class ShaderProgram {
                     float distFadeDetail = 1.0 - smoothstep(32.0, 125.0, distToCam);
                     float distFadeMicro = 1.0 - smoothstep(14.0, 52.0, distToCam);
 
-                    // Broad tonal tarmac resurfacing variation + mid/fine mineral aggregate grit
+                    // Broad tonal tarmac variation + distance-gated mineral aggregate grit (fast on mobile GPUs!)
                     float macroPatch = valueNoise2D(vec2(uv.x * 0.065, uv.y * 0.024) + vec2(2.4, -1.7));
-                    float medGrain = valueNoise2D(vec2(uv.x * 0.85, uv.y * 0.42) + vec2(9.1, 4.3));
-                    float fineGrit = valueNoise2D(vec2(uv.x * 5.2, uv.y * 2.8) + vec2(-3.7, 7.2));
-                    float aggregateTone = (macroPatch - 0.5) * 0.032
-                        + (medGrain - 0.5) * 0.024 * distFadeDetail
-                        + (fineGrit - 0.5) * 0.018 * distFadeMicro;
+                    float medGrain = distFadeDetail > 0.02
+                        ? valueNoise2D(vec2(uv.x * 0.90, uv.y * 0.45) + vec2(9.1, 4.3))
+                        : 0.5;
+                    float aggregateTone = (macroPatch - 0.5) * 0.030 + (medGrain - 0.5) * 0.024 * distFadeDetail;
 
-                    // Pronounced dual tire-track rubberized racing line + subtle weathered outer shoulders
+                    // Dual tire-track rubberized racing line + weathered outer shoulders
                     float txL = (uv.x + 2.95) * 0.42;
                     float txR = (uv.x - 2.95) * 0.42;
-                    float rubberBand = clamp(exp(-txL * txL) + exp(-txR * txR), 0.0, 1.0);
-                    float tireStreak = valueNoise2D(vec2(uv.x * 2.2, uv.y * 0.085));
-                    float tireGroove = rubberBand * (0.78 + 0.34 * tireStreak);
+                    float tireGroove = clamp(exp(-txL * txL) + exp(-txR * txR), 0.0, 1.0);
                     float edgeShade = smoothstep(5.4, 11.4, abs(uv.x));
-                    float grooveTone = -tireGroove * 0.040 + edgeShade * 0.022;
+                    float grooveTone = -tireGroove * 0.036 + edgeShade * 0.020;
 
                     // Subtle expansion joints every ~18m for convincing speed parallax
                     float slabPhase = fract(uv.y * 0.055);
-                    float slabJoint = (1.0 - smoothstep(0.0, 0.040, min(slabPhase, 1.0 - slabPhase))) * -0.016;
+                    float slabJoint = (1.0 - smoothstep(0.0, 0.040, min(slabPhase, 1.0 - slabPhase))) * -0.015;
 
-                    // Dynamic wet-weather puddles along lower shoulder & worn grooves
-                    float puddleNoise = valueNoise2D(vec2(uv.x * 0.14, uv.y * 0.062) + vec2(5.2, -3.4));
-                    float puddleMask = smoothstep(0.46, 0.78, puddleNoise + tireGroove * 0.16) * roadWet;
+                    // Only sample puddle noise when track is actually damp/wet!
+                    float puddleMask = 0.0;
+                    if (roadWet > 0.02 && distToCam < 140.0) {
+                        float puddleNoise = valueNoise2D(vec2(uv.x * 0.14, uv.y * 0.062) + vec2(5.2, -3.4));
+                        puddleMask = smoothstep(0.46, 0.78, puddleNoise + tireGroove * 0.16) * roadWet;
+                    }
 
                     vec3 N = Ngeom;
 
@@ -881,12 +880,11 @@ class ShaderProgram {
                     }
 
                     vec3 headlightBeam = vec3(0.0);
-                    if (uHeadlightStrength > 0.01 && distToCam < 120.0) {
+                    if (uHeadlightStrength > 0.05 && distToCam < 85.0) {
                         headlightBeam =
                             evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos0, uBrakeFwd0, uHeadlightStrength) +
-                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.85) +
-                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos2, uBrakeFwd2, uHeadlightStrength * 0.85) +
-                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos3, uBrakeFwd3, uHeadlightStrength * 0.85);
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.72) +
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos2, uBrakeFwd2, uHeadlightStrength * 0.65);
                     }
 
                     // Subtle electric cyan aerodynamic road shimmer behind player car during Nitro
@@ -1006,10 +1004,6 @@ class ShaderProgram {
                         + uKeyColor.rgb * uKeyColor.a * diffKeyR * 0.68
                         + uFillColor.rgb * uFillColor.a * diffFillR * 0.42
                         + uRimColor.rgb * uRimColor.a * diffRimR * 0.20;
-                    if (uHeadlightStrength > 0.01 && distToCam < 105.0) {
-                        diffM += evalHeadlightBeamForCar(vWorldPos, Ngeom, 0.90, uBrakePos0, uBrakeFwd0, uHeadlightStrength * 0.65)
-                            + evalHeadlightBeamForCar(vWorldPos, Ngeom, 0.90, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.45);
-                    }
                     vec3 finalRubber = clamp(rubberCol, vec3(0.018), vec3(0.28)) * diffM;
                     finalRubber = finalRubber / (finalRubber + vec3(0.85)) * 1.28;
 
@@ -1046,28 +1040,18 @@ class ShaderProgram {
                     + uFillColor.rgb * uFillColor.a * diffFill * 0.52
                     + uRimColor.rgb * uRimColor.a * diffRim * 0.44;
 
-                // Dynamic car headlight & close brake-glow bounce onto guardrails, kerbs, tunnels, scenery & rivals
+                // Dynamic car headlight bounce onto close guardrails, tunnels & rivals (fast: player + 1 rival, dark/wet only)
                 vec3 dynamicCarLight = vec3(0.0);
-                if (uReflectionPass < 0.5 && distToCam < 115.0) {
-                    if (uHeadlightStrength > 0.01) {
-                        dynamicCarLight +=
-                            evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos0, uBrakeFwd0, uHeadlightStrength) +
-                            evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.82) +
-                            evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos2, uBrakeFwd2, uHeadlightStrength * 0.82) +
-                            evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos3, uBrakeFwd3, uHeadlightStrength * 0.82);
-                    }
-                    if (distToCam < 65.0) {
-                        if (uBrakePos0.w > 0.01) dynamicCarLight += evalBrakeSpillForCar(vWorldPos, N, V, effRough, uBrakePos0, uBrakeFwd0) * 0.65;
-                        if (uBrakePos1.w > 0.01) dynamicCarLight += evalBrakeSpillForCar(vWorldPos, N, V, effRough, uBrakePos1, uBrakeFwd1) * 0.65;
-                        if (uBrakePos2.w > 0.01) dynamicCarLight += evalBrakeSpillForCar(vWorldPos, N, V, effRough, uBrakePos2, uBrakeFwd2) * 0.65;
-                        if (uBrakePos3.w > 0.01) dynamicCarLight += evalBrakeSpillForCar(vWorldPos, N, V, effRough, uBrakePos3, uBrakeFwd3) * 0.65;
-                    }
+                if (uReflectionPass < 0.5 && uHeadlightStrength > 0.05 && distToCam < 62.0) {
+                    dynamicCarLight =
+                        evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos0, uBrakeFwd0, uHeadlightStrength * 0.72) +
+                        evalHeadlightBeamForCar(vWorldPos, N, effRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.50);
                 }
 
                 // Fast path for matte dielectrics (concrete, grass, trees, buildings, grandstands, barriers)
                 vec3 color;
                 if (metallic < 0.05 && clearCoat < 0.02 && effRough > 0.78) {
-                    color = effAlbedo * (diffuseFactor + dynamicCarLight * 0.82);
+                    color = effAlbedo * (diffuseFactor + dynamicCarLight * 0.55);
                 } else {
                     // Cook-Torrance GGX specular with metallic-tinted Schlick Fresnel
                     vec3 F0 = mix(vec3(0.04), effAlbedo, metallic);
@@ -1129,12 +1113,12 @@ class ShaderProgram {
                     vec3 rimEdge = uRimColor.rgb * uRimColor.a * rimMask * (0.06 + 0.48 * (1.0 - effRough) + 0.65 * clearCoat);
 
                     // Metallic conductors conserve energy by absorbing diffuse into tinted reflection
-                    color = effAlbedo * (diffuseFactor + dynamicCarLight * 0.68) * (1.0 - metallic * 0.56)
+                    color = effAlbedo * (diffuseFactor + dynamicCarLight * 0.42) * (1.0 - metallic * 0.56)
                         + specular
                         + envMetal
                         + clearCoatTerm
                         + rimEdge
-                        + dynamicCarLight * (0.22 + 0.46 * (1.0 - effRough) + 0.25 * metallic);
+                        + dynamicCarLight * (0.12 + 0.28 * (1.0 - effRough) + 0.16 * metallic);
                 }
 
                 // Filmic tone compression

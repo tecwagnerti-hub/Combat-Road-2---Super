@@ -82,7 +82,7 @@ object FordGt2017Builder {
         )
 
         val smoothedStations = ArrayList<Station>()
-        val subDivs = 14
+        val subDivs = 5
         for (i in 0 until stations.size - 1) {
             val s0 = stations[(i - 1).coerceAtLeast(0)]
             val s1 = stations[i]
@@ -264,8 +264,8 @@ object FordGt2017Builder {
 
         // 3. Ultra-smooth 40-segment flush OEM stamped wheel lips
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 64, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.758f)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 36, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
         }
 
         // Exterior panel shut-lines hugged tightly to the Forte GT-R's pinched waist (zero floating "macarrão" seams!)
@@ -378,54 +378,39 @@ object FordGt2017Builder {
             Triple(-1.12f, 0.88f, 0.43f),
             Triple(-1.58f, 0.76f, 0.38f)
         )
-        val cRings = canopyStations.mapIndexed { idx, (z, yTop, hw) ->
-            val yBase = when (idx) {
-                0 -> yTop - 0.02f
-                canopyStations.lastIndex -> yTop - 0.02f
-                else -> (yTop - 0.35f).coerceAtLeast(0.70f)
-            }
-            val bw = hw + if (idx in 1..5) 0.14f else 0.08f
-            listOf(
-                Vec3(bw, yBase, z),
-                Vec3(hw * 0.96f, yTop - 0.05f, z),
-                Vec3(hw * 0.50f, yTop + 0.01f, z),
-                Vec3(0f, yTop + 0.025f, z),
-                Vec3(-hw * 0.50f, yTop + 0.01f, z),
-                Vec3(-hw * 0.96f, yTop - 0.05f, z),
-                Vec3(-bw, yBase, z)
-            )
-        }
-        mb.addLoft(
-            rings = cRings,
-            color = glassCol,
-            material = glassMat,
-            closedRing = false,
-            capStart = true,
-            capEnd = true
+        CarDetailAssembly.buildSculptedGreenhouse(
+            mb = mb,
+            canopyStations = canopyStations,
+            glassCol = glassCol,
+            glassMat = glassMat,
+            beltFloorY = 0.70f,
+            sideOutPad = 0.14f,
+            endPad = 0.08f,
+            bPillarFraction = 0.52f
         )
-        // Real, thick, sculpted, watertight painted roof panel!
+        // Sleek watertight painted roof panel strictly over roof crown!
         CarDetailAssembly.buildSolidRoofCap(
             mb = mb,
-            stations = canopyStations.subList(2, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
+            stations = canopyStations.subList(3, 6).map { (z, yTop, hw) -> Triple(z, yTop, hw * 0.96f) },
             paint = paint,
             paintMat = paintMat,
             railColor = paint.brighten(0.95f),
             railMat = paintMat,
-            thickness = 0.058f,
+            thickness = 0.038f,
             addAntennaFin = false
         )
         // Twin black racing stripes seamlessly continuing across the solid roof panel!
         for (sign in listOf(-1f, 1f)) {
             val lo = minOf(sign * stripeOffsetInner, sign * stripeOffsetOuter)
             val hi = maxOf(sign * stripeOffsetInner, sign * stripeOffsetOuter)
-            for (rIdx in 2..4) {
+            for (rIdx in 3..4) {
                 val (z0, y0, _) = canopyStations[rIdx]
                 val (z1, y1, _) = canopyStations[rIdx + 1]
                 mb.addQuad(
-                    Vec3(lo, y0 + 0.048f, z0),
-                    Vec3(hi, y0 + 0.048f, z0),
-                    Vec3(hi, y1 + 0.048f, z1),
-                    Vec3(lo, y1 + 0.048f, z1),
+                    Vec3(lo, y0 + 0.020f, z0),
+                    Vec3(hi, y0 + 0.020f, z0),
+                    Vec3(hi, y1 + 0.020f, z1),
+                    Vec3(lo, y1 + 0.020f, z1),
                     stripeCol, stripeMat
                 )
             }

@@ -110,7 +110,7 @@ object CarExteriorBuilder {
         }
 
         val smoothedStations = ArrayList<BodyStation>()
-        val subDivs = 8
+        val subDivs = 4
         for (i in 0 until stations.size - 1) {
             val s0 = stations[(i - 1).coerceAtLeast(0)]
             val s1 = stations[i]
@@ -146,12 +146,26 @@ object CarExteriorBuilder {
                 val p1 = base[idx]
                 val p2 = base[(idx + 1) % n]
                 val p3 = base[(idx + 2) % n]
-                smoothRing.add(p1)
-                val isFlatEdge = (idx == 0 || idx == n - 1)
-                smoothRing.add(
-                    if (isFlatEdge) (p1 + p2) * 0.5f
-                    else Vec3(catmull(p0.x, p1.x, p2.x, p3.x, 0.5f), catmull(p0.y, p1.y, p2.y, p3.y, 0.5f), p1.z)
-                )
+                val isSideOrTop = idx in 2..(n - 3)
+                if (isSideOrTop) {
+                    smoothRing.add(
+                        Vec3(
+                            p0.x * 0.20f + p1.x * 0.60f + p2.x * 0.20f,
+                            p0.y * 0.20f + p1.y * 0.60f + p2.y * 0.20f,
+                            p1.z
+                        )
+                    )
+                    smoothRing.add(
+                        Vec3(
+                            p0.x * 0.05f + p1.x * 0.45f + p2.x * 0.45f + p3.x * 0.05f,
+                            p0.y * 0.05f + p1.y * 0.45f + p2.y * 0.45f + p3.y * 0.05f,
+                            p1.z
+                        )
+                    )
+                } else {
+                    smoothRing.add(p1)
+                    smoothRing.add((p1 + p2) * 0.5f)
+                }
             }
             smoothRing
         }
@@ -209,8 +223,8 @@ object CarExteriorBuilder {
             else -> 0.86f
         }
         for (sign in listOf(-1f, 1f)) {
-            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 64, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
-            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 64, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
+            mb.addWheelArchFlare(sign * (trackX + 0.02f), rWheel, zFront, rWheel + 0.016f, rWheel + 0.040f, 0.068f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = frontMaxY)
+            mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.044f, 0.076f, 36, paintColor.brighten(1.03f), paintMat, maxTopY = rearMaxY)
 
             mb.addStrut(Vec3(sign * 0.88f, 0.71f, 0.56f), Vec3(sign * 1.04f, 0.81f, 0.50f), 0.015f, 5, carbon, VertexMaterial.CARBON_FIBER)
             mb.addChamferedPrism(
