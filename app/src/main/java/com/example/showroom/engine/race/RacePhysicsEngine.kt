@@ -5,6 +5,7 @@ import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.ShowroomCarId
 import com.example.showroom.engine.model.SpoilerStyle
+import com.example.showroom.engine.model.TrackBiome
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -888,9 +889,9 @@ class RacePhysicsEngine(
             val maxLoopLat = (ms.halfWidth - 2.6f).coerceAtLeast(3.5f)
             var nextLat = (playerProj.lateralOffset + steerSmoothed * 17.5f * dt)
                 .coerceIn(-maxLoopLat, maxLoopLat)
-            val loopMinSpeed = 68f
-            val loopAccel = if (boostPadBurstTimer > 0f || nitroActive) 34f else if (throttleInput > 0.1f) 22f else 8f
-            var loopSpeed = (speedMs + loopAccel * dt).coerceIn(loopMinSpeed, maxSpeedMs * 1.42f)
+            val loopMinSpeed = maxOf(46f, minOf(speedMs, 64f))
+            val loopAccel = if (boostPadBurstTimer > 0f || nitroActive) 34f else if (throttleInput > 0.1f) 24f else 10f
+            var loopSpeed = (speedMs + loopAccel * dt).coerceIn(loopMinSpeed, maxSpeedMs * 1.38f)
             var nextProg = (prevProg + (loopSpeed * dt) / track.totalLength) % 1f
 
             // Solid player <-> rival collision inside the 360° loop using track-local (arcDist, lateralOffset)!
@@ -937,7 +938,7 @@ class RacePhysicsEngine(
             }
 
             track.sampleInto(nextProg, rivalSample)
-            val newSampleIdx = ((nextProg * track.samples.size).toInt()) % track.samples.size
+            val newSampleIdx = track.sampleIndexForProgress(nextProg)
             hintSampleIndex = newSampleIdx
             position = Vec3(
                 rivalSample.posX + rivalSample.rightX * nextLat,
@@ -1096,9 +1097,9 @@ class RacePhysicsEngine(
             aFwd -= 6.2f * handbrakeInput * (if (onOil) 0.45f else 1f)
         }
 
-        val aeroDrag = (if (isOffTrack) 0.0022f else 0.00125f) * vFwd * abs(vFwd)
+        val aeroDrag = (if (isOffTrack) 0.00145f else 0.00125f) * vFwd * abs(vFwd)
         val coastDrag = if (throttleInput < 0.02f && brakeInput < 0.02f) 1.85f * sign(vFwd) else 0f
-        val offTrackDrag = if (isOffTrack) 4.2f * sign(vFwd) else 0f
+        val offTrackDrag = if (isOffTrack) 1.8f * sign(vFwd) else 0f
         val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 3.4f else 1.1f) * (vFwd / 60f).coerceIn(0f, 1.3f)
         aFwd -= (aeroDrag + coastDrag + offTrackDrag + steerScrubDrag)
 
@@ -1219,7 +1220,8 @@ class RacePhysicsEngine(
         ms = playerProj.sample
         currentSectorName = ms.sectorName
 
-        val wallFaceDist = ms.halfWidth + 4.92f
+        val railOffset = if (ms.isBridge || track.theme.biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+        val wallFaceDist = (ms.halfWidth + railOffset - 0.12f).coerceAtLeast(ms.halfWidth + 0.5f)
         val sampleRX = ms.rightX
         val sampleRZ = ms.rightZ
 
@@ -1342,30 +1344,40 @@ class RacePhysicsEngine(
                         playerHealth = (playerHealth - contactDamage).coerceAtLeast(1f)
                     }
                     if (isGlancing) {
-                        // Glancing wall scrape: minimal speed loss, strong rumble/shake, gentle steering correction back toward track!
-                        val bounce = 0.04f
+                        // Glancing wall scrape: re-normalize post-bounce vector so cos(theta) doesn't kill speed!
+                        val bounce = 0.03f
                         velX -= (1f + bounce) * vn * nx
                         velZ -= (1f + bounce) * vn * nz
-                        val minimalScrub = (dt * 0.028f).coerceAtMost(0.004f)
-                        velX -= vt * tx * minimalScrub
-                        velZ -= vt * tz * minimalScrub
+                        val newSpd = sqrt(velX * velX + velZ * velZ)
+                        val keepRatio = (0.988f - impactAngleDeg * 0.00085f).coerceIn(0.955f, 0.994f)
+                        val targetSpd = totalSpeed * keepRatio
+                        if (newSpd > 0.5f && newSpd < targetSpd) {
+                            val boostScale = targetSpd / newSpd
+                            velX *= boostScale
+                            velZ *= boostScale
+                        }
                         // Gentle directional correction nudging nose slightly away from barrier along track tangent
                         val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
                         val yawErr = wrapAngleDeg(trackYaw - headingYawDeg)
-                        headingYawDeg += yawErr.coerceIn(-22f, 22f) * (dt * 3.8f).coerceAtMost(0.14f)
+                        headingYawDeg += yawErr.coerceIn(-22f, 22f) * (dt * 4.2f).coerceAtMost(0.16f)
                         omegaRad *= exp(-dt * 8.0).toFloat()
-                        driftFactor *= exp(-dt * 2.6).toFloat()
+                        driftFactor *= exp(-dt * 2.4).toFloat()
                     } else {
-                        // Moderate angled/corner hit: slight momentum trim + realistic yaw whip + sparks/chips
-                        val bounce = (0.12f + (impactSpeed / 52f) * 0.14f).coerceIn(0.12f, 0.26f)
+                        // Moderate angled/corner hit: preserve forward slide momentum smoothly + realistic yaw whip
+                        val bounce = (0.10f + (impactSpeed / 56f) * 0.14f).coerceIn(0.10f, 0.24f)
                         velX -= (1f + bounce) * vn * nx
                         velZ -= (1f + bounce) * vn * nz
-                        val damp = (0.97f - (impactSpeed / 180f)).coerceIn(0.90f, 0.97f)
-                        velX *= damp
-                        velZ *= damp
+                        val newSpd = sqrt(velX * velX + velZ * velZ)
+                        val modKeep = (0.94f - impactAngleDeg * 0.0014f).coerceIn(0.84f, 0.94f)
+                        val targetSpd = totalSpeed * modKeep
+                        if (newSpd > 0.5f) {
+                            val scale = (targetSpd / newSpd).coerceIn(0.88f, 1.35f)
+                            velX *= scale
+                            velZ *= scale
+                        }
                         val leverSign = if (hitLZ >= 0f) -hitSide else hitSide
-                        omegaRad += leverSign * (impactSpeed / 26f).coerceIn(0.12f, 0.90f) * 0.95f
-                        driftFactor *= 0.55f
+                        omegaRad += leverSign * (impactSpeed / 26f).coerceIn(0.12f, 0.85f) * 0.85f
+                        driftFactor *= 0.60f
 
                         if (impactSpeed > 14f) {
                             val contactPt = Vec3(position.x + hitRX, playerProj.groundY + 0.45f, position.z + hitRZ)

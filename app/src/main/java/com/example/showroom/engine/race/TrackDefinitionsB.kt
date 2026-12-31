@@ -321,4 +321,83 @@ internal object TrackDefinitionsB {
             cp(-45f, 3f, -268f, 13.8f, "RETA HAMILTON")
         )
     )
+
+    /**
+     * 9. Interlagos GP — Autódromo José Carlos Pace (São Paulo, Brasil)
+     * Faithful counter-clockwise layout: Reta dos Boxes, S do Senna downhill, Curva do Sol,
+     * Reta Oposta, Descida do Lago, Ferradura, Laranjinha, Pinheirinho, Bico de Pato,
+     * Mergulho, Junção, and the iconic sweeping uphill Subida dos Boxes!
+     */
+    val INTERLAGOS = TrackDefinition(
+        id = "interlagos",
+        name = "Interlagos GP",
+        theme = TrackEnvironmentTheme(
+            biome = TrackBiome.INTERLAGOS_SP,
+            weather = TrackWeather.GOLDEN_HOUR,
+            skyZenithHex = 0x1A498A,
+            skyMidHex = 0x5B8EC7,
+            skyHorizonHex = 0xF0C98D,
+            sunColorHex = 0xFFE29E,
+            sunDirX = 0.56f, sunDirY = 0.42f, sunDirZ = 0.71f,
+            fillColorHex = 0x7BA6D1,
+            rimColorHex = 0xFFCE6B,
+            fogColorHex = 0xCFB793,
+            fogDensity = 0.00048f,
+            ambientStrength = 0.46f,
+            keyIntensity = 1.62f,
+            grassNearHex = 0x356E31,
+            grassFarHex = 0x264D28,
+            cliffHex = 0x6E5D48,
+            kerbPrimaryHex = 0x0B8A3E,   // Classic Interlagos green / yellow / white kerbs!
+            kerbSecondaryHex = 0xFACC15,
+            barrierHex = 0xE2E8F0,
+            accentGlowHex = 0x22C55E,
+            secondaryGlowHex = 0xFACC15,
+            asphaltTintHex = 0x242830,
+            isNightOrDusk = false,
+            gripMultiplier = 1.03f
+        ),
+        horizontalScale = 2.35f,
+        elevationScale = 1.45f,
+        widthScale = 1.20f,
+        subdivisionsPerSpan = 30,
+        terrainBankStrength = 1.15f,
+        controlPoints = listOf(
+            // Reta dos Boxes (heading North along Start/Finish straight)
+            cp(0f, 11.5f, -155f, 12.6f, "RETA DOS BOXES"),
+            cp(0f, 12.0f, -35f, 12.6f, "LARGADA / CHEGADA"),
+            cp(0f, 12.5f, 95f, 12.4f, "RETA DOS BOXES"),
+            // Iconic plunging S do Senna (left downhill -> sweeping right)
+            cp(-26f, 9.5f, 182f, 12.0f, "S DO SENNA"),
+            cp(-68f, 5.5f, 204f, 11.8f, "S DO SENNA"),
+            cp(-112f, 3.0f, 256f, 11.8f, "CURVA DO SOL"),
+            // Curva do Sol sweeping left onto Reta Oposta
+            cp(-195f, 2.5f, 282f, 12.0f, "CURVA DO SOL"),
+            cp(-278f, 2.5f, 228f, 12.2f, "RETA OPOSTA"),
+            // Long fast Reta Oposta descending toward the lake
+            cp(-292f, 2.0f, 95f, 12.4f, "RETA OPOSTA"),
+            cp(-290f, 1.5f, -60f, 12.4f, "RETA OPOSTA"),
+            // Descida do Lago (wide double-apex left)
+            cp(-280f, 1.5f, -195f, 12.0f, "DESCIDA DO LAGO"),
+            cp(-215f, 2.5f, -262f, 11.8f, "DESCIDA DO LAGO"),
+            // Ferradura sweeping downhill right into infield (cleanly clear of Mergulho)
+            cp(-148f, 4.0f, -232f, 11.6f, "FERRADURA"),
+            cp(-138f, 5.5f, -138f, 11.6f, "FERRADURA"),
+            // Laranjinha fast infield right -> wide Pinheirinho left
+            cp(-165f, 6.0f, -42f, 11.6f, "LARANJINHA"),
+            cp(-218f, 5.5f, 25f, 11.6f, "PINHEIRINHO"),
+            cp(-220f, 4.5f, 112f, 11.6f, "PINHEIRINHO"),
+            // Bico de Pato (wide sweeping hairpin climbing back south)
+            cp(-160f, 4.0f, 162f, 11.6f, "BICO DE PATO"),
+            cp(-98f, 3.5f, 118f, 11.6f, "BICO DE PATO"),
+            // Mergulho fast dip south -> Junção climbing sharply onto main hill
+            cp(-76f, 2.5f, 22f, 11.8f, "MERGULHO"),
+            cp(-68f, 3.5f, -100f, 12.0f, "MERGULHO"),
+            cp(-60f, 5.5f, -225f, 12.0f, "JUNÇÃO"),
+            // Iconic flat-out uphill Subida dos Boxes curving past grandstands to Finish!
+            cp(-20f, 7.5f, -298f, 12.2f, "JUNÇÃO"),
+            cp(38f, 9.0f, -272f, 12.4f, "SUBIDA DOS BOXES"),
+            cp(26f, 10.5f, -208f, 12.6f, "SUBIDA DOS BOXES")
+        )
+    )
 }

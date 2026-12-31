@@ -127,22 +127,26 @@ internal object TrackDefinitionsA {
             cp(-305f, 6f, -242f, 11.8f, "RETA OPOSTA"),
             // Massive back straight heading east-southeast
             cp(-165f, 5f, -278f, 12.0f, "RETA OPOSTA"),
-            cp(-15f, 4f, -310f, 12.0f, "RETA OPOSTA"),
-            cp(135f, 5f, -328f, 12.0f, "ZONA DE FRENAGEM T12"),
-            // Stadium complex (T12–T15)
-            cp(248f, 7f, -305f, 11.4f, "STADIUM T12-T15"),
-            cp(252f, 8f, -225f, 11.0f, "STADIUM T12-T15"),
-            cp(185f, 8f, -205f, 10.8f, "STADIUM T12-T15"),
-            cp(168f, 7f, -262f, 10.8f, "STADIUM T12-T15"),
-            cp(108f, 6f, -252f, 10.8f, "STADIUM T12-T15"),
+            cp(-15f, 4f, -318f, 12.0f, "RETA OPOSTA"),
+            cp(135f, 5f, -342f, 12.0f, "ZONA DE FRENAGEM T12"),
+            // Stadium complex (T12–T15) cleanly spaced from final turn
+            cp(258f, 7f, -318f, 11.4f, "STADIUM T12-T15"),
+            cp(286f, 8f, -238f, 11.0f, "STADIUM T12-T15"),
+            cp(236f, 8f, -184f, 10.8f, "STADIUM T12-T15"),
+            cp(176f, 7f, -228f, 10.8f, "STADIUM T12-T15"),
+            cp(126f, 6f, -192f, 10.8f, "STADIUM T12-T15"),
             // Sweeping triple-apex Turn 16-18
-            cp(95f, 5f, -172f, 11.2f, "CURVA 16-18"),
-            cp(155f, 4f, -122f, 11.4f, "CURVA 16-18"),
-            cp(165f, 3f, -55f, 11.4f, "CURVA 19"),
-            cp(105f, 3f, -22f, 11.4f, "CURVA 19"),
-            // Final Turn 20 onto main straight
-            cp(68f, 3f, -88f, 11.6f, "CURVA 20"),
-            cp(32f, 3f, -148f, 12.0f, "RETA DOS BOXES")
+            cp(132f, 5f, -118f, 11.2f, "CURVA 16-18"),
+            cp(196f, 4f, -72f, 11.4f, "CURVA 16-18"),
+            cp(218f, 3f, 2f, 11.4f, "CURVA 19"),
+            cp(174f, 3f, 52f, 11.4f, "CURVA 19"),
+            // Wide sweeping Final Turn 20 cleanly clearing Stadium and main grandstands
+            cp(116f, 3f, 22f, 11.6f, "CURVA 20"),
+            cp(92f, 3.5f, -68f, 12.0f, "CURVA 20"),
+            cp(94f, 4f, -175f, 12.2f, "CURVA 20"),
+            cp(68f, 4f, -248f, 12.2f, "CURVA 20"),
+            cp(24f, 4f, -256f, 12.2f, "RETA DOS BOXES"),
+            cp(2f, 4f, -218f, 12.2f, "RETA DOS BOXES")
         )
     )
 
@@ -193,27 +197,23 @@ internal object TrackDefinitionsA {
             cp(42f, 5f, 265f, 11.4f, "ELF T1-T2"),
             cp(105f, 6f, 285f, 11.4f, "CURVA RENAULT T3"),
             cp(175f, 8f, 255f, 11.6f, "CURVA RENAULT T3"),
-            cp(205f, 9f, 185f, 11.6f, "CURVA RENAULT T3"),
+            cp(208f, 9f, 188f, 11.6f, "CURVA RENAULT T3"),
             // Repsol T4 sweeping right downhill
-            cp(195f, 8f, 115f, 11.4f, "REPSOL T4"),
-            cp(145f, 6f, 85f, 11.2f, "SEAT T5"),
-            // Seat hairpin left
-            cp(85f, 4f, 112f, 11.0f, "SEAT T5"),
-            cp(52f, 3f, 62f, 11.0f, "WURTH T7-T8"),
-            cp(85f, 5f, -5f, 11.0f, "WURTH T7-T8"),
+            cp(202f, 8f, 122f, 11.4f, "REPSOL T4"),
+            cp(158f, 6f, 84f, 11.2f, "SEAT T5"),
+            // Seat hairpin left (widened cleanly)
+            cp(102f, 4f, 112f, 11.2f, "SEAT T5"),
+            cp(62f, 3f, 66f, 11.2f, "WURTH T7-T8"),
+            cp(88f, 5f, -5f, 11.2f, "WURTH T7-T8"),
             // Campsa (fast uphill sweeping right T9)
             cp(155f, 9f, -35f, 11.6f, "CAMPSA T9"),
             cp(215f, 12f, -95f, 11.8f, "CAMPSA T9"),
-            cp(208f, 10f, -182f, 11.8f, "RETA TRASEIRA"),
-            cp(152f, 7f, -255f, 11.6f, "LA CAIXA T10"),
-            // La Caixa hairpin
-            cp(88f, 5f, -268f, 11.2f, "LA CAIXA T10"),
-            cp(72f, 4f, -210f, 11.0f, "ESTÁDIO T11-T13"),
-            cp(115f, 4f, -162f, 11.0f, "ESTÁDIO T11-T13"),
-            cp(92f, 3f, -118f, 11.0f, "ESTÁDIO T11-T13"),
-            // Fast final sweepers T14 back to main straight
-            cp(32f, 3f, -172f, 11.6f, "CURVA FINAL T14"),
-            cp(2f, 3f, -215f, 11.8f, "RETA DOS BOXES")
+            cp(218f, 10f, -185f, 11.8f, "RETA TRASEIRA"),
+            cp(172f, 7f, -272f, 11.6f, "LA CAIXA T10"),
+            // Clean flowing Stadium sweep into fast Final Turn 14
+            cp(96f, 5f, -304f, 11.6f, "ESTÁDIO T11-T13"),
+            cp(24f, 3.5f, -274f, 11.8f, "CURVA FINAL T14"),
+            cp(2f, 3f, -218f, 12.2f, "RETA DOS BOXES")
         )
     )
 
@@ -272,8 +272,8 @@ internal object TrackDefinitionsA {
             cp(175f, 4f, -138f, 12.0f, "HAIRPIN T9"),
             cp(132f, 4f, -68f, 11.8f, "CURVA 10-11"),
             cp(148f, 5f, 22f, 11.8f, "CURVA 12"),
-            cp(105f, 5f, 92f, 12.0f, "CURVA 13"),
-            cp(48f, 4f, 128f, 12.8f, "CURVA 14"),
+            cp(118f, 5f, 108f, 12.2f, "CURVA 13"),
+            cp(64f, 4f, 138f, 12.8f, "CURVA 14"),
             // Parallel Back Straight heading South (-Z) at X = +42 (84m away from Main Straight at X = -42!)
             cp(42f, 3f, 28f, 13.0f, "RETA TRASEIRA"),
             cp(42f, 3f, -95f, 13.0f, "RETA TRASEIRA"),
@@ -327,22 +327,22 @@ internal object TrackDefinitionsA {
             cp(0f, 3f, -155f, 13.0f, "RETA DOS BOXES"),
             cp(0f, 3f, -35f, 13.0f, "LARGADA / CHEGADA"),
             cp(0f, 4f, 110f, 13.0f, "RETA DOS BOXES"),
-            // Iconic tightening Snail Spiral (T1-T2-T3)
+            // Iconic sweeping Snail Spiral (T1-T2-T3) -> wide smooth exit into T4-T6
             cp(12f, 5f, 215f, 12.6f, "ESPIRAL T1-T3"),
             cp(72f, 6f, 265f, 12.2f, "ESPIRAL T1-T3"),
-            cp(145f, 5f, 245f, 12.0f, "ESPIRAL T1-T3"),
-            cp(168f, 4f, 185f, 11.8f, "ESPIRAL T1-T3"),
-            cp(122f, 3f, 145f, 11.6f, "ESPIRAL T1-T3"),
-            cp(78f, 3f, 175f, 11.6f, "CURVA 4"),
-            // Fast swoop out of snail
-            cp(95f, 4f, 115f, 11.8f, "CURVA 5"),
-            cp(155f, 5f, 75f, 11.8f, "HAIRPIN T6"),
-            cp(225f, 6f, 112f, 11.6f, "HAIRPIN T6"),
-            cp(252f, 5f, 42f, 11.8f, "ESSES T7-T8"),
-            cp(212f, 6f, -38f, 12.0f, "ESSES T7-T8"),
-            cp(265f, 7f, -118f, 12.0f, "CURVA 9-10"),
+            cp(148f, 5f, 248f, 12.0f, "ESPIRAL T1-T3"),
+            cp(176f, 4f, 185f, 12.0f, "ESPIRAL T1-T3"),
+            cp(152f, 3.5f, 128f, 12.0f, "CURVA 4"),
+            cp(128f, 3.5f, 82f, 12.0f, "CURVA 5"),
+            // Flowing transition out to wide Hairpin T6
+            cp(168f, 4.5f, 42f, 12.0f, "CURVA 5"),
+            cp(218f, 5.5f, 58f, 12.0f, "HAIRPIN T6"),
+            cp(258f, 6f, 26f, 12.0f, "HAIRPIN T6"),
+            cp(254f, 5f, -32f, 12.0f, "ESSES T7-T8"),
+            cp(224f, 6f, -78f, 12.0f, "ESSES T7-T8"),
+            cp(265f, 7f, -136f, 12.0f, "CURVA 9-10"),
             // Sweeping Turn 11-13 banked onto giant back straight
-            cp(248f, 6f, -215f, 12.2f, "CURVA 11-12"),
+            cp(248f, 6f, -218f, 12.2f, "CURVA 11-12"),
             cp(185f, 4f, -268f, 12.4f, "CURVA 13"),
             // Enormous Shanghai back straight heading West
             cp(75f, 3f, -285f, 12.8f, "RETÃO XANGAI"),

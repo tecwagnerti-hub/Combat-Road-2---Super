@@ -2,6 +2,7 @@ package com.example.showroom.engine.race
 
 import com.example.showroom.engine.math.Vec3
 import com.example.showroom.engine.model.AiDifficulty
+import com.example.showroom.engine.model.TrackBiome
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -99,10 +100,10 @@ class RaceAiController(
             if (s.isLoop) {
                 idealLane[i] = 0f
             } else {
-                val usable = (s.halfWidth - 4.4f).coerceAtLeast(3.8f)
+                val usable = (s.halfWidth - 5.2f).coerceAtLeast(3.2f)
                 val k = kappa[i]
                 val bendStrength = (abs(k) / 0.011f).coerceIn(0f, 1f)
-                idealLane[i] = -sign(k) * usable * 0.58f * bendStrength
+                idealLane[i] = -sign(k) * usable * 0.42f * bendStrength
             }
             baseProfileCurv[i] = maxOf(abs(kappa[i]), abs(rawK[i]) * 0.85f)
         }
@@ -114,7 +115,7 @@ class RaceAiController(
                 tmp[i] = p * 0.25f + c * 0.5f + n * 0.25f
             }
             for (i in 0 until count) {
-                val usable = (samples[i].halfWidth - 4.4f).coerceAtLeast(3.8f)
+                val usable = (samples[i].halfWidth - 5.2f).coerceAtLeast(3.2f)
                 idealLane[i] = tmp[i].coerceIn(-usable, usable)
             }
         }
@@ -134,11 +135,11 @@ class RaceAiController(
         var bestAllowed = maxStraightSpeed
         var distAccum = 0f
         var idx = startIdx
-        val maxHorizon = 240f
+        val maxHorizon = 320f
         val effectiveBrake = aBrake * (1f + diveBombBonus * 0.22f)
 
         var step = 0
-        while (distAccum < maxHorizon && step < 48) {
+        while (distAccum < maxHorizon && step < 68) {
             val s = track.samples[idx]
             val k = baseProfileCurv[idx]
             val cornerSpeed = if (s.isLoop) {
@@ -146,7 +147,7 @@ class RaceAiController(
             } else if (k < 0.0012f) {
                 maxStraightSpeed
             } else {
-                sqrt(aLatMax / k).coerceIn(19f, maxStraightSpeed)
+                sqrt((aLatMax * 0.86f) / k).coerceIn(16f, maxStraightSpeed)
             }
             val reachable = sqrt(cornerSpeed * cornerSpeed + 2f * effectiveBrake * distAccum)
             if (reachable < bestAllowed) bestAllowed = reachable
@@ -256,7 +257,7 @@ class RaceAiController(
 
             val idx = proj.sampleIndex
             val speedNow = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
-            val usableHalfW = (ms.halfWidth - 3.9f).coerceAtLeast(3.4f)
+            val usableHalfW = (ms.halfWidth - 4.8f).coerceAtLeast(3.0f)
             val myTotalProg = (rival.lap - 1) + rival.progress
 
             // Check Silverstone Nitro Boost Pads!
@@ -481,15 +482,16 @@ class RaceAiController(
                 val targetLat = rival.plannedLane.coerceIn(-maxLoopLat, maxLoopLat)
                 val latDiff = targetLat - rival.lateralOffset
                 val newLat = (rival.lateralOffset + latDiff * (1f - exp(-dt * 5.0).toFloat())).coerceIn(-maxLoopLat, maxLoopLat)
-                val loopMax = (maxOf(carTopSpeedMs * 1.24f, 92f) * (0.94f + (personalSkill - 0.94f) * 0.9f))
-                    .let { min(it, trafficSpeedCap.coerceAtLeast(66f)) }
-                val loopSpeed = (speedNow + (carAccelMs2 * 1.55f) * dt).coerceIn(66f, maxOf(loopMax, 70f))
+                val loopMax = (maxOf(carTopSpeedMs * 1.24f, 90f) * (0.94f + (personalSkill - 0.94f) * 0.9f))
+                    .let { min(it, trafficSpeedCap.coerceAtLeast(52f)) }
+                val loopMinFloor = maxOf(46f, min(speedNow, 62f))
+                val loopSpeed = (speedNow + (carAccelMs2 * 1.45f) * dt).coerceIn(loopMinFloor, maxOf(loopMax, 66f))
                 val ds = loopSpeed * dt
                 val nextProg = (rival.progress + ds * invTrackLen) % 1f
                 if (rival.progress > 0.85f && nextProg < 0.15f) rival.lap += 1
                 rival.progress = nextProg
                 rival.lateralOffset = newLat
-                rival.hintSampleIdx = ((nextProg * count).toInt()) % count
+                rival.hintSampleIdx = track.sampleIndexForProgress(nextProg)
                 track.sampleInto(nextProg, lookSample)
                 rival.position = Vec3(
                     lookSample.posX + lookSample.rightX * newLat,
@@ -521,9 +523,9 @@ class RaceAiController(
 
             val lookAheadM = (17f + speedNow * 0.42f).coerceIn(17f, 46f)
             val lookProg = (proj.progress + lookAheadM * invTrackLen) % 1f
-            val lookIdx = ((lookProg * count).toInt()) % count
+            val lookIdx = track.sampleIndexForProgress(lookProg)
             track.sampleInto(lookProg, lookSample)
-            val aimLane = rival.plannedLane.coerceIn(-(lookSample.halfWidth - 3.2f), lookSample.halfWidth - 3.2f)
+            val aimLane = rival.plannedLane.coerceIn(-(lookSample.halfWidth - 4.6f), lookSample.halfWidth - 4.6f)
             val aimX = lookSample.posX + lookSample.rightX * aimLane
             val aimZ = lookSample.posZ + lookSample.rightZ * aimLane
 
@@ -620,9 +622,9 @@ class RaceAiController(
             if (isRaceStarted && fwdSpeed < 6.0f) fwdSpeed += 12.0f * dt
             fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed, 25f))
 
-            // Controlled hairpin drift styling for aggressive/Japanese/Australian/PRO pilots!
-            val inHairpinDrift = abs(kBlend) > 0.0085f && speedNow > 24f &&
-                (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL || driftStyle > 0.62f)
+            // Controlled hairpin braking & drift for tight bends (Shanghai, Catalunya, Monaco)
+            val inHairpinDrift = abs(kBlend) > 0.0068f && speedNow > 20f &&
+                (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL || driftStyle > 0.48f)
             val latGrip = when {
                 rival.oilSlipTimer > 0f -> 1.8f
                 rival.wobbleTimer > 0f -> 4.0f
@@ -648,11 +650,12 @@ class RaceAiController(
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
 
-            // Strict barrier containment so AI cars never drift off track edges!
+            // Strict barrier containment aligned with visual guardrails (including Monaco & bridges!)
+            val railOffset = if (ms.isBridge || track.theme.biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
             val maxAllowedLat = if (rival.airY > 0.4f || rival.wobbleTimer > 0.4f) {
-                ms.halfWidth + 1.2f
+                ms.halfWidth + railOffset - 1.15f
             } else {
-                ms.halfWidth - 2.25f
+                (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
             }
             val nextLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
             if (abs(nextLat) > maxAllowedLat) {

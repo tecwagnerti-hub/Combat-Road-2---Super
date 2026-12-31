@@ -457,6 +457,18 @@ val SHOWROOM_TRACKS: List<RaceTrack> = listOf(
         signatureFeature = "Subida Curva 1 & Esses"
     ),
     RaceTrack(
+        id = "interlagos",
+        name = "Interlagos GP",
+        country = "SÃO PAULO • BRA",
+        lengthKm = 4.31f,
+        turns = 15,
+        laps = 3,
+        difficulty = "MÉDIO",
+        timeOfDay = "Tarde Paulista",
+        weatherLabel = "Sol dourado",
+        signatureFeature = "S do Senna & Subida dos Boxes"
+    ),
+    RaceTrack(
         id = "catalunya",
         name = "Catalunha GP",
         country = "BARCELONA • ESP",

@@ -9,6 +9,7 @@ object TrackCatalog {
 
     private val allDefinitions: List<TrackDefinition> = listOf(
         TrackDefinitionsA.AUSTIN,
+        TrackDefinitionsB.INTERLAGOS,
         TrackDefinitionsA.CATALUNYA,
         TrackDefinitionsA.SEPANG,
         TrackDefinitionsA.SHANGHAI,

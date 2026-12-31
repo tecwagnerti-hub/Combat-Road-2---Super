@@ -92,6 +92,21 @@ internal object TrackPropsBuilder {
                 // Urban tracks use buildings/skyscrapers instead of forest trees
                 return
             }
+            TrackBiome.INTERLAGOS_SP -> {
+                // Brazilian lush Atlantic forest oaks & occasional palms around São Paulo hills
+                val isPalm = seed % 5 == 0
+                if (isPalm) {
+                    val palmLeaf = if (seed % 2 == 0) Color4.fromHex(0x216E39) else Color4.fromHex(0x2E8540)
+                    mb.addLatheY(base, listOf(0.40f * scale to 0f, 0.24f * scale to 6.0f * scale, 0.16f * scale to 9.5f * scale), 5, Color4.fromHex(0x6E563B), matte)
+                    mb.addLatheY(base + Vec3(0f, 8.6f * scale, 0f), listOf(4.2f * scale to -0.5f * scale, 2.8f * scale to 1.3f * scale, 0.2f to 2.2f * scale), 7, palmLeaf, matte, capTop = true)
+                } else {
+                    val leafDark = Color4.fromHex(0x1E5629)
+                    val leafLight = Color4.fromHex(0x2E7837)
+                    mb.addLatheY(base, listOf(0.46f * scale to 0f, 0.28f * scale to 5.4f * scale), 5, trunk, matte)
+                    mb.addLatheY(base + Vec3(0f, 4.4f * scale, 0f), listOf(4.0f * scale to 0f, 2.4f * scale to 2.2f * scale, 0.1f to 3.8f * scale), 7, leafDark, matte, capTop = true)
+                    mb.addLatheY(base + Vec3(0f, 6.8f * scale, 0f), listOf(2.8f * scale to 0f, 1.5f * scale to 1.8f * scale, 0.1f to 3.0f * scale), 7, leafLight, matte, capTop = true)
+                }
+            }
             else -> {
                 // Monza royal park tall oaks / Shanghai greenway
                 val leafDark = Color4.fromHex(0x1E4B28)
@@ -151,10 +166,12 @@ internal object TrackPropsBuilder {
         val width = 10f + (seed % 3) * 3.0f
         val depth = 11f + ((seed / 2) % 3) * 2.8f
         val height = 15f + (seed % 4) * 8.5f
+        val skirt = (base.y - (VALLEY_Y - 2f)).coerceAtLeast(6f)
+        val totalH = height + skirt
         val palette = listOf(0xE8D3BAL, 0xDFBFA3L, 0xE2C9B0L, 0xF0DFCEL, 0xD1C5B4L)
         val wallCol = Color4.fromHex(palette[seed % palette.size])
         val roofCol = Color4.fromHex(0xA8583B)
-        mbProps.addChamferedPrism(base + Vec3(0f, height * 0.5f, 0f), width * 0.5f, height * 0.5f, depth * 0.5f, 0.18f, wallCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
+        mbProps.addChamferedPrism(base + Vec3(0f, (height - skirt) * 0.5f, 0f), width * 0.5f, totalH * 0.5f, depth * 0.5f, 0.18f, wallCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
         mbProps.addChamferedPrism(base + Vec3(0f, height + 0.45f, 0f), width * 0.51f, 0.40f, depth * 0.51f, 0.08f, roofCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
     }
 
@@ -236,10 +253,10 @@ internal object TrackPropsBuilder {
 
         // Only wrap a hillside cap when NO bridge passes overhead
         if (!nearBridgeOverpass) {
-            val outerTopL0 = s0.position - s0.right * (hw0 + 16f) + Vec3(0f, -1f, 0f)
-            val outerTopL1 = s1.position - s1.right * (hw1 + 16f) + Vec3(0f, -1f, 0f)
-            val outerTopR0 = s0.position + s0.right * (hw0 + 16f) + Vec3(0f, -1f, 0f)
-            val outerTopR1 = s1.position + s1.right * (hw1 + 16f) + Vec3(0f, -1f, 0f)
+            val outerTopL0 = s0.position - s0.right * (hw0 + 16f) + Vec3(0f, -3f, 0f)
+            val outerTopL1 = s1.position - s1.right * (hw1 + 16f) + Vec3(0f, -3f, 0f)
+            val outerTopR0 = s0.position + s0.right * (hw0 + 16f) + Vec3(0f, -3f, 0f)
+            val outerTopR1 = s1.position + s1.right * (hw1 + 16f) + Vec3(0f, -3f, 0f)
             val ridgeL0 = s0.position - s0.right * (hw0 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
             val ridgeL1 = s1.position - s1.right * (hw1 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
             val ridgeR0 = s0.position + s0.right * (hw0 * 0.45f) + Vec3(0f, roofH + 2.8f, 0f)
@@ -247,6 +264,27 @@ internal object TrackPropsBuilder {
             mbProps.addDoubleSidedQuad(outerTopL0, outerTopL1, ridgeL1, ridgeL0, mountainShell, mat)
             mbProps.addDoubleSidedQuad(ridgeL0, ridgeL1, ridgeR1, ridgeR0, mountainShell, mat)
             mbProps.addDoubleSidedQuad(ridgeR0, ridgeR1, outerTopR1, outerTopR0, mountainShell, mat)
+
+            // Seal tunnel entry/exit portal end-caps so mountain shells never appear hollow!
+            if (track != null) {
+                val nSamples = track.samples.size
+                val prevIsTunnel = track.samples[(i - 1 + nSamples) % nSamples].isTunnel
+                val nextIsTunnel = track.samples[(i + 1) % nSamples].isTunnel
+                if (!prevIsTunnel) {
+                    mbProps.addDoubleSidedQuad(outerTopL0, lB0, lW0, ridgeL0, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(lW0, lS0, cT0, ridgeL0, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(ridgeL0, cT0, rS0, ridgeR0, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(ridgeR0, rS0, rW0, outerTopR0, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(rW0, rB0, outerTopR0, outerTopR0, wallCol, mat)
+                }
+                if (!nextIsTunnel) {
+                    mbProps.addDoubleSidedQuad(outerTopL1, lB1, lW1, ridgeL1, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(lW1, lS1, cT1, ridgeL1, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(ridgeL1, cT1, rS1, ridgeR1, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(ridgeR1, rS1, rW1, outerTopR1, wallCol, mat)
+                    mbProps.addDoubleSidedQuad(rW1, rB1, outerTopR1, outerTopR1, wallCol, mat)
+                }
+            }
         }
 
         // Continuous warm amber ceiling light strips (matching Suzuka & Monaco references!)
@@ -427,30 +465,38 @@ internal object TrackPropsBuilder {
         val n = samples.size
         when (track.theme.biome) {
             TrackBiome.TEXAS_HILLS -> {
-                // Iconic Austin red-and-white spiral Observation Tower!
+                // Iconic Austin red-and-white spiral Observation Tower — grounded & clear of track!
                 val idx = (n * 0.72f).toInt()
                 if (idx in chunkStart until chunkEnd) {
                     val s = samples[idx]
-                    val pos = s.position - s.right * (s.halfWidth + 46f)
-                    val red = Color4.fromHex(0xC8242C)
-                    val white = Color4.fromHex(0xF1F5F9)
-                    mbProps.addLatheY(pos, listOf(5.8f to 0f, 3.2f to 42f, 6.2f to 58f, 6.2f to 62f, 1.0f to 68f), 10, white, VertexMaterial.STEEL_STRUCT, capTop = true)
-                    mbProps.addLatheY(pos + Vec3(0f, 18f, 0f), listOf(4.8f to 0f, 5.2f to 2.0f, 2.2f to 46f), 8, red, VertexMaterial.PAINT_TOOL)
-                    mbEmissives.addChamferedPrism(pos + Vec3(0f, 61.5f, 0f), 6.5f, 0.8f, 6.5f, 0.1f, Color4.fromHex(0xFFB703), VertexMaterial.EMISSIVE_STRONG)
+                    val pos = s.position - s.right * (s.halfWidth + 52f)
+                    if (isClearOfTrack(track, pos, 18f)) {
+                        val groundBaseY = minOf(pos.y, VALLEY_Y) - 4.0f
+                        val shaftBot = Vec3(pos.x, groundBaseY, pos.z)
+                        val shaftH = (pos.y - groundBaseY) + 42f
+                        val red = Color4.fromHex(0xC8242C)
+                        val white = Color4.fromHex(0xF1F5F9)
+                        mbProps.addLatheY(shaftBot, listOf(6.2f to 0f, 3.2f to shaftH, 6.2f to shaftH + 16f, 6.2f to shaftH + 20f, 1.0f to shaftH + 26f), 10, white, VertexMaterial.STEEL_STRUCT, capTop = true)
+                        mbProps.addLatheY(pos + Vec3(0f, 18f, 0f), listOf(4.8f to 0f, 5.2f to 2.0f, 2.2f to 46f), 8, red, VertexMaterial.PAINT_TOOL)
+                        mbEmissives.addChamferedPrism(pos + Vec3(0f, 61.5f, 0f), 6.5f, 0.8f, 6.5f, 0.1f, Color4.fromHex(0xFFB703), VertexMaterial.EMISSIVE_STRONG)
+                    }
                 }
             }
             TrackBiome.SUZUKA_JAPAN -> {
-                // Iconic illuminated Suzuka Ferris Wheel!
+                // Iconic illuminated Suzuka Ferris Wheel — legs grounded below VALLEY_Y!
                 val idx = (n * 0.12f).toInt()
                 if (idx in chunkStart until chunkEnd) {
                     val s = samples[idx]
                     val yaw = atan2(s.forward.x, s.forward.z)
                     val base = s.position + s.right * (s.halfWidth + 68f)
+                    val groundBaseY = minOf(base.y, VALLEY_Y) - 4.0f
                     val hub = base + Vec3(0f, 44f, 0f)
                     val steel = Color4.fromHex(0xCBD5E1)
                     val r = 34f
-                    mbProps.addStrut(base - s.right * 14f, hub, 1.4f, 6, steel, VertexMaterial.STEEL_STRUCT)
-                    mbProps.addStrut(base + s.right * 14f, hub, 1.4f, 6, steel, VertexMaterial.STEEL_STRUCT)
+                    val lFoot = Vec3(base.x - s.right.x * 16f, groundBaseY, base.z - s.right.z * 16f)
+                    val rFoot = Vec3(base.x + s.right.x * 16f, groundBaseY, base.z + s.right.z * 16f)
+                    mbProps.addStrut(lFoot, hub, 1.4f, 6, steel, VertexMaterial.STEEL_STRUCT)
+                    mbProps.addStrut(rFoot, hub, 1.4f, 6, steel, VertexMaterial.STEEL_STRUCT)
                     val segs = 18
                     for (k in 0 until segs) {
                         val a0 = (k.toFloat() / segs) * 2f * PI.toFloat()
@@ -464,14 +510,26 @@ internal object TrackPropsBuilder {
                 }
             }
             TrackBiome.TROPICAL_JUNGLE -> {
-                // Iconic cantilevered curved white grandstand wings along main straight!
+                // Iconic cantilevered curved white grandstand wings — SOLIDLY supported by concrete podium & steel piers!
                 val startIdx = samples.indexOfFirst { it.sectorName == "LARGADA / CHEGADA" }.coerceAtLeast(15)
                 if (startIdx in chunkStart until chunkEnd) {
                     val s = samples[startIdx]
                     val yaw = atan2(s.forward.x, s.forward.z)
-                    val base = s.position - s.right * (s.halfWidth + 28f)
+                    val base = s.position - s.right * (s.halfWidth + 32f)
+                    val footY = minOf(base.y, VALLEY_Y) - 6.0f
+                    val podiumH = (base.y + 4.5f - footY).coerceAtLeast(10f)
+                    val steelDark = Color4.fromHex(0x334155)
+                    val deckDark = Color4.fromHex(0x2E3B46)
+                    // Grounded concrete podium base
+                    mbProps.addChamferedPrism(Vec3(base.x, footY + podiumH * 0.5f, base.z), 9.5f, podiumH * 0.5f, 36f, 0.3f, deckDark, VertexMaterial.CONCRETE_MATTE, rotY = yaw)
+                    // Heavy steel columns connecting podium up to the cantilevered white wing roof
+                    for (zOff in listOf(-30f, -15f, 0f, 15f, 30f)) {
+                        val colBot = Vec3(0f, 0f, zOff).rotateY(yaw) + Vec3(base.x, base.y + 2f, base.z)
+                        val colTop = Vec3(-2.5f, 15.8f, zOff).rotateY(yaw) + Vec3(base.x, base.y, base.z)
+                        mbProps.addIBeam(colBot, colTop, 0.95f, 0.95f, 0.16f, 0.18f, steelDark, VertexMaterial.STEEL_STRUCT)
+                    }
                     mbProps.addChamferedPrism(base + Vec3(0f, 16f, 0f), 11f, 0.55f, 38f, 0.2f, Color4.fromHex(0xE8EEF2), VertexMaterial.PAINT_TOOL, rotZ = 0.22f, rotY = yaw)
-                    mbEmissives.addChamferedPrism(base + Vec3(10.2f, 18.2f, 0f), 0.35f, 0.45f, 38f, 0.05f, Color4.fromHex(0x10B981), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                    mbEmissives.addChamferedPrism(Vec3(10.2f, 18.2f, 0f).rotateY(yaw) + base, 0.35f, 0.45f, 38f, 0.05f, Color4.fromHex(0x10B981), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
                 }
             }
             else -> Unit

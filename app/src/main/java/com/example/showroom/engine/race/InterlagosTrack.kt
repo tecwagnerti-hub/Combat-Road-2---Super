@@ -366,7 +366,7 @@ class InterlagosTrack(val trackId: String = "austin") {
             var idx = 0
             while (d < totalLength - 60f) {
                 val prog = (d / totalLength).coerceIn(0f, 0.999f)
-                val sIdx = ((prog * count).toInt()).coerceIn(0, count - 1)
+                val sIdx = sampleIndexForDistance(d)
                 val s = builtSamples[sIdx]
                 if (s.isLoop) {
                     // Giant center boost strips throughout the 360° loop so players fly upside-down!
@@ -424,12 +424,44 @@ class InterlagosTrack(val trackId: String = "austin") {
             (1f - ((pos.z - minZ + padZ) / maxSpan))
     }
 
-    fun sampleAtProgress(progress: Float): TrackSample {
+    private fun sampleIndexForDistance(dist: Float): Int {
+        val count = samples.size
+        var lo = 0
+        var hi = count - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (samples[mid].distance <= dist) lo = mid else hi = mid - 1
+        }
+        return lo
+    }
+
+    fun sampleIndexForProgress(progress: Float): Int {
         val wrapped = ((progress % 1f) + 1f) % 1f
-        val fIdx = wrapped * samples.size
-        val i0 = fIdx.toInt() % samples.size
-        val i1 = (i0 + 1) % samples.size
-        val t = fIdx - fIdx.toInt()
+        return sampleIndexForDistance(wrapped * totalLength)
+    }
+
+    private fun interpolateProgressBracket(progress: Float, outIdxAndT: FloatArray): Int {
+        val count = samples.size
+        val wrapped = ((progress % 1f) + 1f) % 1f
+        val targetDist = wrapped * totalLength
+        val i0 = sampleIndexForDistance(targetDist)
+        val i1 = (i0 + 1) % count
+        val d0 = samples[i0].distance
+        val d1 = if (i0 < count - 1) samples[i1].distance else totalLength
+        val span = (d1 - d0).coerceAtLeast(1e-4f)
+        outIdxAndT[0] = ((targetDist - d0) / span).coerceIn(0f, 1f)
+        return i0
+    }
+
+    fun sampleAtProgress(progress: Float): TrackSample {
+        val count = samples.size
+        val wrapped = ((progress % 1f) + 1f) % 1f
+        val targetDist = wrapped * totalLength
+        val i0 = sampleIndexForDistance(targetDist)
+        val i1 = (i0 + 1) % count
+        val d0 = samples[i0].distance
+        val d1 = if (i0 < count - 1) samples[i1].distance else totalLength
+        val t = ((targetDist - d0) / (d1 - d0).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
         return interpolateSamples(samples[i0], samples[i1], t)
     }
 
@@ -510,10 +542,12 @@ class InterlagosTrack(val trackId: String = "austin") {
     fun sampleInto(progress: Float, out: MutableTrackSample) {
         val count = samples.size
         val wrapped = ((progress % 1f) + 1f) % 1f
-        val fIdx = wrapped * count
-        val i0 = fIdx.toInt() % count
+        val targetDist = wrapped * totalLength
+        val i0 = sampleIndexForDistance(targetDist)
         val i1 = (i0 + 1) % count
-        val t = fIdx - fIdx.toInt()
+        val d0 = samples[i0].distance
+        val d1 = if (i0 < count - 1) samples[i1].distance else totalLength
+        val t = ((targetDist - d0) / (d1 - d0).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
         interpolateInto(samples[i0], samples[i1], t, out)
     }
 

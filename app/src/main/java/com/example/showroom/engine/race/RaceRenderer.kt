@@ -267,8 +267,8 @@ class RaceRenderer(
 
     private fun chunkIndexForProgress(progress: Float): Int {
         val n = TrackMeshGenerator.NUM_CHUNKS
-        val wrapped = ((progress % 1f) + 1f) % 1f
-        return (wrapped * n).toInt().coerceIn(0, n - 1)
+        val sIdx = track.sampleIndexForProgress(progress)
+        return ((sIdx * n) / track.samples.size.coerceAtLeast(1)).coerceIn(0, n - 1)
     }
 
     private fun prepareChunkOffThread(idx: Int): PreparedTrackChunk {

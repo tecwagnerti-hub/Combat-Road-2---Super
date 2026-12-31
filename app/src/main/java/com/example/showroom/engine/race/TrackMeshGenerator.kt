@@ -374,6 +374,48 @@ object TrackMeshGenerator {
                 mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
                 mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestCol, grassMat)
                 mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
+
+                // Seal embankment end-caps whenever terrain transitions into/out of a bridge or tunnel (fixes Suzuka hollow mountain!)
+                val sPrev = samples[(i - 1 + n) % n]
+                val sNext2 = samples[(i + 2) % n]
+                val startCap = sPrev.isBridge || sPrev.isTunnel || sPrev.isLoop
+                val endCap = sNext2.isBridge || sNext2.isTunnel || sNext2.isLoop
+                if (startCap) {
+                    val baseY = minOf(s0.position.y, VALLEY_Y) - 4.0f
+                    val lbAp = Vec3(apL0.x, baseY, apL0.z)
+                    val lbMid = Vec3(lMid0.x, baseY, lMid0.z)
+                    val lbCrest = Vec3(lCrest0.x, baseY, lCrest0.z)
+                    val lbOut = Vec3(lOut0.x, baseY, lOut0.z)
+                    mbDetails.addDoubleSidedQuad(apL0, lMid0, lbMid, lbAp, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(lMid0, lCrest0, lbCrest, lbMid, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(lCrest0, lOut0, lbOut, lbCrest, grassDeep, grassMat)
+
+                    val rbAp = Vec3(apR0.x, baseY, apR0.z)
+                    val rbMid = Vec3(rMid0.x, baseY, rMid0.z)
+                    val rbCrest = Vec3(rCrest0.x, baseY, rCrest0.z)
+                    val rbOut = Vec3(rOut0.x, baseY, rOut0.z)
+                    mbDetails.addDoubleSidedQuad(apR0, rMid0, rbMid, rbAp, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(rMid0, rCrest0, rbCrest, rbMid, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(rCrest0, rOut0, rbOut, rbCrest, grassDeep, grassMat)
+                }
+                if (endCap) {
+                    val baseY = minOf(s1.position.y, VALLEY_Y) - 4.0f
+                    val lbAp = Vec3(apL1.x, baseY, apL1.z)
+                    val lbMid = Vec3(lMid1.x, baseY, lMid1.z)
+                    val lbCrest = Vec3(lCrest1.x, baseY, lCrest1.z)
+                    val lbOut = Vec3(lOut1.x, baseY, lOut1.z)
+                    mbDetails.addDoubleSidedQuad(apL1, lMid1, lbMid, lbAp, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(lMid1, lCrest1, lbCrest, lbMid, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(lCrest1, lOut1, lbOut, lbCrest, grassDeep, grassMat)
+
+                    val rbAp = Vec3(apR1.x, baseY, apR1.z)
+                    val rbMid = Vec3(rMid1.x, baseY, rMid1.z)
+                    val rbCrest = Vec3(rCrest1.x, baseY, rCrest1.z)
+                    val rbOut = Vec3(rOut1.x, baseY, rOut1.z)
+                    mbDetails.addDoubleSidedQuad(apR1, rMid1, rbMid, rbAp, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(rMid1, rCrest1, rbCrest, rbMid, cliffRock, grassMat)
+                    mbDetails.addDoubleSidedQuad(rCrest1, rOut1, rbOut, rbCrest, grassDeep, grassMat)
+                }
             }
 
             // Guardrail reflector tabs
@@ -430,17 +472,21 @@ object TrackMeshGenerator {
                         }
                     }
                 }
-            } else if (i % treeStep == 0 && !s0.isBridge && s0.sectorName != gridSector) {
-                val side = if ((i / treeStep) % 2 == 0) 1f else -1f
-                val dist = 12.2f + ((i * 7) % 10)
-                val treeBaseY = computeBankHeight(track, s0, side, dist, false, (dist - 6.2f) / 37.8f) - 0.8f
-                val treePos = Vec3(
-                    s0.position.x + r0.x * (side * (hw0 + dist)),
-                    maxOf(treeBaseY, s0.position.y - 0.8f),
-                    s0.position.z + r0.z * (side * (hw0 + dist))
-                )
-                if (isClearOfTrack(track, treePos, 9.0f)) {
-                    TrackPropsBuilder.buildBiomeTree(mbProps, treePos, biome, scale = 0.95f + ((i % 4) * 0.24f), seed = i)
+            } else if (i % treeStep == 0 && !s0.isBridge && !s0.isTunnel && s0.sectorName != gridSector) {
+                val pSamp = samples[(i - 2 + n) % n]
+                val nSamp = samples[(i + 2) % n]
+                if (!pSamp.isBridge && !nSamp.isBridge && !pSamp.isTunnel && !nSamp.isTunnel) {
+                    val side = if ((i / treeStep) % 2 == 0) 1f else -1f
+                    val dist = 12.6f + ((i * 7) % 10)
+                    val treeBaseY = computeBankHeight(track, s0, side, dist, false, (dist - 6.2f) / 37.8f) - 0.8f
+                    val treePos = Vec3(
+                        s0.position.x + r0.x * (side * (hw0 + dist)),
+                        maxOf(treeBaseY, s0.position.y - 0.8f),
+                        s0.position.z + r0.z * (side * (hw0 + dist))
+                    )
+                    if (isClearOfTrack(track, treePos, 10.5f)) {
+                        TrackPropsBuilder.buildBiomeTree(mbProps, treePos, biome, scale = 0.95f + ((i % 4) * 0.24f), seed = i)
+                    }
                 }
             }
         }
@@ -450,14 +496,16 @@ object TrackMeshGenerator {
             TrackBiomeStructures.buildStartGantry(mbProps, mbEmissives, samples[startFinishIdx], accentCol, biome)
         }
 
-        // Biome-distinct Main Grandstands & Pit Garages
+        // Biome-distinct Main Grandstands & Pit Garages (verified clear of neighboring corners!)
         for (gIdx in 0 until 4) {
             val sIdx = (startFinishIdx - 28 + gIdx * 18 + n) % n
             if (sIdx in startIdx until endIdx) {
                 val s = samples[sIdx]
                 val yaw = atan2(s.forward.x, s.forward.z)
-                val standPos = s.position - s.right * (s.halfWidth + 18.0f)
-                TrackBiomeStructures.buildGrandstand(mbProps, mbEmissives, standPos, yaw, accentCol, biome)
+                val standPos = s.position - s.right * (s.halfWidth + 19.0f) - Vec3(0f, 0.20f, 0f)
+                if (isClearOfTrackExceptRange(track, standPos, 11.0f, sIdx, 24)) {
+                    TrackBiomeStructures.buildGrandstand(mbProps, mbEmissives, standPos, yaw, accentCol, biome)
+                }
             }
         }
         for (pIdx in 0 until 3) {
@@ -465,14 +513,16 @@ object TrackMeshGenerator {
             if (sIdx in startIdx until endIdx) {
                 val s = samples[sIdx]
                 val yaw = atan2(s.forward.x, s.forward.z)
-                val pitPos = s.position + s.right * (s.halfWidth + 17.0f)
-                TrackBiomeStructures.buildPitGarageBuilding(mbProps, mbEmissives, pitPos, yaw, accentCol, biome)
+                val pitPos = s.position + s.right * (s.halfWidth + 18.0f) - Vec3(0f, 0.20f, 0f)
+                if (isClearOfTrackExceptRange(track, pitPos, 11.0f, sIdx, 24)) {
+                    TrackBiomeStructures.buildPitGarageBuilding(mbProps, mbEmissives, pitPos, yaw, accentCol, biome)
+                }
             }
         }
 
-        // Nitro Boost Pads belonging to this chunk!
+        // Nitro Boost Pads belonging to this chunk (arc-length accurate index!)
         for (pad in track.boostPads) {
-            val padIdx = (pad.progress * n).toInt().coerceIn(0, n - 1)
+            val padIdx = track.sampleIndexForProgress(pad.progress)
             if (padIdx in startIdx until endIdx) {
                 TrackPropsBuilder.buildBoostPadMesh(mbEmissives, track, pad)
             }
@@ -551,6 +601,27 @@ object TrackMeshGenerator {
     private fun isClearOfTrack(track: InterlagosTrack, pos: Vec3, minClearanceFromEdge: Float): Boolean {
         val samples = track.samples
         for (i in samples.indices step 6) {
+            val s = samples[i]
+            val dx = pos.x - s.position.x
+            val dz = pos.z - s.position.z
+            val req = s.halfWidth + minClearanceFromEdge
+            if (dx * dx + dz * dz < req * req) return false
+        }
+        return true
+    }
+
+    private fun isClearOfTrackExceptRange(
+        track: InterlagosTrack,
+        pos: Vec3,
+        minClearanceFromEdge: Float,
+        excludeCenterIdx: Int,
+        excludeWindow: Int
+    ): Boolean {
+        val samples = track.samples
+        val n = samples.size
+        for (i in samples.indices step 3) {
+            val idxDiff = abs(i - excludeCenterIdx).let { minOf(it, n - it) }
+            if (idxDiff <= excludeWindow) continue
             val s = samples[i]
             val dx = pos.x - s.position.x
             val dz = pos.z - s.position.z
