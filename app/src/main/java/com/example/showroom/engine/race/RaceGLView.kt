@@ -111,6 +111,7 @@ class RaceGLView(
     private var hudSteerLeft = false
     private var hudSteerRight = false
     private var hudBrakeHeld = false
+    private var hudHandbrakeHeld = false
     private var hudNitroHeld = false
     private var autoThrottleEnabled = true
     private var swipePointerId = -1
@@ -201,6 +202,12 @@ class RaceGLView(
     fun setHudBrakeHeld(held: Boolean) {
         activeSource = ActiveInputSource.TOUCH_AUTO
         hudBrakeHeld = held
+        pushInput()
+    }
+
+    fun setHudHandbrakeHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudHandbrakeHeld = held
         pushInput()
     }
 
@@ -597,7 +604,7 @@ class RaceGLView(
             if (gamepadL2Btn || keyBrake || hudBrakeHeld) 1f else 0f
         )
 
-        val handbrake = if (gamepadHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f
+        val handbrake = if (gamepadHandbrakeHeld || hudHandbrakeHeld || pressedKeys.contains(KeyEvent.KEYCODE_SPACE)) 1f else 0f
 
         val nitroHeld = gamepadNitroHeld || hudNitroHeld ||
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_LEFT) ||

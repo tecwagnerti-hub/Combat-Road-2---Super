@@ -235,6 +235,8 @@ fun RaceHudOverlay(
                 isCombatMode = hud.isCombatMode,
                 onSteerLeftChanged = onSteerLeftChanged,
                 onSteerRightChanged = onSteerRightChanged,
+                onBrakeChanged = onBrakeChanged,
+                onDriftChanged = onDriftChanged,
                 onCycleBagSlot = onCycleBagSlot,
                 onFirePowerUp = onFirePowerUp,
                 modifier = Modifier.fillMaxSize()
@@ -692,18 +694,6 @@ fun RaceHudOverlay(
                     letterSpacing = 0.8.sp
                 ),
                 color = if (hud.autoThrottle) SignalCyan else Color.White.copy(alpha = 0.82f)
-            )
-        }
-
-        // 5b. BOTTOM-CENTER: Ergonomic dual-action Brake / Drift touch button (1x hold = FREIO, 2x tap+hold = DRIFT)
-        if (!isPaused && hud.isRaceStarted && !hud.isFinished && !hud.isCrashing) {
-            CenterBrakeDriftButton(
-                onBrakeChanged = onBrakeChanged,
-                onDriftChanged = onDriftChanged,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .testTag("race_center_brake_drift_button")
             )
         }
 
@@ -1569,156 +1559,34 @@ private fun CircularNitroButton(
 }
 
 @Composable
-private fun CenterBrakeDriftButton(
-    onBrakeChanged: (Boolean) -> Unit,
-    onDriftChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val currentOnBrake by rememberUpdatedState(onBrakeChanged)
-    val currentOnDrift by rememberUpdatedState(onDriftChanged)
-    // 0 = idle, 1 = brake (single press & hold), 2 = drift (double tap & hold)
-    var activeMode by remember { mutableStateOf(0) }
-    var lastDownMs by remember { mutableStateOf(0L) }
-
-    val bgColor = when (activeMode) {
-        1 -> CrimsonAlert.copy(alpha = 0.42f)
-        2 -> SignalCyan.copy(alpha = 0.36f)
-        else -> Color(0x5210141B)
-    }
-    val borderColor = when (activeMode) {
-        1 -> RaceOrange.copy(alpha = 0.92f)
-        2 -> SignalCyan.copy(alpha = 0.95f)
-        else -> Color.White.copy(alpha = 0.28f)
-    }
-    val titleText = when (activeMode) {
-        1 -> "FREIO"
-        2 -> "DRIFT"
-        else -> "FREIO"
-    }
-    val titleColor = when (activeMode) {
-        1 -> Color.White
-        2 -> Color(0xFFE0FAFF)
-        else -> Color.White.copy(alpha = 0.86f)
-    }
-    val hintText = when (activeMode) {
-        1 -> "SEGURAR: FREANDO"
-        2 -> "DUPLO TOQUE: DRIFT"
-        else -> "1× FREIO  •  2× DRIFT"
-    }
-    val hintColor = when (activeMode) {
-        1 -> RaceAmber.copy(alpha = 0.95f)
-        2 -> SignalCyan.copy(alpha = 0.95f)
-        else -> Color.White.copy(alpha = 0.56f)
-    }
-
-    Box(
-        modifier = modifier
-            .size(width = 148.dp, height = 52.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
-            .border(
-                width = if (activeMode != 0) 2.dp else 1.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(14.dp)
-            )
-            .semantics {
-                contentDescription = "Freio e Drift. Segure para frear ou toque duas vezes para fazer drift."
-            }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    var trackedId: PointerId? = null
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            if (trackedId == null) {
-                                val down = event.changes.firstOrNull { !it.previousPressed && it.pressed && !it.isConsumed }
-                                if (down != null) {
-                                    down.consume()
-                                    trackedId = down.id
-                                    val now = SystemClock.uptimeMillis()
-                                    val isDoubleTap = lastDownMs > 0L && (now - lastDownMs) <= 320L
-                                    if (isDoubleTap) {
-                                        lastDownMs = 0L
-                                        activeMode = 2
-                                        currentOnBrake(false)
-                                        currentOnDrift(true)
-                                    } else {
-                                        lastDownMs = now
-                                        activeMode = 1
-                                        currentOnDrift(false)
-                                        currentOnBrake(true)
-                                    }
-                                }
-                            } else {
-                                val tracked = event.changes.firstOrNull { it.id == trackedId }
-                                if (tracked == null || !tracked.pressed) {
-                                    tracked?.consume()
-                                    trackedId = null
-                                    activeMode = 0
-                                    currentOnBrake(false)
-                                    currentOnDrift(false)
-                                } else {
-                                    tracked.consume()
-                                }
-                            }
-                        }
-                    } finally {
-                        if (trackedId != null) {
-                            activeMode = 0
-                            currentOnBrake(false)
-                            currentOnDrift(false)
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = titleText,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Black,
-                    fontStyle = FontStyle.Italic,
-                    letterSpacing = 1.6.sp,
-                    shadow = HudStrokeShadow
-                ),
-                color = titleColor
-            )
-            Text(
-                text = hintText,
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 7.8.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.4.sp,
-                color = hintColor,
-                maxLines = 1,
-                overflow = TextOverflow.Clip
-            )
-        }
-    }
-}
-
-@Composable
 private fun SteeringTouchLayer(
     isCombatMode: Boolean,
     onSteerLeftChanged: (Boolean) -> Unit,
     onSteerRightChanged: (Boolean) -> Unit,
+    onBrakeChanged: (Boolean) -> Unit,
+    onDriftChanged: (Boolean) -> Unit,
     onCycleBagSlot: (Int) -> Unit,
     onFirePowerUp: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val curLeft by rememberUpdatedState(onSteerLeftChanged)
     val curRight by rememberUpdatedState(onSteerRightChanged)
+    val curBrake by rememberUpdatedState(onBrakeChanged)
+    val curDrift by rememberUpdatedState(onDriftChanged)
     val curCycle by rememberUpdatedState(onCycleBagSlot)
     val curFire by rememberUpdatedState(onFirePowerUp)
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 34.dp.toPx() }.coerceAtLeast(36f)
 
+    var brakeIndicator by remember { mutableStateOf(false) }
+    var driftIndicator by remember { mutableStateOf(false) }
+
     DisposableEffect(Unit) {
         onDispose {
             curLeft(false)
             curRight(false)
+            curBrake(false)
+            curDrift(false)
         }
     }
 
@@ -1726,20 +1594,40 @@ private fun SteeringTouchLayer(
         modifier = modifier
             .pointerInput(isCombatMode) {
                 awaitPointerEventScope {
-                    val steeringSideById = HashMap<PointerId, Boolean>() // true=left, false=right
+                    // role: -1 = left steer, 0 = middle brake, 1 = right steer
+                    val pointerRole = HashMap<PointerId, Int>()
+                    val steerOrder = ArrayList<PointerId>()
                     val ignoredIds = HashSet<PointerId>()
                     var lastLeft = false
                     var lastRight = false
+                    var lastBrake = false
+                    var lastDrift = false
                     var swipeId: PointerId? = null
                     var swipeStart = Offset.Zero
                     var swipeFired = false
 
-                    fun emitSteer() {
+                    fun zoneForX(x: Float, width: Float): Int {
+                        val norm = (x / width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        return when {
+                            norm < 0.36f -> -1
+                            norm > 0.64f -> 1
+                            else -> 0
+                        }
+                    }
+
+                    fun emitControls() {
                         var l = false
                         var r = false
-                        for (isLeft in steeringSideById.values) {
-                            if (isLeft) l = true else r = true
+                        var drift = false
+                        val primaryId = steerOrder.firstOrNull { pointerRole[it] == -1 || pointerRole[it] == 1 }
+                        if (primaryId != null) {
+                            val primaryRole = pointerRole[primaryId] ?: 0
+                            if (primaryRole == -1) l = true else if (primaryRole == 1) r = true
+                            val oppositeRole = -primaryRole
+                            drift = steerOrder.any { pointerRole[it] == oppositeRole }
                         }
+                        val brk = pointerRole.values.any { it == 0 }
+
                         if (l != lastLeft) {
                             lastLeft = l
                             curLeft(l)
@@ -1748,18 +1636,29 @@ private fun SteeringTouchLayer(
                             lastRight = r
                             curRight(r)
                         }
+                        if (brk != lastBrake) {
+                            lastBrake = brk
+                            brakeIndicator = brk
+                            curBrake(brk)
+                        }
+                        if (drift != lastDrift) {
+                            lastDrift = drift
+                            driftIndicator = drift
+                            curDrift(drift)
+                        }
                     }
 
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
-                            val halfW = size.width.coerceAtLeast(1) * 0.5f
+                            val widthF = size.width.coerceAtLeast(1).toFloat()
 
                             for (change in event.changes) {
                                 val id = change.id
                                 if (!change.pressed) {
                                     ignoredIds.remove(id)
-                                    steeringSideById.remove(id)
+                                    pointerRole.remove(id)
+                                    steerOrder.remove(id)
                                     if (id == swipeId) {
                                         swipeId = null
                                         swipeFired = false
@@ -1771,19 +1670,32 @@ private fun SteeringTouchLayer(
 
                                 if (!change.previousPressed && change.pressed) {
                                     if (change.isConsumed) {
-                                        // Button above this layer claimed this finger (Nitro/Brake/Pause/etc.)
+                                        // Button or Power-Up bag above claimed this finger
                                         ignoredIds.add(id)
                                         continue
                                     }
-                                    steeringSideById[id] = change.position.x < halfW
-                                    if (isCombatMode && swipeId == null) {
+                                    val role = zoneForX(change.position.x, widthF)
+                                    pointerRole[id] = role
+                                    if (role != 0 && id !in steerOrder) {
+                                        steerOrder.add(id)
+                                    }
+                                    if (isCombatMode && swipeId == null && role != 0) {
                                         swipeId = id
                                         swipeStart = change.position
                                         swipeFired = false
                                     }
                                     change.consume()
-                                } else if (id in steeringSideById) {
-                                    steeringSideById[id] = change.position.x < halfW
+                                } else if (id in pointerRole) {
+                                    val prevRole = pointerRole[id] ?: 0
+                                    val nextRole = zoneForX(change.position.x, widthF)
+                                    if (nextRole != prevRole) {
+                                        pointerRole[id] = nextRole
+                                        if (nextRole == 0) {
+                                            steerOrder.remove(id)
+                                        } else if (id !in steerOrder) {
+                                            steerOrder.add(id)
+                                        }
+                                    }
                                     if (isCombatMode && !swipeFired && id == swipeId) {
                                         val dx = change.position.x - swipeStart.x
                                         val dy = change.position.y - swipeStart.y
@@ -1800,14 +1712,49 @@ private fun SteeringTouchLayer(
                                     }
                                 }
                             }
-                            emitSteer()
+                            emitControls()
                         }
                     } finally {
                         if (lastLeft) curLeft(false)
                         if (lastRight) curRight(false)
+                        if (lastBrake) curBrake(false)
+                        if (lastDrift) curDrift(false)
                     }
                 }
             }
-    )
+    ) {
+        // Subtle non-blocking status pill when middle-screen Brake or opposite-side Handbrake is active
+        if (brakeIndicator || driftIndicator) {
+            val isDrift = driftIndicator
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isDrift) SignalCyan.copy(alpha = 0.28f) else CrimsonAlert.copy(alpha = 0.34f)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isDrift) SignalCyan.copy(alpha = 0.85f) else RaceOrange.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .testTag("race_touch_brake_drift_indicator")
+            ) {
+                Text(
+                    text = if (isDrift) "FREIO DE MÃO" else "FREIO",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        fontStyle = FontStyle.Italic,
+                        letterSpacing = 1.2.sp,
+                        shadow = HudStrokeShadow
+                    ),
+                    color = if (isDrift) Color(0xFFE0FAFF) else Color.White
+                )
+            }
+        }
+    }
 }
 

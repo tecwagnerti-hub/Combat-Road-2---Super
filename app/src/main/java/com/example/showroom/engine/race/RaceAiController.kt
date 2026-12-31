@@ -216,13 +216,13 @@ class RaceAiController(
             } else 0f
 
             // Strict human-equal vehicle limits: AI obeys the exact car topSpeedKmh (scaled only downward on easier tiers)
-            val skillPaceScale = (0.955f + (personalSkill - 0.94f) * 0.25f).coerceIn(0.92f, 1.00f)
+            val skillPaceScale = (0.985f + (personalSkill - 0.94f) * 0.16f).coerceIn(0.97f, 1.00f)
             val effectivePace = (aiDifficulty.paceFactor * (1f + proAdapt) - easyEmpathy * 0.14f).coerceIn(0.72f, 1.00f)
             val carTopSpeedMs = (car.topSpeedKmh / 3.6f) * effectivePace * skillPaceScale
             val powerToWeight = (car.horsepower.toFloat() / car.weightKg.toFloat()).coerceIn(0.11f, 0.65f)
-            val carAccelMs2 = (7.2f + powerToWeight * 23.0f) * aiDifficulty.accelUsage.coerceAtMost(1.0f) * (0.94f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
-            val carBrakeMs2 = (11.5f + car.gripScore * 6.5f) * aiDifficulty.brakePrecision.coerceAtMost(1.0f) * brakeAgg
-            val carLatMax = (15.5f + car.gripScore * 14.5f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.0f)
+            val carAccelMs2 = (7.8f + powerToWeight * 24.5f) * aiDifficulty.accelUsage.coerceAtMost(1.04f) * (0.95f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
+            val carBrakeMs2 = (12.2f + car.gripScore * 6.8f) * aiDifficulty.brakePrecision.coerceAtMost(1.02f) * brakeAgg
+            val carLatMax = (18.5f + car.gripScore * 16.5f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.06f)
 
             if (rival.respawnTimer > 0f) {
                 rival.respawnTimer = (rival.respawnTimer - dt).coerceAtLeast(0f)
@@ -630,7 +630,7 @@ class RaceAiController(
             }
 
             val draftBoost = if (draftingActive) (1f + 0.05f * aiDifficulty.slipstreamSkill) else 1f
-            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.24f else 1f
+            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.12f else 1f
             val rawCarMaxMs = car.topSpeedKmh / 3.6f
             val effTopSpeed = (carTopSpeedMs * rubberBand * draftBoost * nitroSpeedBoost * rival.mistakeThrottleScale)
                 .coerceAtMost(rawCarMaxMs * draftBoost * nitroSpeedBoost)
@@ -647,8 +647,8 @@ class RaceAiController(
             steerTargetSpeed = min(lookTargetSpeed, trafficSpeedCap) * offTrackFactor * oilFactor
 
             val speedDiff = steerTargetSpeed - speedNow
-            accelCmd = if (speedDiff > 0.3f) (speedDiff / 7.0f).coerceIn(0f, 1f) else 0f
-            brakeCmd = if (speedDiff < -1.6f) ((-speedDiff - 1.6f) / 9.5f).coerceIn(0f, 1f) else 0f
+            accelCmd = if (speedDiff > 0.25f) (speedDiff / 4.2f).coerceIn(0f, 1f) else 0f
+            brakeCmd = if (speedDiff < -2.6f) ((-speedDiff - 2.6f) / 10.5f).coerceIn(0f, 1f) else 0f
             rival.isBraking = brakeCmd > 0.16f
 
             var fwdSpeed = rival.velX * fwdX + rival.velZ * fwdZ
@@ -658,7 +658,7 @@ class RaceAiController(
             val accelEff = carAccelMs2 * nitroAccelBonus * (if (draftingActive) 1.14f else 1.0f) * (if (fwdSpeed < 24f) 1.24f else 1.0f)
             fwdSpeed += (accelCmd * accelEff - brakeCmd * carBrakeMs2 * 1.15f) * dt
             fwdSpeed += -ms.fwdY * 9.5f * dt
-            fwdSpeed -= 0.00105f * fwdSpeed * abs(fwdSpeed) * dt
+            fwdSpeed -= 0.00055f * fwdSpeed * abs(fwdSpeed) * dt
             if (isRaceStarted && fwdSpeed < 6.0f) fwdSpeed += 12.0f * dt
             fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed, 25f))
 

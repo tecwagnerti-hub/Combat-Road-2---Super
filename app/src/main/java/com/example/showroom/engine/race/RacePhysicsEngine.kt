@@ -450,7 +450,7 @@ class RacePhysicsEngine(
         SpoilerStyle.LOW_CARBON_BLADE -> 0.16f
         SpoilerStyle.TWIN_PLANE_GT -> 0.26f
     }
-    private val maxSpeedMs: Float = (playerCarId.topSpeedKmh / 3.6f).coerceIn(82f, 108f)
+    private val maxSpeedMs: Float = playerCarId.topSpeedKmh / 3.6f
     private val peakAccelMs2: Float = (playerCarId.horsepower / massKg * 28.5f).coerceIn(11.5f, 17.5f)
     private val maxBrakeDecelMs2: Float = 14.5f
     private val baseMaxLatAccelMs2: Float = (14.8f + gripScore * 4.4f) // ~1.75G–2.0G planted grip!
@@ -969,7 +969,7 @@ class RacePhysicsEngine(
                 .coerceIn(-maxLoopLat, maxLoopLat)
             val loopMinSpeed = maxOf(46f, minOf(speedMs, 64f))
             val loopAccel = if (boostPadBurstTimer > 0f || nitroActive) 34f else if (throttleInput > 0.1f) 24f else 10f
-            var loopSpeed = (speedMs + loopAccel * dt).coerceIn(loopMinSpeed, maxSpeedMs * 1.38f)
+            var loopSpeed = (speedMs + loopAccel * dt).coerceIn(loopMinSpeed, maxSpeedMs * 1.15f)
             var nextProg = (prevProg + (loopSpeed * dt) / track.totalLength) % 1f
 
             // Solid player <-> rival collision inside the 360° loop using track-local (arcDist, lateralOffset)!
@@ -1195,7 +1195,7 @@ class RacePhysicsEngine(
             vFwd *= exp(-dt * 7.0).toFloat()
             vRight *= exp(-dt * 8.0).toFloat()
         }
-        val maxCap = if (nitroActive) maxSpeedMs * 1.24f else maxSpeedMs
+        val maxCap = if (nitroActive) maxSpeedMs * 1.12f else maxSpeedMs
         vFwd = vFwd.coerceIn(-18f, maxCap)
 
         // --- 5. SMOOTH, CONTROLLABLE STEERING & PROGRESSIVE HANDBRAKE DRIFT ---

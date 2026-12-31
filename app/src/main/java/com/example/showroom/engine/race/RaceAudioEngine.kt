@@ -127,8 +127,8 @@ class RaceAudioEngine(context: Context) {
         val rpm = snapshot.rpmNormalized.coerceIn(0.14f, 1.0f)
         val engRate = (enginePitchBase * (0.64f + rpm * 1.12f + if (snapshot.nitroActive) 0.14f else 0f))
             .coerceIn(0.55f, 2.00f)
-        val engVol = ((0.30f + rpm * 0.42f + if (snapshot.nitroActive) 0.12f else 0f) * engGainScale)
-            .coerceIn(0f, 0.92f)
+        val engVol = ((0.11f + rpm * 0.18f + if (snapshot.nitroActive) 0.05f else 0f) * engGainScale)
+            .coerceIn(0f, 0.36f)
 
         if (engineSoundId != 0) {
             if (engineStreamId == 0) {
@@ -304,7 +304,7 @@ class RaceAudioEngine(context: Context) {
             ShowroomCarId.FERATTI_488_GTX -> 1.08f
             ShowroomCarId.TITAN_V8 -> 0.88f
             ShowroomCarId.JAGUARD_FTYPE_R -> 0.96f
-            ShowroomCarId.FORD_GT_2017 -> 1.02f
+            ShowroomCarId.FORD_GT_2017 -> 0.86f
             ShowroomCarId.FERATTI_250_GTR -> 1.10f
             ShowroomCarId.MERCEDEZ_300_SLX -> 0.95f
             ShowroomCarId.BMV_507_ROADSTER -> 0.86f

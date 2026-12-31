@@ -77,7 +77,7 @@ enum class AiDifficulty(
         label = "IMPLACÁVEL",
         shortDesc = "Bloqueado • +1s Nitro",
         unlockedByDefault = false,
-        paceFactor = 1.075f,
+        paceFactor = 1.00f,
         gripUsage = 1.04f,
         accelUsage = 1.06f,
         brakePrecision = 1.02f,
@@ -287,9 +287,9 @@ data class TrackEnvironmentTheme(
 data class AudioSettings(
     val soundEnabled: Boolean = true,
     val masterVolume: Float = 0.85f,
-    val engineVolume: Float = 1.0f,
-    val sfxVolume: Float = 0.90f,
-    val musicVolume: Float = 0.55f
+    val engineVolume: Float = 0.42f,
+    val sfxVolume: Float = 0.85f,
+    val musicVolume: Float = 0.85f
 )
 
 data class ControlSettings(

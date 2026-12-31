@@ -43,7 +43,7 @@ class DesktopAudioEngine {
     private var srcSfx = 0
 
     private var musicEnabled = true
-    private var musicVolume = 0.42f
+    private var musicVolume = 0.68f
     private var engineBasePitch = 1.0f
 
     private var lastShiftSeq = 0
@@ -122,7 +122,7 @@ class DesktopAudioEngine {
             ShowroomCarId.FERATTI_488_GTX -> 1.08f
             ShowroomCarId.TITAN_V8 -> 0.88f
             ShowroomCarId.JAGUARD_FTYPE_R -> 0.96f
-            ShowroomCarId.FORD_GT_2017 -> 1.02f
+            ShowroomCarId.FORD_GT_2017 -> 0.86f
             ShowroomCarId.FERATTI_250_GTR -> 1.10f
             ShowroomCarId.MERCEDEZ_300_SLX -> 0.95f
             ShowroomCarId.BMV_507_ROADSTER -> 0.86f
@@ -133,7 +133,7 @@ class DesktopAudioEngine {
                 AL10.alSourceStop(srcEngine)
                 AL10.alSourcei(srcEngine, AL10.AL_BUFFER, buf)
                 AL10.alSourcei(srcEngine, AL10.AL_LOOPING, AL10.AL_TRUE)
-                AL10.alSourcef(srcEngine, AL10.AL_GAIN, 0.20f)
+                AL10.alSourcef(srcEngine, AL10.AL_GAIN, 0.09f)
                 AL10.alSourcef(srcEngine, AL10.AL_PITCH, engineBasePitch)
                 if (!isPaused) AL10.alSourcePlay(srcEngine)
                 currentEngineRes = res
@@ -209,7 +209,7 @@ class DesktopAudioEngine {
         try {
             val rpm = snapshot.rpmNormalized.coerceIn(0.12f, 1.0f)
             val pitch = (engineBasePitch * (0.58f + rpm * 1.18f + if (snapshot.nitroActive) 0.14f else 0f)).coerceIn(0.50f, 2.0f)
-            val vol = (0.16f + rpm * 0.24f + if (snapshot.nitroActive) 0.08f else 0f).coerceIn(0.14f, 0.50f)
+            val vol = (0.08f + rpm * 0.14f + if (snapshot.nitroActive) 0.04f else 0f).coerceIn(0.06f, 0.28f)
 
             if (srcEngine != 0 && currentEngineRes.isNotEmpty()) {
                 if (AL10.alGetSourcei(srcEngine, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {

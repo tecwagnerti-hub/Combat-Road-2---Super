@@ -1,6 +1,7 @@
 package com.example.showroom.engine.race
 
 import com.example.showroom.engine.math.Vec3
+import com.example.showroom.engine.model.TrackBiome
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -466,7 +467,7 @@ class CombatEngine(
                 originPos.z - fwdZ * 3.2f
             )
         }
-        val shotSpeed = 104f // Fast straight projectile shot over 150m (~1.44s)
+        val shotSpeed = 222.2f // ~800 km/h straight projectile shot over 150m (~0.68s)
         val maxLife = if (kind == HazardKind.OIL_SLICK) 16.0f else 32.0f
         hazards.add(
             ActiveHazard(
@@ -742,32 +743,57 @@ class CombatEngine(
                 continue
             }
             if (h.kind == HazardKind.MINE && h.isForwardShot) {
-                // Straight-shot forward mine travels up to 150m like a projectile, staying inside rails & flush to road contour
-                val stepX = h.velX * dt
-                val stepZ = h.velZ * dt
-                var nextX = h.position.x + stepX
-                var nextZ = h.position.z + stepZ
-                track.projectInto(nextX, nextZ, -1, hazardProj)
-                val maxLat = hazardProj.sample.halfWidth + 3.4f
-                if (abs(hazardProj.lateralOffset) > maxLat) {
-                    // Ricochet softly off the guardrail/embankment so the shot never vanishes into a hill!
-                    val clampedLat = if (hazardProj.lateralOffset > 0f) maxLat else -maxLat
-                    nextX = hazardProj.sample.posX + hazardProj.sample.rightX * clampedLat
-                    nextZ = hazardProj.sample.posZ + hazardProj.sample.rightZ * clampedLat
-                    val spd = sqrt(h.velX * h.velX + h.velZ * h.velZ).coerceAtLeast(1f)
-                    h.velX = hazardProj.sample.fwdX * spd
-                    h.velZ = hazardProj.sample.fwdZ * spd
+                // Sub-stepped ~800 km/h straight-shot forward mine: never tunnels, stops dead on any barrier (NO ricochet!)
+                val totalDx = h.velX * dt
+                val totalDz = h.velZ * dt
+                val totalStepDist = sqrt(totalDx * totalDx + totalDz * totalDz)
+                val subSteps = maxOf(1, (totalStepDist / 4.0f).toInt())
+                val subDx = totalDx / subSteps
+                val subDz = totalDz / subSteps
+                val subDist = totalStepDist / subSteps
+
+                var curX = h.position.x
+                var curZ = h.position.z
+                var stopped = false
+                for (step in 0 until subSteps) {
+                    val nextX = curX + subDx
+                    val nextZ = curZ + subDz
+                    track.projectInto(nextX, nextZ, -1, hazardProj)
+                    val railOffset = if (hazardProj.sample.isBridge || track.theme.biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+                    val maxLat = (hazardProj.sample.halfWidth + railOffset - 0.55f).coerceAtLeast(hazardProj.sample.halfWidth + 0.5f)
+                    if (abs(hazardProj.lateralOffset) > maxLat) {
+                        val clampedLat = if (hazardProj.lateralOffset > 0f) maxLat else -maxLat
+                        curX = hazardProj.sample.posX + hazardProj.sample.rightX * clampedLat
+                        curZ = hazardProj.sample.posZ + hazardProj.sample.rightZ * clampedLat
+                        h.groundY = hazardProj.groundY
+                        h.position = Vec3(curX, hazardProj.groundY + 0.48f, curZ)
+                        h.isForwardShot = false
+                        h.velX = 0f
+                        h.velZ = 0f
+                        h.armTimer = 0.05f
+                        spawnDebrisBurst(h.position, 0f, 0f, 10, 0.72f)
+                        stopped = true
+                        break
+                    }
+                    curX = nextX
+                    curZ = nextZ
+                    h.travelDist += subDist
+                    h.groundY = hazardProj.groundY
+                    val hoverY = if (h.travelDist < h.maxTravelDist) 0.72f else 0.48f
+                    h.position = Vec3(curX, hazardProj.groundY + hoverY, curZ)
+                    if (h.travelDist >= h.maxTravelDist) {
+                        // No target hit within 150m: land & arm on the asphalt!
+                        h.isForwardShot = false
+                        h.velX = 0f
+                        h.velZ = 0f
+                        h.armTimer = 0.08f
+                        stopped = true
+                        break
+                    }
                 }
-                h.travelDist += sqrt(stepX * stepX + stepZ * stepZ)
-                h.groundY = hazardProj.groundY
-                val hoverY = if (h.travelDist < h.maxTravelDist) 0.72f else 0.48f
-                h.position = Vec3(nextX, hazardProj.groundY + hoverY, nextZ)
-                if (h.travelDist >= h.maxTravelDist) {
-                    // No target hit within 150m: land & arm on the asphalt!
-                    h.isForwardShot = false
-                    h.velX = 0f
-                    h.velZ = 0f
-                    h.armTimer = 0.08f
+                if (stopped && h.armTimer > 0f) {
+                    h.armTimer = (h.armTimer - dt).coerceAtLeast(0f)
+                    continue
                 }
             } else if (h.lobTimer > 0f) {
                 h.lobTimer = (h.lobTimer - dt).coerceAtLeast(0f)

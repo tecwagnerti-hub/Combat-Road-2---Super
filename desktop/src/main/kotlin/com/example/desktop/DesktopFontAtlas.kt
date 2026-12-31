@@ -87,7 +87,7 @@ class DesktopFontAtlas(
                 u0 = x.toFloat() / atlasW,
                 v0 = y.toFloat() / atlasH,
                 u1 = (x + drawW) / atlasW,
-                v1 = (y + gm.height) / atlasH,
+                v1 = (y + gm.height).toFloat() / atlasH,
                 w = drawW,
                 h = gm.height.toFloat(),
                 advance = adv

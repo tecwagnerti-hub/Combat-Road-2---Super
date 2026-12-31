@@ -8,8 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +42,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -101,55 +102,88 @@ fun BlurPowerUpBag(
     val cdBag = stringResource(R.string.cd_powerup_bag)
     val activeGlowColor = selectedSlot?.let { Color(it.type.colorHex) }
 
+    val curOnSelect by rememberUpdatedState(onSelectSlot)
+    val curOnCycle by rememberUpdatedState(onCycleSlot)
+    val curOnFire by rememberUpdatedState(onFire)
+
     Column(
         modifier = modifier
             .semantics { contentDescription = cdBag }
-            .pointerInput(selectedIndex) {
-                detectDragGestures(
-                    onDragStart = {
-                        dragX = 0f
-                        dragY = 0f
-                        firedThisGesture = false
-                    },
-                    onDragEnd = {
-                        if (!firedThisGesture) {
-                            when {
-                                dragY <= -vertThresholdPx -> onFire(true)
-                                dragY >= vertThresholdPx -> onFire(false)
-                                dragX <= -horizThresholdPx -> onCycleSlot(-1)
-                                dragX >= horizThresholdPx -> onCycleSlot(1)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var trackedId: PointerId? = null
+                    var startPos = Offset.Zero
+                    var firedThisPtr = false
+                    var movedBeyondTap = false
+                    val tapSlopPx = with(density) { 12.dp.toPx() }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (trackedId == null) {
+                                val down = event.changes.firstOrNull { !it.previousPressed && it.pressed && !it.isConsumed }
+                                if (down != null) {
+                                    down.consume()
+                                    trackedId = down.id
+                                    startPos = down.position
+                                    dragX = 0f
+                                    dragY = 0f
+                                    firedThisPtr = false
+                                    movedBeyondTap = false
+                                }
+                            } else {
+                                val ch = event.changes.firstOrNull { it.id == trackedId }
+                                if (ch == null || !ch.pressed) {
+                                    if (!firedThisPtr) {
+                                        val dx = dragX
+                                        val dy = dragY
+                                        when {
+                                            dy <= -vertThresholdPx -> curOnFire(true)
+                                            dy >= vertThresholdPx -> curOnFire(false)
+                                            dx <= -horizThresholdPx -> curOnCycle(-1)
+                                            dx >= horizThresholdPx -> curOnCycle(1)
+                                            !movedBeyondTap -> {
+                                                val slotW = size.width.coerceAtLeast(1).toFloat()
+                                                val tappedSlot = ((startPos.x / slotW) * 3f).toInt().coerceIn(0, 2)
+                                                curOnSelect(tappedSlot)
+                                            }
+                                        }
+                                    }
+                                    ch?.consume()
+                                    trackedId = null
+                                    dragX = 0f
+                                    dragY = 0f
+                                    firedThisPtr = false
+                                    movedBeyondTap = false
+                                } else {
+                                    ch.consume()
+                                    dragX = ch.position.x - startPos.x
+                                    dragY = ch.position.y - startPos.y
+                                    if (!movedBeyondTap && (abs(dragX) > tapSlopPx || abs(dragY) > tapSlopPx)) {
+                                        movedBeyondTap = true
+                                    }
+                                    if (!firedThisPtr) {
+                                        if (abs(dragX) >= horizThresholdPx * 1.1f && abs(dragX) > abs(dragY) * 1.25f) {
+                                            curOnCycle(if (dragX > 0f) 1 else -1)
+                                            dragX = 0f
+                                            firedThisPtr = true
+                                        } else if (dragY <= -vertThresholdPx * 1.15f && abs(dragY) > abs(dragX)) {
+                                            curOnFire(true)
+                                            dragY = 0f
+                                            firedThisPtr = true
+                                        } else if (dragY >= vertThresholdPx * 1.15f && abs(dragY) > abs(dragX)) {
+                                            curOnFire(false)
+                                            dragY = 0f
+                                            firedThisPtr = true
+                                        }
+                                    }
+                                }
                             }
                         }
+                    } finally {
                         dragX = 0f
                         dragY = 0f
-                        firedThisGesture = false
-                    },
-                    onDragCancel = {
-                        dragX = 0f
-                        dragY = 0f
-                        firedThisGesture = false
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        dragX += amount.x
-                        dragY += amount.y
-                        if (!firedThisGesture) {
-                            if (abs(dragX) >= horizThresholdPx * 1.1f && abs(dragX) > abs(dragY) * 1.25f) {
-                                onCycleSlot(if (dragX > 0f) 1 else -1)
-                                dragX = 0f
-                                firedThisGesture = true
-                            } else if (dragY <= -vertThresholdPx * 1.2f && abs(dragY) > abs(dragX)) {
-                                onFire(true)
-                                dragY = 0f
-                                firedThisGesture = true
-                            } else if (dragY >= vertThresholdPx * 1.2f && abs(dragY) > abs(dragX)) {
-                                onFire(false)
-                                dragY = 0f
-                                firedThisGesture = true
-                            }
-                        }
                     }
-                )
+                }
             }
             .testTag("combat_powerup_bag"),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -267,9 +301,6 @@ fun BlurPowerUpBag(
                                 rotationZ = tiltZ
                                 rotationX = tiltX
                                 translationY = animOffsetY * density.density
-                            }
-                            .pointerInput(idx) {
-                                detectTapGestures(onTap = { onSelectSlot(idx) })
                             }
                             .testTag("powerup_slot_$idx"),
                         contentAlignment = Alignment.Center

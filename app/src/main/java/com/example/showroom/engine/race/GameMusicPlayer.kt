@@ -101,7 +101,7 @@ class GameMusicPlayer(context: Context) {
         val vol = if (!audioSettings.soundEnabled) {
             0f
         } else {
-            (audioSettings.masterVolume * audioSettings.musicVolume * 0.72f).coerceIn(0f, 1f)
+            (audioSettings.masterVolume * audioSettings.musicVolume * 0.95f).coerceIn(0f, 1f)
         }
         try {
             mp.setVolume(vol, vol)

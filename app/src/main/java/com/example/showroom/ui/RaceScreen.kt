@@ -151,6 +151,7 @@ fun RaceScreen(
                 onSteerLeftChanged = { held -> raceView.setHudSteerLeftHeld(held) },
                 onSteerRightChanged = { held -> raceView.setHudSteerRightHeld(held) },
                 onBrakeChanged = { held -> raceView.setHudBrakeHeld(held) },
+                onDriftChanged = { held -> raceView.setHudHandbrakeHeld(held) },
                 onToggleAutoThrottle = {
                     raceView.setAutoThrottle(!hudSnapshot.autoThrottle)
                 },

@@ -753,7 +753,7 @@ class ShaderProgram {
                 // 1. Projected car-silhouette contact shadow pass (uniform branch)
                 // ------------------------------------------------------------------
                 if (uShadowPass > 0.5) {
-                    fragColor = vec4(0.008, 0.010, 0.016, vColor.a * 0.66);
+                    fragColor = vec4(0.008, 0.010, 0.016, vColor.a * 0.78);
                     return;
                 }
 
@@ -820,7 +820,7 @@ class ShaderProgram {
                     );
 
                     // Clean satin tarmac roughness (polished racing line reflects sky & sun!)
-                    float roadRough = clamp(0.76 - tireGroove * 0.22 + (macroPatch - 0.5) * 0.06, 0.44, 0.88);
+                    float roadRough = clamp(0.68 - tireGroove * 0.24 + (macroPatch - 0.5) * 0.06, 0.36, 0.84);
 
                     vec3 Lsun = normalize(vec3(0.46, 0.62, 0.63));
                     vec3 Llow = normalize(vec3(0.32, 0.18, 0.93));
@@ -853,8 +853,8 @@ class ShaderProgram {
                         vec3 R = reflect(-V, N);
                         vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
                         vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
-                        float grazingLift = 0.20 + 0.62 * pow(max(1.0 - NdotV, 0.0001), 3.0);
-                        fresnelBounce = envRoad * Fenv * (0.55 + tireGroove * 0.45) * (1.0 - roadRough * 0.68) * grazingLift;
+                        float grazingLift = 0.26 + 0.72 * pow(max(1.0 - NdotV, 0.0001), 2.7);
+                        fresnelBounce = envRoad * Fenv * (0.68 + tireGroove * 0.52) * (1.0 - roadRough * 0.62) * grazingLift;
                     }
 
                     vec3 brakeSpill = vec3(0.0);
@@ -892,9 +892,9 @@ class ShaderProgram {
                     }
 
                     vec3 lit = diffuse
-                        + uKeyColor.rgb * uKeyColor.a * specSun * 0.48
-                        + specLow * 0.45
-                        + fresnelBounce * 0.42
+                        + uKeyColor.rgb * uKeyColor.a * specSun * 0.68
+                        + specLow * 0.60
+                        + fresnelBounce * 0.68
                         + brakeSpill
                         + headlightBeam
                         + nitroRoadWash;
@@ -1021,11 +1021,11 @@ class ShaderProgram {
 
                 // Smooth hemisphere ambient bounce
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 ambient = mix(vec3(0.06, 0.07, 0.10), uKeyColor.rgb * 0.44 + uFillColor.rgb * 0.38, hemi) * uAmbientStrength;
+                vec3 ambient = mix(vec3(0.04, 0.05, 0.08), uKeyColor.rgb * 0.48 + uFillColor.rgb * 0.44, hemi) * uAmbientStrength;
                 vec3 diffuseFactor = ambient
-                    + uKeyColor.rgb * uKeyColor.a * diffKey * 0.80
-                    + uFillColor.rgb * uFillColor.a * diffFill * 0.46
-                    + uRimColor.rgb * uRimColor.a * diffRim * 0.34;
+                    + uKeyColor.rgb * uKeyColor.a * diffKey * 0.88
+                    + uFillColor.rgb * uFillColor.a * diffFill * 0.48
+                    + uRimColor.rgb * uRimColor.a * diffRim * 0.42;
 
                 // Fast path for matte dielectrics (concrete, grass, trees, buildings, grandstands, barriers)
                 vec3 color;
@@ -1077,8 +1077,8 @@ class ShaderProgram {
                             vec3 envCoat = sampleSkyAndLightsEnv(R, 0.05, 0.0);
                             // Crisp solar clearcoat glint so cars vividly catch sunlight during race!
                             vec3 Hcoat = normalize(Lkey + V);
-                            float sunGlint = pow(max(dot(N, Hcoat), 0.0001), 48.0) * diffKey * 1.15;
-                            clearCoatTerm = envCoat * (clearCoat * (0.22 + 1.08 * Fcoat))
+                            float sunGlint = pow(max(dot(N, Hcoat), 0.0001), 52.0) * diffKey * 1.38;
+                            clearCoatTerm = envCoat * (clearCoat * (0.26 + 1.15 * Fcoat))
                                 + uKeyColor.rgb * uKeyColor.a * sunGlint * clearCoat;
                         }
                     } else if (clearCoat > 0.02 || metallic > 0.35) {
