@@ -100,8 +100,8 @@ class CombatEngine(
         val startGridPos = track.getStartGridTransform(0).first
         val startProg = track.project(startGridPos).progress
         val firstRowProg = 42f / track.totalLength.coerceAtLeast(100f)
-        val spacingMeters = (300f / powerUpSettings.spawnFrequency.coerceIn(0.5f, 1.5f))
-        val rowCount = (track.totalLength / spacingMeters).toInt().coerceIn(10, 48)
+        val spacingMeters = (430f / powerUpSettings.spawnFrequency.coerceIn(0.5f, 1.5f))
+        val rowCount = (track.totalLength / spacingMeters).toInt().coerceIn(7, 34)
         val laneOffsets = floatArrayOf(-4.8f, 0f, 4.8f)
         var id = 1
         val rs = MutableTrackSample()
