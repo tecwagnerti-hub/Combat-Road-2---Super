@@ -176,7 +176,14 @@ data class RaceHudSnapshot(
     val bagAnchorY: Float = 0.72f,
     val bagAnchorVisible: Boolean = false,
     val raceCompletionPct: Int = 0,
-    val leaderboard: List<LeaderboardEntry> = emptyList()
+    val leaderboard: List<LeaderboardEntry> = emptyList(),
+    // Post-race technical telemetry
+    val totalRaceTimeMs: Long = 0L,
+    val carCollisionsCount: Int = 0,
+    val wallHitsCount: Int = 0,
+    val powerUpsCollectedCount: Int = 0,
+    val powerUpHitsDealtCount: Int = 0,
+    val powerUpHitsTakenCount: Int = 0
 )
 
 /**
@@ -421,6 +428,8 @@ class RacePhysicsEngine(
     private var kerbPhase: Float = 0f
     private var lastFwdAccel: Float = 0f
     private var lastLatAccel: Float = 0f
+    private var impactSlideTimer: Float = 0f
+    private var impactSlideSeverity: Float = 0f
 
     // Car-specific tuning derived directly from showroom specs & wing choice
     private val massKg: Float = playerCarId.weightKg.toFloat()
@@ -481,6 +490,9 @@ class RacePhysicsEngine(
     private var bestLapTimeMs: Long? = null
     private var activeDriftPoints: Float = 0f
     private var totalDriftScore: Int = 0
+    private var totalRaceTimeMs: Long = 0L
+    private var carCollisionsCount: Int = 0
+    private var wallHitsCount: Int = 0
     private var currentSectorName: String = "LARGADA / CHEGADA"
     private var currentInputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
     private var currentAutoThrottle: Boolean = true
@@ -525,6 +537,8 @@ class RacePhysicsEngine(
         kerbPhase = 0f
         lastFwdAccel = 0f
         lastLatAccel = 0f
+        impactSlideTimer = 0f
+        impactSlideSeverity = 0f
         collisionCameraShake = 0f
         collisionSoundCooldown = 0f
         scrapeIntensity = 0f
@@ -578,6 +592,9 @@ class RacePhysicsEngine(
         finalFinishRank = 0
         currentLapTimeMs = 0L
         bestLapTimeMs = null
+        totalRaceTimeMs = 0L
+        carCollisionsCount = 0
+        wallHitsCount = 0
         activeDriftPoints = 0f
         totalDriftScore = 0
         countdownTimer = 0f
@@ -815,6 +832,10 @@ class RacePhysicsEngine(
         if (shockStunTimer > 0f) shockStunTimer = (shockStunTimer - dt).coerceAtLeast(0f)
         if (boostPadCooldown > 0f) boostPadCooldown = (boostPadCooldown - dt).coerceAtLeast(0f)
         if (boostPadBurstTimer > 0f) boostPadBurstTimer = (boostPadBurstTimer - dt).coerceAtLeast(0f)
+        if (impactSlideTimer > 0f) {
+            impactSlideTimer = (impactSlideTimer - dt).coerceAtLeast(0f)
+            if (impactSlideTimer <= 0f) impactSlideSeverity = 0f
+        }
         scrapeIntensity = (scrapeIntensity * exp(-dt * 14.0).toFloat()).coerceAtLeast(0f)
 
         // Starting lights countdown
@@ -828,22 +849,43 @@ class RacePhysicsEngine(
 
         if (!isFinished) {
             currentLapTimeMs += (dt * 1000f).toLong()
+            totalRaceTimeMs += (dt * 1000f).toLong()
             raceElapsedSec += dt
         }
 
-        // --- 1. INPUT CONDITIONING (crisp NFS / Blur response!) ---
-        val brakeInput = input.brake.coerceIn(0f, 1f)
-        val handbrakeInput = input.handbrake.coerceIn(0f, 1f)
-        val throttleInput = when {
-            isFinished -> 0.14f
-            input.throttle > 0.05f -> input.throttle.coerceIn(0f, 1f)
-            input.autoThrottle && brakeInput < 0.08f && handbrakeInput < 0.08f -> 1.0f
-            else -> 0f
+        // --- 1. INPUT CONDITIONING (switches to AI autopilot automatically after finish line!) ---
+        val brakeInput: Float
+        val handbrakeInput: Float
+        val throttleInput: Float
+        val rawSteer: Float
+        if (isFinished) {
+            // Post-race AI autopilot: car continues smoothly down the track ignoring player input!
+            track.projectInto(position.x, position.y, position.z, hintSampleIndex, playerProj)
+            val lookProg = (playerProj.progress + 34f / track.totalLength.coerceAtLeast(100f)) % 1f
+            track.sampleInto(lookProg, rivalSample)
+            val dx = rivalSample.posX - position.x
+            val dz = rivalSample.posZ - position.z
+            val desiredYaw = atan2(dx, dz) * RAD_TO_DEG
+            val yawErr = wrapAngleDeg(desiredYaw - headingYawDeg)
+            rawSteer = (-yawErr / 26f).coerceIn(-0.85f, 0.85f)
+            val aiCruiseSpd = 54f
+            throttleInput = if (forwardSpeedMs < aiCruiseSpd) 0.72f else 0.16f
+            brakeInput = if (forwardSpeedMs > aiCruiseSpd + 16f) 0.35f else 0f
+            handbrakeInput = 0f
+            nitroActive = false
+        } else {
+            brakeInput = input.brake.coerceIn(0f, 1f)
+            handbrakeInput = input.handbrake.coerceIn(0f, 1f)
+            throttleInput = when {
+                input.throttle > 0.05f -> input.throttle.coerceIn(0f, 1f)
+                input.autoThrottle && brakeInput < 0.08f && handbrakeInput < 0.08f -> 1.0f
+                else -> 0f
+            }
+            rawSteer = input.steer.coerceIn(-1f, 1f)
         }
         isBraking = brakeInput > 0.12f || handbrakeInput > 0.12f
 
         // NFS: The Run weighty steering — crisp at low speed, deliberate & heavy at 220–330+ km/h!
-        val rawSteer = input.steer.coerceIn(-1f, 1f)
         val shapedSteer = sign(rawSteer) * abs(rawSteer).pow(1.18f)
         val speedNormSteer = (abs(forwardSpeedMs) / 78f).coerceIn(0f, 1.15f)
         val isCounterSteering = rawSteer != 0f && steerSmoothed != 0f && sign(rawSteer) != sign(steerSmoothed)
@@ -1039,22 +1081,22 @@ class RacePhysicsEngine(
             driftDir != 0f &&
             sign(rawSteer) != driftDir
 
-        // Responsive handbrake drift engagement (~0.30s build-up: noticeably snappier without snap-spins!)
+        // Snappy arcade-sim handbrake drift engagement (~0.15s build-up: instant effortless slide!)
         if (canDrift && handbrakeHeld && absSteer > 0.06f) {
             if (driftFactor < 0.18f && steerSign != 0f) {
                 driftDir = steerSign
-            } else if (abs(vRight) < vFwd * 0.12f && steerSign != 0f && steerSign != driftDir && absSteer > 0.30f) {
+            } else if (abs(vRight) < vFwd * 0.12f && steerSign != 0f && steerSign != driftDir && absSteer > 0.28f) {
                 driftDir = steerSign
             }
-            driftHoldTimer = 0.24f
-            val speedScale = (vFwd / 48f).coerceIn(0.72f, 1.16f)
-            driftFactor = (driftFactor + dt * (3.05f * speedScale)).coerceAtMost(1f)
-        } else if (canDrift && handbrakeHeld && driftFactor > 0.08f) {
-            driftHoldTimer = 0.20f
-            driftFactor = (driftFactor + dt * 0.95f).coerceAtMost(1f)
-        } else if (canDrift && !steeringOpposite && throttleInput > 0.45f && absSteer > 0.18f && driftFactor > 0.26f && driftHoldTimer > 0f) {
+            driftHoldTimer = 0.36f
+            val speedScale = (vFwd / 40f).coerceIn(0.85f, 1.25f)
+            driftFactor = (driftFactor + dt * (6.2f * speedScale)).coerceAtMost(1f)
+        } else if (canDrift && handbrakeHeld && driftFactor > 0.05f) {
+            driftHoldTimer = 0.30f
+            driftFactor = (driftFactor + dt * 2.8f).coerceAtMost(1f)
+        } else if (canDrift && !steeringOpposite && throttleInput > 0.35f && absSteer > 0.15f && driftFactor > 0.22f && driftHoldTimer > 0f) {
             driftHoldTimer -= dt
-            driftFactor = (driftFactor - dt * 0.80f).coerceAtLeast(0f)
+            driftFactor = (driftFactor - dt * 0.52f).coerceAtLeast(0f)
         } else {
             // Releasing handbrake or counter-steering IMMEDIATELY & smoothly straightens the car!
             val wasDrifting = driftFactor > 0.45f
@@ -1137,15 +1179,15 @@ class RacePhysicsEngine(
             }
         }
         if (handbrakeInput > 0.01f && vFwd > 2.5f) {
-            // Handbrake (B / Space): gentle rear-wheel speed scrub while keeping momentum for flowing drifts!
-            aFwd -= 6.2f * handbrakeInput * (if (onOil) 0.45f else 1f)
+            // Handbrake (B / Space): kick rear loose into a flowing power-slide WITHOUT killing forward speed!
+            aFwd -= 1.35f * handbrakeInput * (if (onOil) 0.45f else 1f)
         }
 
         // Balanced aerodynamic drag so top speed matches car spec cleanly without stalling 90 km/h below spec
         val aeroDrag = (if (isOffTrack) 0.00095f else 0.00042f) * vFwd * abs(vFwd)
         val coastDrag = if (throttleInput < 0.02f && brakeInput < 0.02f) 1.85f * sign(vFwd) else 0f
         val offTrackDrag = if (isOffTrack) 1.8f * sign(vFwd) else 0f
-        val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 3.0f else 0.85f) * (vFwd / 60f).coerceIn(0f, 1.2f)
+        val steerScrubDrag = absSteer * absSteer * (if (driftFactor > 0.25f) 0.65f else 0.72f) * (vFwd / 60f).coerceIn(0f, 1.1f)
         aFwd -= (aeroDrag + coastDrag + offTrackDrag + steerScrubDrag)
 
         vFwd += aFwd * dt
@@ -1186,9 +1228,11 @@ class RacePhysicsEngine(
 
         // Smooth, deliberate chassis yaw inertia (never snaps instantly!)
         val highSpeedMassFactor = (vFwd / 88f).coerceIn(0f, 1.1f)
+        val impactActive = impactSlideTimer > 0f
         val yawResponsiveness = when {
+            impactActive -> (4.6f + (1f - impactSlideSeverity) * 3.4f).coerceIn(4.2f, 8.2f)
             isOffTrack -> 5.8f
-            driftFactor > 0.12f -> (7.6f - highSpeedMassFactor * 1.1f).coerceAtLeast(5.4f)
+            driftFactor > 0.10f -> (8.4f - highSpeedMassFactor * 0.9f).coerceAtLeast(6.2f)
             else -> (10.6f - highSpeedMassFactor * 3.8f).coerceAtLeast(5.8f)
         }
         omegaRad += (targetOmegaRad - omegaRad) * (1f - exp(-dt * yawResponsiveness).toFloat())
@@ -1198,12 +1242,12 @@ class RacePhysicsEngine(
         headingYawDeg += dYawRad * RAD_TO_DEG
 
         // Rotate momentum frame smoothly:
-        // Under normal brake/grip -> 0.94 (planted, crisp grip!).
-        // Under handbrake -> smoothly blends down to 0.50 so rear eases out crisply without snapping!
+        // Under drift -> nose cuts inward sharply while forward momentum slides gracefully around the arc!
         val velFollowRatio = when {
             onOil -> 0.28f
+            impactActive -> (0.58f + (1f - impactSlideSeverity) * 0.26f).coerceIn(0.55f, 0.86f)
             isOffTrack -> 0.62f
-            driftFactor > 0.05f -> 0.94f + (0.50f - 0.94f) * driftFactor
+            driftFactor > 0.05f -> 0.94f + (0.36f - 0.94f) * driftFactor
             else -> 0.94f
         }
         val frameRotRad = -dYawRad * velFollowRatio
@@ -1222,23 +1266,25 @@ class RacePhysicsEngine(
             vRight += sin(oilWobblePhase * 1.15f) * 10.5f * dt
         }
 
-        // Progressive rear lateral damping (snappier initial release when pulling handbrake!)
+        // Progressive rear lateral damping (effortless flowing drift + controlled impact recovery!)
         val lateralDamp = when {
             onOil -> 1.4f
+            impactActive -> (5.2f + (1f - impactSlideSeverity) * 4.5f).coerceIn(5.0f, 10.0f)
             isOffTrack -> 6.8f
-            handbrakeHeld && driftFactor > 0.06f -> {
-                2.4f + (1f - driftFactor) * 7.2f
+            handbrakeHeld && driftFactor > 0.05f -> {
+                1.95f + (1f - driftFactor) * 4.2f
             }
             driftFactor > 0.08f -> {
-                if (steeringOpposite) 9.5f else 5.8f
+                if (steeringOpposite) 8.5f else 3.8f
             }
             else -> 22.0f
         }
         vRight *= exp(-dt * lateralDamp).toFloat()
-        // Soft slip ceiling keeps every drift effortlessly controllable (max ~29°, never spins out!)
+        // Generous slip ceiling for effortless sweeping drifts, restrained during light car bumps!
         val maxAllowedSlipSpeed = abs(vFwd) * (when {
             onOil -> 0.85f
-            driftFactor > 0.08f -> (0.56f * driftFactor + 0.10f).coerceAtMost(0.58f)
+            impactActive -> (0.28f + impactSlideSeverity * 0.30f).coerceAtMost(0.58f)
+            driftFactor > 0.06f -> (0.68f * driftFactor + 0.12f).coerceAtMost(0.76f)
             else -> 0.08f
         }) + 0.30f
         vRight = vRight.coerceIn(-maxAllowedSlipSpeed, maxAllowedSlipSpeed)
@@ -1315,11 +1361,11 @@ class RacePhysicsEngine(
             val impactAngleDeg = asin((impactSpeed / totalSpeed).coerceIn(0f, 1f)) * RAD_TO_DEG
             // Car orientation relative to inward normal: -1 = nose-first, +1 = rear-first, ~0 = broadside
             val frontAlign = nFwdX * nx + nFwdZ * nz
-            val isGlancing = impactAngleDeg < 34f || impactSpeed < 16.0f
+            val isGlancing = impactAngleDeg < 48f || impactSpeed < 22.0f
 
             // Emit bright sparks & build corner scratches on wall contact
             if (tangSpeed > 2.0f || impactSpeed > 1.0f) {
-                val strength = ((tangSpeed / 26f) + (impactSpeed / 16f)).coerceIn(0.32f, 1.0f)
+                val strength = ((tangSpeed / 28f) + (impactSpeed / 18f)).coerceIn(0.28f, 0.95f)
                 scrapeIntensity = maxOf(scrapeIntensity, strength)
                 scrapeWorldPos = Vec3(position.x + hitRX, playerProj.groundY + 0.42f, position.z + hitRZ)
                 scrapeNormalX = nx
@@ -1328,7 +1374,7 @@ class RacePhysicsEngine(
                 scrapeTangentX = tx * moveDir
                 scrapeTangentZ = tz * moveDir
 
-                val wear = dt * (0.65f + strength * 1.45f)
+                val wear = dt * (0.55f + strength * 1.15f)
                 when {
                     hitLZ > 0f && hitLX < 0f -> scratchFL = (scratchFL + wear).coerceAtMost(1f)
                     hitLZ > 0f && hitLX > 0f -> scratchFR = (scratchFR + wear).coerceAtMost(1f)
@@ -1338,39 +1384,23 @@ class RacePhysicsEngine(
             }
 
             if (vn < 0f) {
-                // Only severe high-angle impacts (or lethal HP = 0) trigger Crash-Cam!
-                val isHeadOn = frontAlign < -0.68f && impactAngleDeg >= 36f
-                val isRearSlam = frontAlign > 0.60f && impactAngleDeg >= 38f
-                val isBroadsideSlam = abs(frontAlign) <= 0.48f && impactAngleDeg >= 44f
-                val severeBarrierCrash = !isRespawnGhost && !isFinished && (
-                    (isHeadOn && impactSpeed >= 24.5f) ||
-                        (isRearSlam && impactSpeed >= 28.0f) ||
-                        (isBroadsideSlam && impactSpeed >= 27.0f) ||
-                        (impactAngleDeg >= 42f && impactSpeed >= 28.5f) ||
-                        (impactSpeed >= 36.0f)
-                    )
+                // Prevent frustrating false explosions/crash-cams at full HP!
+                // Dramatic crash ONLY occurs when HP actually hits 0 OR on an extreme perpendicular dead-center slam.
+                val catastrophicWallSlam = !isRespawnGhost && !isFinished &&
+                    frontAlign < -0.78f && impactAngleDeg >= 60f && impactSpeed >= 38.0f
 
-                // Moderate impact damages HP based on normal velocity & angle — glancing scrapes deal minimal damage!
                 val contactDamage = if (isGlancing) {
-                    (impactSpeed * 0.14f).coerceAtMost(2.5f)
+                    (impactSpeed * 0.08f).coerceAtMost(1.4f)
                 } else {
-                    ((impactSpeed - 8f) * 1.05f * (0.55f + (impactAngleDeg / 90f) * 0.65f)).coerceIn(3f, 52f)
+                    ((impactSpeed - 12f) * 0.65f * (0.5f + (impactAngleDeg / 90f) * 0.5f)).coerceIn(2f, 28f)
                 }
-                val wouldBeLethal = !isRespawnGhost && !isFinished && contactDamage >= 4f && (playerHealth - contactDamage) <= 0f
+                val wouldBeLethal = !isRespawnGhost && !isFinished && contactDamage >= 2f && (playerHealth - contactDamage) <= 0f
 
-                if (severeBarrierCrash || wouldBeLethal) {
+                if (catastrophicWallSlam || wouldBeLethal) {
+                    wallHitsCount++
                     val contactWorld = Vec3(position.x + hitRX, playerProj.groundY + 0.55f, position.z + hitRZ)
                     playerHealth = (playerHealth - contactDamage.coerceAtLeast(18f)).coerceAtLeast(0f)
-                    val endNorm = (hitLZ / halfBodyL).coerceIn(-1f, 1f)
-                    val sideNorm = (hitLX / halfBodyW).coerceIn(-1f, 1f)
-                    val reason = when {
-                        playerHealth <= 0f -> "DESTRUÍDO!"
-                        isHeadOn && abs(sideNorm) < 0.45f -> "IMPACTO FRONTAL"
-                        isRearSlam || endNorm < -0.45f -> "IMPACTO TRASEIRO"
-                        isBroadsideSlam && impactSpeed >= 29f -> "CAPOTOU!"
-                        isBroadsideSlam -> "IMPACTO LATERAL"
-                        else -> "COLISÃO FORTE"
-                    }
+                    val reason = if (playerHealth <= 0f) "DESTRUÍDO!" else "IMPACTO FRONTAL"
                     triggerDramaticCrash(
                         reason = reason,
                         impactPos = contactWorld,
@@ -1381,81 +1411,71 @@ class RacePhysicsEngine(
                         frontAlign = frontAlign,
                         hitLX = hitLX,
                         hitLZ = hitLZ,
-                        isExplosive = playerHealth <= 0f && impactSpeed >= 32f
+                        isExplosive = playerHealth <= 0f
                     )
                     return
                 } else {
-                    if (contactDamage >= 1.5f && !isRespawnGhost && !isFinished) {
+                    if (contactDamage >= 1.2f && !isRespawnGhost && !isFinished) {
                         playerHealth = (playerHealth - contactDamage).coerceAtLeast(1f)
                     }
+                    // Smooth rail-glide alignment so glancing hits straighten the car right back onto the track!
+                    val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
+                    val awayOffset = if (playerProj.lateralOffset > 0f) -4.0f else 4.0f
+                    val yawErr = wrapAngleDeg((trackYaw + awayOffset) - headingYawDeg)
                     if (isGlancing) {
-                        // Glancing wall scrape: re-normalize post-bounce vector so cos(theta) doesn't kill speed!
-                        val bounce = 0.03f
-                        velX -= (1f + bounce) * vn * nx
-                        velZ -= (1f + bounce) * vn * nz
-                        val newSpd = sqrt(velX * velX + velZ * velZ)
-                        val keepRatio = (0.988f - impactAngleDeg * 0.00085f).coerceIn(0.955f, 0.994f)
-                        val targetSpd = totalSpeed * keepRatio
-                        if (newSpd > 0.5f && newSpd < targetSpd) {
-                            val boostScale = targetSpd / newSpd
-                            velX *= boostScale
-                            velZ *= boostScale
-                        }
-                        // Improved steering correction nudging nose smoothly back off barrier toward track center
-                        val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
-                        val yawErr = wrapAngleDeg(trackYaw - headingYawDeg)
-                        val awayOffset = if (playerProj.lateralOffset > 0f) -6.5f else 6.5f
-                        val targetRecoverYaw = yawErr + awayOffset
-                        headingYawDeg += targetRecoverYaw.coerceIn(-28f, 28f) * (dt * 7.5f).coerceAtMost(0.32f)
-                        omegaRad *= exp(-dt * 10.5).toFloat()
-                        driftFactor *= exp(-dt * 3.0).toFloat()
-                        // Subtle inward velocity push so player pulls cleanly away from corner guardrail
-                        velX += nx * (2.6f * (1f - (impactAngleDeg / 50f).coerceIn(0f, 0.5f)))
-                        velZ += nz * (2.6f * (1f - (impactAngleDeg / 50f).coerceIn(0f, 0.5f)))
+                        val keepSpd = totalSpeed * (0.985f - impactAngleDeg * 0.0005f).coerceIn(0.95f, 0.992f)
+                        val alongSpd = maxOf(0f, velX * ms.fwdX + velZ * ms.fwdZ)
+                        val blendFwd = maxOf(alongSpd, keepSpd * 0.96f)
+                        val pushIn = (1.6f + maxPen * 4.5f).coerceAtMost(4.2f)
+                        velX = ms.fwdX * blendFwd + nx * pushIn
+                        velZ = ms.fwdZ * blendFwd + nz * pushIn
+                        headingYawDeg += yawErr.coerceIn(-45f, 45f) * (dt * 14.0f).coerceAtMost(0.45f)
+                        omegaRad *= exp(-dt * 14.0).toFloat()
+                        driftFactor *= exp(-dt * 5.0).toFloat()
                     } else {
-                        // Moderate angled/corner hit: preserve forward slide momentum smoothly + realistic yaw whip
-                        val bounce = (0.10f + (impactSpeed / 56f) * 0.14f).coerceIn(0.10f, 0.24f)
+                        val bounce = (0.08f + (impactSpeed / 64f) * 0.10f).coerceIn(0.08f, 0.18f)
                         velX -= (1f + bounce) * vn * nx
                         velZ -= (1f + bounce) * vn * nz
                         val newSpd = sqrt(velX * velX + velZ * velZ)
-                        val modKeep = (0.94f - impactAngleDeg * 0.0014f).coerceIn(0.84f, 0.94f)
-                        val targetSpd = totalSpeed * modKeep
+                        val targetSpd = totalSpeed * (0.92f - impactAngleDeg * 0.0012f).coerceIn(0.80f, 0.92f)
                         if (newSpd > 0.5f) {
-                            val scale = (targetSpd / newSpd).coerceIn(0.88f, 1.35f)
+                            val scale = (targetSpd / newSpd).coerceIn(0.85f, 1.25f)
                             velX *= scale
                             velZ *= scale
                         }
-                        val leverSign = if (hitLZ >= 0f) -hitSide else hitSide
-                        omegaRad += leverSign * (impactSpeed / 26f).coerceIn(0.12f, 0.85f) * 0.85f
-                        driftFactor *= 0.60f
-
-                        if (impactSpeed > 14f) {
+                        headingYawDeg += yawErr.coerceIn(-36f, 36f) * (dt * 9.5f).coerceAtMost(0.32f)
+                        omegaRad *= 0.55f
+                        driftFactor *= 0.50f
+                        if (impactSpeed > 18f) {
                             val contactPt = Vec3(position.x + hitRX, playerProj.groundY + 0.45f, position.z + hitRZ)
-                            combat.spawnDebrisBurst(contactPt, velX * 0.5f, velZ * 0.5f, 4 + (impactSpeed / 6f).toInt(), 0.48f)
-                            combat.spawnSmokeBurst(contactPt, 3, includeFire = false)
+                            combat.spawnDebrisBurst(contactPt, velX * 0.4f, velZ * 0.4f, 4, 0.42f)
+                            combat.spawnSmokeBurst(contactPt, 2, includeFire = false)
                         }
                     }
 
+                    // Re-sync local vFwd/vRight cleanly from aligned velocity
+                    vFwd = velX * nFwdX + velZ * nFwdZ
+                    vRight = velX * nRightX + velZ * nRightZ
+
                     if (impactSpeed > 1.5f || (isGlancing && tangSpeed > 6f)) {
                         val intensity = if (isGlancing) {
-                            ((impactSpeed / 24f) + (tangSpeed / 95f)).coerceIn(0.12f, 0.34f)
+                            ((impactSpeed / 26f) + (tangSpeed / 100f)).coerceIn(0.12f, 0.30f)
                         } else {
-                            (impactSpeed / 28f).coerceIn(0.22f, 0.78f)
+                            (impactSpeed / 30f).coerceIn(0.20f, 0.68f)
                         }
-                        // Screen shake ONLY on violent high-speed non-glancing collisions — never on glancing wall scrapes!
-                        if (!isGlancing && impactSpeed >= 15.5f && totalSpeed >= 24f) {
-                            val shake = ((impactSpeed - 14f) / 22f).coerceIn(0.20f, 0.78f)
+                        if (!isGlancing && impactSpeed >= 18.0f && totalSpeed >= 26f) {
+                            val shake = ((impactSpeed - 16f) / 24f).coerceIn(0.18f, 0.65f)
                             collisionCameraShake = maxOf(collisionCameraShake, shake)
                         }
-                        combat.events.damageFlash = maxOf(combat.events.damageFlash, if (isGlancing || impactSpeed < 13f) 0f else intensity * 0.28f)
-                        suspVelY += intensity * (if (isGlancing) 0.16f else 0.34f)
-                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 4f else 14f)
-                        suspRollVel += -hitSide * intensity * (if (isGlancing) 6f else 12f)
-                        // One-shot impact sound ONLY on real fresh impact (never spam while grinding/scraping wall!)
-                        if (impactSpeed >= 4.0f && collisionSoundCooldown <= 0f) {
+                        combat.events.damageFlash = maxOf(combat.events.damageFlash, if (isGlancing || impactSpeed < 16f) 0f else intensity * 0.22f)
+                        suspVelY += intensity * (if (isGlancing) 0.12f else 0.28f)
+                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 3f else 10f)
+                        suspRollVel += -hitSide * intensity * (if (isGlancing) 4f else 10f)
+                        if (impactSpeed >= 4.8f && collisionSoundCooldown <= 0f) {
                             collisionEventSeq++
+                            wallHitsCount++
                             lastCollisionIntensity = intensity
-                            collisionSoundCooldown = 0.44f
+                            collisionSoundCooldown = 0.48f
                         }
                     }
                 }
@@ -1465,10 +1485,13 @@ class RacePhysicsEngine(
             ms = playerProj.sample
         }
 
-        // --- 7. ALIGNED CAR-TO-CAR OBB COLLISIONS (two-body lateral push + lever-arm yaw deflection!) ---
+        // --- 7. TRUE 2D RIGID-BODY CAR-TO-CAR COLLISIONS ---
+        // Exact SAT manifold corner contact point + real car weight (kg) + moment of inertia + Coulomb friction impulse!
+        // Whichever car is lighter, angled harder into the neighbor, or struck forward/rear of its COM pivots & skids realistically.
         if (!isRespawnGhost) {
-            val halfW = 1.06f
-            val halfL = 2.34f
+            val colBuf = FloatArray(16)
+            val pHalfW = halfBodyW
+            val pHalfL = halfBodyL
             for (rival in rivals) {
                 if (rival.respawnTimer > 0f || rival.isOnLoop) continue
                 // Skip cars on a different deck (e.g. Suzuka bridge vs road underneath, Monaco tunnel crossover)
@@ -1477,122 +1500,103 @@ class RacePhysicsEngine(
                 val dz = position.z - rival.position.z
                 if (dx * dx + dz * dz > 30f) continue
 
-                val rYaw = rival.yawDeg * DEG_TO_RAD
-                val rFwdX = sin(rYaw)
-                val rFwdZ = cos(rYaw)
-                val rRightX = -cos(rYaw)
-                val rRightZ = sin(rYaw)
+                val rHalfW = (rival.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)
+                val rHalfL = 2.26f
+                val hit = resolveCarPairRigidBody(
+                    aX = position.x, aZ = position.z,
+                    aYawRad = newYawRad,
+                    aVelX = velX, aVelZ = velZ, aOmegaRad = omegaRad,
+                    aMassKg = massKg, aHalfW = pHalfW, aHalfL = pHalfL,
+                    bX = rival.position.x, bZ = rival.position.z,
+                    bYawRad = rival.yawDeg * DEG_TO_RAD,
+                    bVelX = rival.velX, bVelZ = rival.velZ, bOmegaRad = rival.omegaRad,
+                    bMassKg = rival.carId.weightKg.toFloat(), bHalfW = rHalfW, bHalfL = rHalfL,
+                    restitution = 0.14f,
+                    frictionMu = 0.26f,
+                    out = colBuf
+                )
+                if (hit) {
+                    val prevVX = velX; val prevVZ = velZ; val prevOmegaP = omegaRad
+                    val prevRVX = rival.velX; val prevRVZ = rival.velZ; val prevOmegaR = rival.omegaRad
+                    // Controlled 2D rigid-body impulse blend: gentle taps nudge smoothly; hard angled slams visibly deflect!
+                    val closingRaw = colBuf[14]
+                    val impulseScale = (0.34f + (closingRaw / 18f) * 0.44f).coerceIn(0.32f, 0.72f)
+                    position = Vec3(colBuf[0], position.y, colBuf[1])
+                    velX = prevVX + (colBuf[2] - prevVX) * impulseScale
+                    velZ = prevVZ + (colBuf[3] - prevVZ) * impulseScale
+                    omegaRad = (prevOmegaP + (colBuf[4] - prevOmegaP) * impulseScale).coerceIn(-2.1f, 2.1f)
+                    rival.position = Vec3(colBuf[5], rival.position.y, colBuf[6])
+                    rival.velX = prevRVX + (colBuf[7] - prevRVX) * impulseScale
+                    rival.velZ = prevRVZ + (colBuf[8] - prevRVZ) * impulseScale
+                    rival.omegaRad = (prevOmegaR + (colBuf[9] - prevOmegaR) * impulseScale).coerceIn(-2.4f, 2.4f)
 
-                // Fast oriented bounding-box SAT along player right/forward & rival right/forward
-                var minOverlap = Float.MAX_VALUE
-                var bestNx = 0f
-                var bestNz = 0f
-                var separated = false
-                for (axisIdx in 0 until 4) {
-                    val ax = when (axisIdx) { 0 -> nRightX; 1 -> nFwdX; 2 -> rRightX; else -> rFwdX }
-                    val az = when (axisIdx) { 0 -> nRightZ; 1 -> nFwdZ; 2 -> rRightZ; else -> rFwdZ }
-                    val projA = abs(ax * nRightX + az * nRightZ) * halfW + abs(ax * nFwdX + az * nFwdZ) * halfL
-                    val projB = abs(ax * rRightX + az * rRightZ) * halfW + abs(ax * rFwdX + az * rFwdZ) * halfL
-                    val dist = dx * ax + dz * az
-                    val overlap = (projA + projB) - abs(dist)
-                    if (overlap <= 0f) {
-                        separated = true
-                        break
-                    }
-                    if (overlap < minOverlap) {
-                        minOverlap = overlap
-                        val sgn = if (dist >= 0f) 1f else -1f
-                        bestNx = ax * sgn
-                        bestNz = az * sgn
-                    }
-                }
-                if (!separated && minOverlap > 0f && minOverlap < 4.5f) {
-                    // Equal 50/50 solid positional separation so neither car acts like a brick wall or ghost
-                    val sepA = minOverlap * 0.50f + 0.02f
-                    val sepB = minOverlap * 0.50f + 0.02f
-                    position = Vec3(position.x + bestNx * sepA, position.y, position.z + bestNz * sepA)
-                    rival.position = Vec3(rival.position.x - bestNx * sepB, rival.position.y, rival.position.z - bestNz * sepB)
+                    val contactX = colBuf[10]
+                    val contactZ = colBuf[11]
+                    val nx = colBuf[12]
+                    val nz = colBuf[13]
+                    val closingSpeed = closingRaw
+                    val tangRel = colBuf[15]
 
-                    val rvx = rival.velX
-                    val rvz = rival.velZ
-                    val relVx = velX - rvx
-                    val relVz = velZ - rvz
-                    val rvn = relVx * bestNx + relVz * bestNz
-                    val tx = -bestNz
-                    val tz = bestNx
-                    val tangRel = abs(relVx * tx + relVz * tz)
-
-                    // Lever-arm contact coordinates in each car's local frame (nose vs rear vs side-on!)
-                    val contactX = (position.x + rival.position.x) * 0.5f
-                    val contactZ = (position.z + rival.position.z) * 0.5f
-                    val pRelZ = (contactX - position.x) * nFwdX + (contactZ - position.z) * nFwdZ
-                    val rRelZ = (contactX - rival.position.x) * rFwdX + (contactZ - rival.position.z) * rFwdZ
-                    val pSideDot = bestNx * nRightX + bestNz * nRightZ
-                    val rSideDot = -bestNx * rRightX - bestNz * rRightZ
-                    val isSideGlance = abs(pSideDot) > 0.55f
-
-                    // Always push cars apart laterally when actively pressing into each other (even at low closing speed!)
-                    val closingSpeed = (-rvn).coerceAtLeast(0f)
-                    val pushBase = if (closingSpeed > 0.25f) closingSpeed * (if (isSideGlance) 1.24f else 1.28f) else (minOverlap * 7.5f).coerceAtMost(5.5f)
-                    val maxPush = 18.0f
-                    val impulse = pushBase.coerceIn(0f, maxPush)
-
-                    velX += impulse * bestNx * 0.52f
-                    velZ += impulse * bestNz * 0.52f
-                    rival.velX -= impulse * bestNx * 0.56f
-                    rival.velZ -= impulse * bestNz * 0.56f
-
-                    // Re-sync local vFwd/vRight from pushed velX/velZ so physics step doesn't throw away the push
+                    // Re-sync local vFwd/vRight from the rigid-body post-impact velocity so physics step preserves the push!
                     vFwd = velX * nFwdX + velZ * nFwdZ
                     vRight = velX * nRightX + velZ * nRightZ
 
-                    // Lever-arm yaw deflection: nose/side pit maneuver twists BOTH cars' courses realistically!
-                    val pYawTorque = (-pSideDot) * (pRelZ / halfL).coerceIn(-1f, 1f) * (0.28f + closingSpeed * 0.045f)
-                    val rYawTorque = (-rSideDot) * (rRelZ / halfL).coerceIn(-1f, 1f) * (0.34f + closingSpeed * 0.055f)
-                    omegaRad = (omegaRad + pYawTorque).coerceIn(-2.8f, 2.8f)
-                    headingYawDeg = wrapAngleDeg(headingYawDeg - pYawTorque * 4.2f)
-                    rival.omegaRad = (rival.omegaRad + rYawTorque).coerceIn(-2.8f, 2.8f)
-                    rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg - rYawTorque * 5.0f)
+                    val dOmegaP = abs(omegaRad - prevOmegaP)
+                    val dOmegaR = abs(rival.omegaRad - prevOmegaR)
+                    val pSideDot = nx * nRightX + nz * nRightZ
+                    val isSideGlance = abs(pSideDot) > 0.50f
+                    val tx = -nz
+                    val tz = nx
 
-                    // Nudge rival's planned AI lane away from contact so it visibly yields & gets bumped sideways
-                    val trackPushDot = (-bestNx * ms.rightX - bestNz * ms.rightZ)
+                    // Controlled slide release window (only noticeable on solid side hits, NEVER snaps light rubs!)
+                    if (dOmegaP > 0.22f || closingSpeed > 4.2f) {
+                        val pSev = ((dOmegaP / 2.2f) * 0.55f + (closingSpeed / 22f) * 0.45f).coerceIn(0.14f, 0.78f)
+                        val pDur = (0.16f + pSev * 0.34f).coerceIn(0.16f, 0.50f)
+                        impactSlideTimer = maxOf(impactSlideTimer, pDur)
+                        impactSlideSeverity = maxOf(impactSlideSeverity, pSev)
+                    }
+
+                    // Rival gets matching subtle lane yield & realistic slide recovery
+                    val sepTrackDot = (-nx * ms.rightX - nz * ms.rightZ)
                     val rivalHalfW = (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
-                    val laneShift = trackPushDot * (0.35f + closingSpeed * 0.09f).coerceAtMost(1.8f)
+                    val laneShift = sepTrackDot * (0.14f + closingSpeed * 0.045f + dOmegaR * 0.25f).coerceAtMost(1.35f)
                     rival.plannedLane = (rival.plannedLane + laneShift).coerceIn(-rivalHalfW, rivalHalfW)
-                    rival.lateralOffset = (rival.lateralOffset + trackPushDot * sepB).coerceIn(-rivalHalfW, rivalHalfW)
-                    if (closingSpeed > 2.2f) {
-                        rival.wobbleTimer = maxOf(rival.wobbleTimer, (closingSpeed / 14f).coerceIn(0.18f, 0.55f))
+                    rival.lateralOffset = (rival.lateralOffset + sepTrackDot * 0.03f).coerceIn(-rivalHalfW, rivalHalfW)
+                    if (dOmegaR > 0.22f || closingSpeed > 3.6f) {
+                        val rSev = ((dOmegaR / 2.0f) * 0.55f + (closingSpeed / 20f) * 0.45f).coerceIn(0.16f, 0.80f)
+                        rival.wobbleTimer = maxOf(rival.wobbleTimer, (0.20f + rSev * 0.42f).coerceIn(0.20f, 0.62f))
                         rival.laneCommitTimer = maxOf(rival.laneCommitTimer, 0.35f)
                     }
 
                     // Smooth metallic scrape audio & sparks whenever rubbing side-by-side (separate from thud!)
-                    if (isSideGlance && (tangRel > 1.0f || speedMs > 8f || minOverlap > 0.04f)) {
-                        val scrapeStrength = ((speedMs / 38f) * 0.45f + (closingSpeed / 14f) * 0.35f + (tangRel / 12f) * 0.25f).coerceIn(0.28f, 0.95f)
+                    if ((isSideGlance || tangRel > 1.8f) && (tangRel > 0.9f || speedMs > 8f)) {
+                        val scrapeStrength = ((speedMs / 38f) * 0.40f + (closingSpeed / 16f) * 0.32f + (tangRel / 12f) * 0.24f).coerceIn(0.24f, 0.92f)
                         scrapeIntensity = maxOf(scrapeIntensity, scrapeStrength)
                         scrapeWorldPos = Vec3(contactX, playerProj.groundY + 0.46f, contactZ)
-                        scrapeNormalX = bestNx
-                        scrapeNormalZ = bestNz
+                        scrapeNormalX = nx
+                        scrapeNormalZ = nz
                         scrapeTangentX = tx
                         scrapeTangentZ = tz
                     }
 
                     val intensity = if (isSideGlance) {
-                        (closingSpeed / 18f).coerceIn(0.16f, 0.46f)
+                        (closingSpeed / 22f + dOmegaP * 0.14f).coerceIn(0.14f, 0.42f)
                     } else {
-                        (closingSpeed / 20f).coerceIn(0.24f, 0.82f)
+                        (closingSpeed / 22f).coerceIn(0.20f, 0.72f)
                     }
                     // Camera shake ONLY on violent non-glancing car collisions
-                    if (!isSideGlance && closingSpeed >= 13.5f && speedMs >= 26f) {
-                        val shake = ((closingSpeed - 12f) / 18f).coerceIn(0.22f, 0.82f)
+                    if (!isSideGlance && closingSpeed >= 15.5f && speedMs >= 26f) {
+                        val shake = ((closingSpeed - 14f) / 20f).coerceIn(0.18f, 0.68f)
                         collisionCameraShake = maxOf(collisionCameraShake, shake)
                     }
-                    suspRollVel += -pSideDot * intensity * 12f
+                    suspRollVel += -pSideDot * (intensity + dOmegaP * 0.22f) * 10f
 
                     // Strictly gated ONE-SHOT impact thud: never fire repetitive "ripada" sounds while rubbing!
-                    if (closingSpeed >= 4.4f && collisionSoundCooldown <= 0f) {
+                    if (closingSpeed >= 4.8f && collisionSoundCooldown <= 0f) {
                         collisionEventSeq++
+                        carCollisionsCount++
                         lastCollisionIntensity = intensity
-                        collisionSoundCooldown = 0.42f
+                        collisionSoundCooldown = 0.46f
                     }
                 }
             }
@@ -2036,10 +2040,10 @@ class RacePhysicsEngine(
                 combat.events.explosionIntensity = 0.95f
                 collisionCameraShake = 0.95f
                 val launchVel = (3.8f + (spd / 70f) * 6.2f).coerceIn(3.8f, 9.8f)
-                if (playerHealth <= 0f || spd >= 72f) {
+                if (playerHealth <= 0f) {
                     val yawRad = headingYawDeg * DEG_TO_RAD
                     triggerDramaticCrash(
-                        reason = if (playerHealth <= 0f) "DESTRUÍDO!" else "MINA!",
+                        reason = "DESTRUÍDO!",
                         impactPos = impactPos,
                         normalX = -sin(yawRad) * 0.4f,
                         normalZ = -cos(yawRad) * 0.4f,
@@ -2287,12 +2291,206 @@ class RacePhysicsEngine(
             bagAnchorY = bagAnchorY,
             bagAnchorVisible = bagAnchorVisible && isCombatMode,
             raceCompletionPct = completionPct,
-            leaderboard = sortedBoard
+            leaderboard = sortedBoard,
+            totalRaceTimeMs = totalRaceTimeMs,
+            carCollisionsCount = carCollisionsCount,
+            wallHitsCount = wallHitsCount,
+            powerUpsCollectedCount = combat.powerUpsCollectedCount,
+            powerUpHitsDealtCount = combat.powerUpHitsDealtCount,
+            powerUpHitsTakenCount = combat.powerUpHitsTakenCount
         )
     }
 
-    private companion object {
+    internal companion object {
         const val DEG_TO_RAD = (PI / 180.0).toFloat()
         const val RAD_TO_DEG = (180.0 / PI).toFloat()
+
+        /**
+         * Shared pure-Kotlin 2D rigid-body OBB collision solver with:
+         * - Exact SAT separation normal (pointing from B -> A)
+         * - True deepest-corner manifold contact point (never naive center midpoint!)
+         * - Real vehicle mass (weightKg) and rectangular yaw moment of inertia I = m * (L^2 + W^2) / 12
+         * - Contact-point velocity v_c = v_com + omega x r (verified engine sign convention: +omega = RIGHT = -dYaw)
+         * - Normal restitution impulse + Coulomb tangential friction impulse jT = clamp(-vt/denomT, -mu*jN, mu*jN)
+         *
+         * Writes 16 floats into [out]:
+         * [0..1] aPosXZ, [2..3] aVelXZ, [4] aOmegaRad,
+         * [5..6] bPosXZ, [7..8] bVelXZ, [9] bOmegaRad,
+         * [10..11] contactXZ, [12..13] normalXZ (B->A),
+         * [14] closingSpeed, [15] absTangentialSpeed.
+         */
+        fun resolveCarPairRigidBody(
+            aX: Float, aZ: Float, aYawRad: Float,
+            aVelX: Float, aVelZ: Float, aOmegaRad: Float,
+            aMassKg: Float, aHalfW: Float, aHalfL: Float,
+            bX: Float, bZ: Float, bYawRad: Float,
+            bVelX: Float, bVelZ: Float, bOmegaRad: Float,
+            bMassKg: Float, bHalfW: Float, bHalfL: Float,
+            restitution: Float,
+            frictionMu: Float,
+            out: FloatArray
+        ): Boolean {
+            val aFX = sin(aYawRad); val aFZ = cos(aYawRad)
+            val aRX = -cos(aYawRad); val aRZ = sin(aYawRad)
+            val bFX = sin(bYawRad); val bFZ = cos(bYawRad)
+            val bRX = -cos(bYawRad); val bRZ = sin(bYawRad)
+            val dx = aX - bX
+            val dz = aZ - bZ
+
+            var minOverlap = Float.MAX_VALUE
+            var nx = 0f
+            var nz = 0f
+            for (axisIdx in 0 until 4) {
+                val ax = when (axisIdx) { 0 -> aRX; 1 -> aFX; 2 -> bRX; else -> bFX }
+                val az = when (axisIdx) { 0 -> aRZ; 1 -> aFZ; 2 -> bRZ; else -> bFZ }
+                val projA = abs(ax * aRX + az * aRZ) * aHalfW + abs(ax * aFX + az * aFZ) * aHalfL
+                val projB = abs(ax * bRX + az * bRZ) * bHalfW + abs(ax * bFX + az * bFZ) * bHalfL
+                val dist = dx * ax + dz * az
+                val overlap = (projA + projB) - abs(dist)
+                if (overlap <= 0f) return false
+                if (overlap < minOverlap) {
+                    minOverlap = overlap
+                    val sgn = if (dist >= 0f) 1f else -1f
+                    nx = ax * sgn
+                    nz = az * sgn
+                }
+            }
+            if (minOverlap <= 0f || minOverlap >= 4.5f) return false
+
+            // Find exact deepest penetrating corner(s) of A inside B and B inside A (zero allocations)
+            var sumCX = 0f
+            var sumCZ = 0f
+            var cCount = 0
+            val margin = 0.22f
+            for (ci in 0 until 4) {
+                val sx = if (ci and 1 == 0) 1f else -1f
+                val sz = if (ci and 2 == 0) 1f else -1f
+                // Corner of A tested against B's box
+                val axC = aX + aRX * (sx * aHalfW) + aFX * (sz * aHalfL)
+                val azC = aZ + aRZ * (sx * aHalfW) + aFZ * (sz * aHalfL)
+                val dABx = axC - bX
+                val dABz = azC - bZ
+                val locBR = dABx * bRX + dABz * bRZ
+                val locBF = dABx * bFX + dABz * bFZ
+                if (abs(locBR) <= bHalfW + margin && abs(locBF) <= bHalfL + margin) {
+                    sumCX += axC
+                    sumCZ += azC
+                    cCount++
+                }
+                // Corner of B tested against A's box
+                val bxC = bX + bRX * (sx * bHalfW) + bFX * (sz * bHalfL)
+                val bzC = bZ + bRZ * (sx * bHalfW) + bFZ * (sz * bHalfL)
+                val dBAx = bxC - aX
+                val dBAz = bzC - aZ
+                val locAR = dBAx * aRX + dBAz * aRZ
+                val locAF = dBAx * aFX + dBAz * aFZ
+                if (abs(locAR) <= aHalfW + margin && abs(locAF) <= aHalfL + margin) {
+                    sumCX += bxC
+                    sumCZ += bzC
+                    cCount++
+                }
+            }
+            val contactX = if (cCount > 0) sumCX / cCount else (aX + bX) * 0.5f
+            val contactZ = if (cCount > 0) sumCZ / cCount else (aZ + bZ) * 0.5f
+
+            // Real inverse mass & rectangular prism yaw moment of inertia: I = m * (L^2 + W^2) / 12
+            val safeMassA = aMassKg.coerceAtLeast(450f)
+            val safeMassB = bMassKg.coerceAtLeast(450f)
+            val invMA = 1f / safeMassA
+            val invMB = 1f / safeMassB
+            val lenA = aHalfL * 2f; val widA = aHalfW * 2f
+            val lenB = bHalfL * 2f; val widB = bHalfW * 2f
+            val invIA = 12f / (safeMassA * (lenA * lenA + widA * widA))
+            val invIB = 12f / (safeMassB * (lenB * lenB + widB * widB))
+
+            // Inverse-mass-weighted positional separation (heavier car moves less!)
+            val invMassSum = invMA + invMB
+            val sepMag = minOverlap + 0.018f
+            val outAX = aX + nx * sepMag * (invMA / invMassSum)
+            val outAZ = aZ + nz * sepMag * (invMA / invMassSum)
+            val outBX = bX - nx * sepMag * (invMB / invMassSum)
+            val outBZ = bZ - nz * sepMag * (invMB / invMassSum)
+
+            // Lever arms from each car's center of mass to exact contact point
+            val rAX = contactX - aX
+            val rAZ = contactZ - aZ
+            val rBX = contactX - bX
+            val rBZ = contactZ - bZ
+
+            // Contact-point velocities including rotation: v_rot = (-omega * rZ, +omega * rX)
+            val vACX = aVelX - aOmegaRad * rAZ
+            val vACZ = aVelZ + aOmegaRad * rAX
+            val vBCX = bVelX - bOmegaRad * rBZ
+            val vBCZ = bVelZ + bOmegaRad * rBX
+
+            val relVX = vACX - vBCX
+            val relVZ = vACZ - vBCZ
+            val vn = relVX * nx + relVZ * nz
+            val closingSpeed = (-vn).coerceAtLeast(0f)
+
+            val tx = -nz
+            val tz = nx
+            val vt = relVX * tx + relVZ * tz
+
+            var outAVX = aVelX
+            var outAVZ = aVelZ
+            var outAOmega = aOmegaRad
+            var outBVX = bVelX
+            var outBVZ = bVelZ
+            var outBOmega = bOmegaRad
+
+            if (vn < 0f) {
+                val rACrossN = rAX * nz - rAZ * nx
+                val rBCrossN = rBX * nz - rBZ * nx
+                val denomN = invMA + invMB + rACrossN * rACrossN * invIA + rBCrossN * rBCrossN * invIB
+                val jN = -(1f + restitution) * vn / denomN.coerceAtLeast(1e-6f)
+
+                // Normal impulse
+                val impNX = nx * jN
+                val impNZ = nz * jN
+                outAVX += impNX * invMA
+                outAVZ += impNZ * invMA
+                outAOmega += rACrossN * jN * invIA
+                outBVX -= impNX * invMB
+                outBVZ -= impNZ * invMB
+                outBOmega -= rBCrossN * jN * invIB
+
+                // Coulomb tangential friction impulse (drives real fender-hook spinouts & PIT deflection!)
+                val rACrossT = rAX * tz - rAZ * tx
+                val rBCrossT = rBX * tz - rBZ * tx
+                val denomT = invMA + invMB + rACrossT * rACrossT * invIA + rBCrossT * rBCrossT * invIB
+                val maxFric = frictionMu * jN
+                val jT = (-vt / denomT.coerceAtLeast(1e-6f)).coerceIn(-maxFric, maxFric)
+
+                val impTX = tx * jT
+                val impTZ = tz * jT
+                outAVX += impTX * invMA
+                outAVZ += impTZ * invMA
+                outAOmega += rACrossT * jT * invIA
+                outBVX -= impTX * invMB
+                outBVZ -= impTZ * invMB
+                outBOmega -= rBCrossT * jT * invIB
+            } else if (minOverlap > 0.03f) {
+                // Gentle lateral depenetration velocity when cars steadily lean into each other
+                val biasPush = (minOverlap * 5.2f).coerceAtMost(3.4f)
+                outAVX += nx * biasPush * (invMA / invMassSum)
+                outAVZ += nz * biasPush * (invMA / invMassSum)
+                outBVX -= nx * biasPush * (invMB / invMassSum)
+                outBVZ -= nz * biasPush * (invMB / invMassSum)
+            }
+
+            // Clamp extreme angular velocities to keep physics dramatic yet glitch-free
+            outAOmega = outAOmega.coerceIn(-4.8f, 4.8f)
+            outBOmega = outBOmega.coerceIn(-4.8f, 4.8f)
+
+            out[0] = outAX; out[1] = outAZ
+            out[2] = outAVX; out[3] = outAVZ; out[4] = outAOmega
+            out[5] = outBX; out[6] = outBZ
+            out[7] = outBVX; out[8] = outBVZ; out[9] = outBOmega
+            out[10] = contactX; out[11] = contactZ
+            out[12] = nx; out[13] = nz
+            out[14] = closingSpeed; out[15] = abs(vt)
+            return true
+        }
     }
 }

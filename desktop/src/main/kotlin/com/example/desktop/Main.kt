@@ -6,6 +6,8 @@ import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.DecalStyle
 import com.example.showroom.engine.model.GarageLightingPreset
+import com.example.showroom.engine.model.GraphicsPreset
+import com.example.showroom.engine.model.GraphicsSettings
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.RimStyle
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
@@ -135,6 +137,18 @@ private fun runDesktopGame() {
     var diffIdx = 2 // PROFISSIONAL
     var musicEnabled = true
     var latestScrapeIntensity = 0f
+    var showOptions = false
+    val graphicsPresets = listOf(
+        GraphicsPreset.BAIXO,
+        GraphicsPreset.MEDIO,
+        GraphicsPreset.ALTO,
+        GraphicsPreset.ULTRA,
+        GraphicsPreset.EXTREMO
+    )
+    var graphicsSettings = GraphicsSettings.forPreset(GraphicsPreset.EXTREMO)
+    var fpsAccum = 0f
+    var fpsFrames = 0
+    var currentFps = 60
 
     fun currentConfig() = CarBuildConfig(
         carId = cars[carIdx],
@@ -243,6 +257,7 @@ private fun runDesktopGame() {
                     raceMode = selMode,
                     selectedTrackId = selTrackId,
                     aiDifficulty = selDiff,
+                    graphicsSettings = graphicsSettings,
                     onHudSnapshot = { snap -> latestHud = snap },
                     onAudioTick = { snap, shiftSeq, colSeq, colInt ->
                         audioEngine.update(snap, shiftSeq, colSeq, colInt, latestScrapeIntensity)
@@ -316,6 +331,18 @@ private fun runDesktopGame() {
             "mode" -> modeIdx = (modeIdx + 1) % raceModes.size
             "diff" -> diffIdx = (diffIdx + 1) % difficulties.size
             "music" -> musicEnabled = audioEngine.toggleMusic()
+            "options" -> showOptions = !showOptions
+            "opt_diff" -> diffIdx = (diffIdx + 1) % difficulties.size
+            "opt_gfx" -> {
+                val curIdx = graphicsPresets.indexOf(graphicsSettings.preset).coerceAtLeast(0)
+                val nextPreset = graphicsPresets[(curIdx + 1) % graphicsPresets.size]
+                graphicsSettings = GraphicsSettings.forPreset(nextPreset).copy(
+                    showFpsCounter = graphicsSettings.showFpsCounter
+                )
+            }
+            "opt_mirror" -> graphicsSettings = graphicsSettings.copy(rearViewMirrorEnabled = !graphicsSettings.rearViewMirrorEnabled)
+            "opt_blur" -> graphicsSettings = graphicsSettings.copy(motionBlurEnabled = !graphicsSettings.motionBlurEnabled)
+            "opt_fps" -> graphicsSettings = graphicsSettings.copy(showFpsCounter = !graphicsSettings.showFpsCounter)
             "rev" -> sr?.triggerRev()
             "start_race" -> startRace()
         }
@@ -484,6 +511,14 @@ private fun runDesktopGame() {
         val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
         lastFrameNanos = now
 
+        fpsAccum += dt
+        fpsFrames++
+        if (fpsAccum >= 0.5f) {
+            currentFps = (fpsFrames / fpsAccum).toInt().coerceAtLeast(1)
+            fpsAccum = 0f
+            fpsFrames = 0
+        }
+
         if (screen == AppScreen.SHOWROOM) {
             val sr = activeShowroom()
             sceneManager.updateAndRender(dt)
@@ -497,7 +532,9 @@ private fun runDesktopGame() {
                 aiDifficulty = difficulties[diffIdx % difficulties.size],
                 cameraPreset = camPresets[camIdx],
                 autoOrbit = sr?.autoOrbit ?: true,
-                musicEnabled = musicEnabled
+                musicEnabled = musicEnabled,
+                graphicsSettings = graphicsSettings,
+                showOptions = showOptions
             )
         } else {
             val renderer = activeRace()
@@ -535,7 +572,9 @@ private fun runDesktopGame() {
                     isPaused = racePaused,
                     loadingProgress = raceLoadProgress,
                     loadingText = raceLoadText,
-                    isReady = raceReady
+                    isReady = raceReady,
+                    showFps = graphicsSettings.showFpsCounter,
+                    fps = currentFps
                 )
             }
         }
@@ -543,6 +582,7 @@ private fun runDesktopGame() {
         GLFW.glfwSwapBuffers(window)
     }
 
+    hudOverlay.dispose()
     sceneManager.activeScene?.dispose()
     audioEngine.release()
     Callbacks.glfwFreeCallbacks(window)

@@ -57,7 +57,7 @@ object CarWheelBuilder {
         mb.addLatheX(
             center = Vec3.ZERO,
             profileRX = tireProfile,
-            segments = 24,
+            segments = 40,
             color = tireColor,
             material = VertexMaterial.MATTE_RUBBER,
             colorFn = { pIdx, _ ->
@@ -72,7 +72,7 @@ object CarWheelBuilder {
         // Subtle matte motorsport sidewall stencil arcs (ZERO gloss!)
         val matteStencilMat = VertexMaterial.MATTE_RUBBER
         for (arcStart in listOf(0.0f, PI.toFloat())) {
-            val segs = 6
+            val segs = 10
             val rIn = r * 0.835f
             val rOut = r * 0.865f
             val xFace = halfWidth * 0.988f + 0.003f
@@ -100,7 +100,7 @@ object CarWheelBuilder {
             rimInnerR to -halfWidth * 0.76f,
             rimOuterR to -halfWidth * 0.86f
         )
-        mb.addLatheX(Vec3.ZERO, barrelProfile, 24, barrelColor, VertexMaterial.ALLOY_METAL)
+        mb.addLatheX(Vec3.ZERO, barrelProfile, 40, barrelColor, VertexMaterial.ALLOY_METAL)
 
         // Mirror-polished outer rim lip flange
         val lipProfile = listOf(
@@ -108,7 +108,7 @@ object CarWheelBuilder {
             (rimOuterR - 0.020f) to halfWidth * 0.935f,
             (rimOuterR - 0.022f) to halfWidth * 0.80f
         )
-        mb.addLatheX(Vec3.ZERO, lipProfile, 24, alloyColor.brighten(1.10f), VertexMaterial.CHROME)
+        mb.addLatheX(Vec3.ZERO, lipProfile, 40, alloyColor.brighten(1.10f), VertexMaterial.CHROME)
 
         // Tire valve stem detail
         mb.addStrut(
@@ -123,7 +123,7 @@ object CarWheelBuilder {
             0.088f to halfWidth * 0.40f,
             0.098f to halfWidth * 0.22f
         )
-        mb.addLatheX(Vec3.ZERO, hubProfile, 14, barrelColor.brighten(1.15f), VertexMaterial.ALLOY_METAL)
+        mb.addLatheX(Vec3.ZERO, hubProfile, 24, barrelColor.brighten(1.15f), VertexMaterial.ALLOY_METAL)
 
         val spokeMat = VertexMaterial.ALLOY_METAL
         when (config.rimStyle) {
@@ -137,8 +137,8 @@ object CarWheelBuilder {
                         val p0 = Vec3(halfWidth * 0.36f, sin(a0) * 0.072f, cos(a0) * 0.072f)
                         val pMid = Vec3(halfWidth * 0.68f, sin(aMid) * (rimOuterR * 0.56f), cos(aMid) * (rimOuterR * 0.56f))
                         val p1 = Vec3(halfWidth * 0.80f, sin(a1) * (rimOuterR - 0.018f), cos(a1) * (rimOuterR - 0.018f))
-                        mb.addStrut(p0, pMid, radius = 0.017f, sides = 6, color = alloyColor, material = spokeMat)
-                        mb.addStrut(pMid, p1, radius = 0.015f, sides = 6, color = alloyColor.brighten(1.06f), material = spokeMat)
+                        mb.addStrut(p0, pMid, radius = 0.017f, sides = 8, color = alloyColor, material = spokeMat)
+                        mb.addStrut(pMid, p1, radius = 0.015f, sides = 8, color = alloyColor.brighten(1.06f), material = spokeMat)
                     }
                     // Accent lug boss between split spokes
                     val lx = halfWidth * 0.44f

@@ -23,7 +23,7 @@ internal object TrackBiomeStructures {
         col: Color4,
         halfLen: Float = 17.0f
     ) {
-        val zPositions = listOf(-halfLen, -halfLen * 0.34f, halfLen * 0.34f, halfLen)
+        val zPositions = listOf(-halfLen, -halfLen * 0.5f, 0f, halfLen * 0.5f, halfLen)
         for (z in zPositions) {
             mb.addIBeam(
                 p(Vec3(xBack, -1.5f, z)),
@@ -31,7 +31,24 @@ internal object TrackBiomeStructures {
                 0.56f, 0.56f, 0.10f, 0.12f,
                 col, VertexMaterial.STEEL_STRUCT
             )
+            // Cantilever roof truss diagonal strut
+            mb.addStrut(
+                p(Vec3(xBack, roofHeight - 2.6f, z)),
+                p(Vec3(xBack + 4.4f, roofHeight - 0.3f, z)),
+                radius = 0.14f, sides = 6, color = col, material = VertexMaterial.STEEL_STRUCT
+            )
         }
+        // Horizontal longitudinal bracing beam + glass VIP press box fascia band
+        mb.addStrut(
+            p(Vec3(xBack, roofHeight - 1.2f, -halfLen)),
+            p(Vec3(xBack, roofHeight - 1.2f, halfLen)),
+            radius = 0.18f, sides = 6, color = col, material = VertexMaterial.STEEL_STRUCT
+        )
+        mb.addChamferedPrism(
+            p(Vec3(xBack + 1.2f, roofHeight - 2.2f, 0f)),
+            1.1f, 0.85f, halfLen * 0.78f, 0.12f,
+            Color4.fromHex(0x16293F), VertexMaterial.GLASS
+        )
     }
 
     fun buildGrandstand(
@@ -253,10 +270,19 @@ internal object TrackBiomeStructures {
         val footY = minOf(gs.position.y, VALLEY_Y) - 4.0f
         for (base in listOf(leftBase, rightBase)) {
             mbProps.addIBeam(Vec3(base.x, footY, base.z), base + Vec3(0f, gantryH, 0f), 0.72f, 0.72f, 0.12f, 0.14f, pillarCol, VertexMaterial.STEEL_STRUCT)
-            mbProps.addChamferedPrism(base + Vec3(0f, 0.4f, 0f), 0.88f, 0.4f, 0.88f, 0.1f, pillarCol, VertexMaterial.CONCRETE_MATTE)
+            mbProps.addChamferedPrism(base + Vec3(0f, 0.45f, 0f), 0.96f, 0.45f, 0.96f, 0.12f, pillarCol, VertexMaterial.CONCRETE_MATTE)
+            // Gusset shoulder brace into gantry crossbeam
+            mbProps.addChamferedPrism(base + Vec3(0f, gantryH - 1.35f, 0f), 0.82f, 0.72f, 1.08f, 0.14f, pillarCol, VertexMaterial.STEEL_STRUCT, rotY = yaw)
         }
         mbProps.addIBeam(leftBase + Vec3(0f, gantryH - 0.6f, 0f), rightBase + Vec3(0f, gantryH - 0.6f, 0f), 0.9f, 1.3f, 0.16f, 0.18f, pillarCol, VertexMaterial.STEEL_STRUCT)
         mbProps.addChamferedPrism(gs.position + Vec3(0f, gantryH + 0.25f, 0f), span + 0.8f, 0.78f, 1.25f, 0.18f, beamCol, VertexMaterial.STEEL_STRUCT, rotY = yaw)
+        // Upper architectural crest rail & twin 5-light F1 starting gantry pods
+        mbProps.addChamferedPrism(gs.position + Vec3(0f, gantryH + 1.15f, 0f), span + 1.0f, 0.18f, 0.90f, 0.08f, pillarCol, VertexMaterial.STEEL_STRUCT, rotY = yaw)
+        for (li in -2..2) {
+            val lp = gs.position + gs.right * (li * 1.65f) + Vec3(0f, gantryH - 1.05f, 0f)
+            mbProps.addChamferedPrism(lp, 0.46f, 0.34f, 0.42f, 0.08f, Color4.fromHex(0x11161F), VertexMaterial.DARK_PLASTIC, rotY = yaw)
+            mbEmissives.addChamferedPrism(lp + Vec3(0f, -0.02f, 0f), 0.28f, 0.18f, 0.46f, 0.04f, Color4.fromHex(0xFF2B2B), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+        }
         mbEmissives.addChamferedPrism(gs.position + Vec3(0f, gantryH - 0.55f, 0f), gs.halfWidth + 5.2f, 0.22f, 1.36f, 0.04f, accentCol, VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
     }
 
@@ -279,12 +305,16 @@ internal object TrackBiomeStructures {
         val poleBaseY = (minOf(base.y, VALLEY_Y) - 2.0f - base.y).coerceAtMost(0f)
         mbProps.addLatheY(
             Vec3(base.x, base.y + poleBaseY, base.z),
-            listOf(0.54f to 0f, 0.36f to -poleBaseY + poleH * 0.4f, 0.20f to -poleBaseY + poleH),
-            segments = 6, color = steel, material = VertexMaterial.STEEL_STRUCT, capTop = true
+            listOf(0.58f to 0f, 0.42f to -poleBaseY + poleH * 0.35f, 0.28f to -poleBaseY + poleH * 0.72f, 0.19f to -poleBaseY + poleH),
+            segments = 12, color = steel, material = VertexMaterial.STEEL_STRUCT, capTop = true
         )
+        // Concrete anchor plinth collar
+        mbProps.addLatheY(base, listOf(0.76f to 0f, 0.70f to 0.95f), segments = 12, color = Color4.fromHex(0x64748B), material = VertexMaterial.CONCRETE_MATTE, capTop = true)
         val headCol = if (biome == TrackBiome.SILVERSTONE_METRO) Color4.fromHex(0x00E5FF) else glowLamp
-        mbProps.addChamferedPrism(top + Vec3(0f, 0.35f, 0f), 1.9f, 0.65f, 0.45f, 0.10f, steel, VertexMaterial.STEEL_STRUCT)
-        mbEmissives.addChamferedPrism(top + Vec3(0f, 0.35f, 0f), 1.65f, 0.40f, 0.50f, 0.06f, headCol, VertexMaterial.EMISSIVE_STRONG)
+        // Twin tiered stadium luminaire bank
+        mbProps.addChamferedPrism(top + Vec3(0f, 0.38f, 0f), 2.1f, 0.72f, 0.46f, 0.10f, steel, VertexMaterial.STEEL_STRUCT)
+        mbEmissives.addChamferedPrism(top + Vec3(0f, 0.62f, 0f), 1.85f, 0.20f, 0.52f, 0.04f, headCol, VertexMaterial.EMISSIVE_STRONG)
+        mbEmissives.addChamferedPrism(top + Vec3(0f, 0.16f, 0f), 1.85f, 0.20f, 0.52f, 0.04f, headCol, VertexMaterial.EMISSIVE_STRONG)
     }
 
     /**

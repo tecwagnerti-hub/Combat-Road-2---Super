@@ -82,7 +82,7 @@ object FordGt2017Builder {
         )
 
         val smoothedStations = ArrayList<Station>()
-        val subDivs = 4
+        val subDivs = 7
         for (i in 0 until stations.size - 1) {
             val s0 = stations[(i - 1).coerceAtLeast(0)]
             val s1 = stations[i]
@@ -182,77 +182,84 @@ object FordGt2017Builder {
             }
             mb.addLoft(hRings, paint, paintMat, closedRing = true, capStart = true, capEnd = true)
 
-            // Prominent thick-walled hollow side radiator air scoop (flying buttress intake)
-            // Built clearly proud of the pinched waist so the dark open cavity reads unmistakably from every angle
-            val frameCol = paint.brighten(1.02f)
-            val ductInnerX = 0.655f
-            val ductOuterX = 0.905f
-            val ductCenterX = (ductInnerX + ductOuterX) * 0.5f // 0.780f
-            val ductHalfX = (ductOuterX - ductInnerX) * 0.5f   // 0.125f
-            val ductYBot = 0.285f
-            val ductYTop = 0.655f
-            val ductYMid = (ductYBot + ductYTop) * 0.5f        // 0.470f
-            val ductZFront = -0.34f
-            val ductZBack = -0.84f
-            val ductZMid = (ductZFront + ductZBack) * 0.5f     // -0.59f
-            val ductHalfZ = (ductZFront - ductZBack) * 0.5f    // 0.25f
-
-            // Deep recessed dark radiator backing wall (tucked deep inside the rear of the tunnel, never coplanar)
-            mb.addChamferedPrism(
-                Vec3(sign * (ductInnerX + 0.088f), ductYMid, ductZBack + 0.08f),
-                0.088f, 0.155f, 0.045f, 0.008f,
-                Color4.fromHex(0x05070A), VertexMaterial.MATTE_RUBBER
-            )
-            // Inner body-side tunnel liner (dark shadow wall along the waist side, offset inward so cavity is dark and deep)
-            mb.addChamferedPrism(
-                Vec3(sign * (ductInnerX + 0.014f), ductYMid, ductZMid - 0.02f),
-                0.016f, 0.155f, ductHalfZ - 0.04f, 0.004f,
-                Color4.fromHex(0x0B0E14), VertexMaterial.MATTE_RUBBER
-            )
-            // Thick painted outer scoop wall (sculpted side intake blade that visibly frames the hollow mouth)
-            mb.addChamferedPrism(
-                Vec3(sign * (ductOuterX + 0.020f), ductYMid, ductZMid - 0.01f),
-                0.028f, 0.190f, ductHalfZ + 0.02f, 0.012f,
-                frameCol, paintMat
-            )
-            // Thick painted upper brow lip
-            mb.addChamferedPrism(
-                Vec3(sign * (ductCenterX + 0.012f), ductYTop + 0.020f, ductZMid - 0.01f),
-                ductHalfX + 0.026f, 0.028f, ductHalfZ + 0.02f, 0.010f,
-                frameCol, paintMat
-            )
-            // Thick painted lower sill lip
-            mb.addChamferedPrism(
-                Vec3(sign * (ductCenterX + 0.012f), ductYBot - 0.018f, ductZMid - 0.01f),
-                ductHalfX + 0.024f, 0.026f, ductHalfZ + 0.02f, 0.010f,
-                frameCol, paintMat
-            )
-            // Dark chamfered intake mouth bezel ring (gives strong shadow rim separating paint lip from deep cavity)
-            mb.addChamferedPrism(
-                Vec3(sign * (ductOuterX - 0.010f), ductYMid, ductZFront - 0.03f),
-                0.012f, 0.165f, 0.028f, 0.005f,
-                carbon, VertexMaterial.CARBON_FIBER
-            )
-            // Prominent carbon-fiber horizontal splitter vane & vertical louver fin inside the open cavity
-            mb.addChamferedPrism(
-                Vec3(sign * (ductCenterX + 0.005f), ductYMid, ductZFront - 0.11f),
-                ductHalfX - 0.012f, 0.012f, 0.090f, 0.004f,
-                carbon, VertexMaterial.CARBON_FIBER
-            )
-            mb.addChamferedPrism(
-                Vec3(sign * (ductCenterX + 0.018f), ductYMid - 0.06f, ductZFront - 0.12f),
-                0.010f, 0.105f, 0.055f, 0.003f,
-                Color4.fromHex(0x1B222C), VertexMaterial.CARBON_FIBER
-            )
-            // Angled subtle intercooler fins visible deep inside the cavity
-            for (finIdx in -2..2) {
-                val fy = ductYMid + finIdx * 0.052f
-                mb.addChamferedPrism(
-                    Vec3(sign * (ductCenterX + 0.010f), fy, ductZBack + 0.155f),
-                    ductHalfX - 0.022f, 0.006f, 0.022f, 0.002f,
-                    Color4.fromHex(0x374151), VertexMaterial.STEEL_STRUCT
+            // Sleek organic sculpted teardrop side radiator duct (integrated flush into rear haunch curvature)
+            // Built exclusively with smooth lofts — ZERO boxy slabs!
+            val outerShellRings = listOf(
+                // (z, inX, outX, yBot, yTop) flowing seamlessly from door shoulder into haunch pod
+                floatArrayOf(-0.28f, 0.725f, 0.795f, 0.30f, 0.655f),
+                floatArrayOf(-0.42f, 0.695f, 0.875f, 0.275f, 0.675f),
+                floatArrayOf(-0.62f, 0.675f, 0.925f, 0.265f, 0.700f),
+                floatArrayOf(-0.84f, 0.690f, 0.960f, 0.265f, 0.725f),
+                floatArrayOf(-1.02f, 0.760f, 0.980f, 0.275f, 0.745f)
+            ).map { (z, inX, outX, yBot, yTop) ->
+                val yMid = (yBot + yTop) * 0.5f
+                val lipX = outX + 0.018f
+                val pts = listOf(
+                    Vec3(sign * inX, yBot + 0.015f, z),
+                    Vec3(sign * (outX - 0.03f), yBot, z),
+                    Vec3(sign * lipX, yBot + 0.06f, z),
+                    Vec3(sign * (lipX + 0.014f), yMid, z),
+                    Vec3(sign * lipX, yTop - 0.05f, z),
+                    Vec3(sign * (outX - 0.03f), yTop, z),
+                    Vec3(sign * inX, yTop - 0.015f, z),
+                    Vec3(sign * (inX + 0.018f), yMid, z)
                 )
+                if (sign > 0f) pts else pts.reversed()
             }
+            // Dark recessed interior duct cavity wall tucked just inside the sculpted outer haunch lip
+            val cavityRings = listOf(
+                floatArrayOf(-0.34f, 0.705f, 0.842f, 0.31f, 0.635f),
+                floatArrayOf(-0.56f, 0.680f, 0.892f, 0.29f, 0.660f),
+                floatArrayOf(-0.82f, 0.690f, 0.915f, 0.295f, 0.680f)
+            ).map { (z, inX, outX, yBot, yTop) ->
+                val yMid = (yBot + yTop) * 0.5f
+                val pts = listOf(
+                    Vec3(sign * inX, yBot, z),
+                    Vec3(sign * outX, yBot + 0.025f, z),
+                    Vec3(sign * (outX + 0.008f), yMid, z),
+                    Vec3(sign * outX, yTop - 0.025f, z),
+                    Vec3(sign * inX, yTop, z)
+                )
+                if (sign > 0f) pts else pts.reversed()
+            }
+            mb.addLoft(
+                rings = outerShellRings,
+                color = paint.brighten(1.02f),
+                material = paintMat,
+                closedRing = true,
+                capStart = false,
+                capEnd = true,
+                ringColorFn = { _, segIdx ->
+                    if (segIdx == 6 || segIdx == 7 || segIdx == 0) Color4.fromHex(0x090C12) else paint.brighten(1.02f)
+                },
+                ringMaterialFn = { _, segIdx ->
+                    if (segIdx == 6 || segIdx == 7 || segIdx == 0) VertexMaterial.MATTE_RUBBER else paintMat
+                }
+            )
+            mb.addLoft(
+                rings = cavityRings,
+                color = Color4.fromHex(0x06080C),
+                material = VertexMaterial.MATTE_RUBBER,
+                closedRing = false,
+                capStart = false,
+                capEnd = true
+            )
+            // Single razor-thin curved carbon aero splitter vane inside the teardrop scoop mouth
+            val vaneRings = listOf(
+                Triple(-0.34f, 0.720f, 0.858f),
+                Triple(-0.52f, 0.695f, 0.908f),
+                Triple(-0.74f, 0.700f, 0.930f)
+            ).map { (z, xIn, xOut) ->
+                val y = 0.475f - (z + 0.34f) * 0.04f
+                val pts = listOf(
+                    Vec3(sign * xIn, y - 0.007f, z),
+                    Vec3(sign * xOut, y - 0.005f, z),
+                    Vec3(sign * xOut, y + 0.005f, z),
+                    Vec3(sign * xIn, y + 0.007f, z)
+                )
+                if (sign > 0f) pts else pts.reversed()
+            }
+            mb.addLoft(vaneRings, carbon, VertexMaterial.CARBON_FIBER, closedRing = true, capStart = true, capEnd = true)
         }
 
         // 3. Ultra-smooth 40-segment flush OEM stamped wheel lips

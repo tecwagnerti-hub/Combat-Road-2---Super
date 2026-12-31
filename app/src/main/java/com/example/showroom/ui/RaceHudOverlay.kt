@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -858,7 +859,7 @@ fun RaceHudOverlay(
             }
         }
 
-        // 8. Race Finish Podium Overlay
+        // 8. Race Finish Podium & Technical Telemetry Overlay
         AnimatedVisibility(
             visible = hud.isFinished,
             enter = fadeIn(),
@@ -868,16 +869,18 @@ fun RaceHudOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(AsphaltObsidian.copy(alpha = 0.78f)),
+                    .background(AsphaltObsidian.copy(alpha = 0.72f)),
                 contentAlignment = Alignment.Center
             ) {
+                val totalHits = hud.carCollisionsCount + hud.wallHitsCount
                 Column(
                     modifier = Modifier
-                        .width(380.dp)
+                        .widthIn(max = 460.dp)
+                        .fillMaxWidth(0.92f)
                         .clip(chamferShape(24f))
                         .background(CarbonPanelGlass)
                         .border(2.dp, TrackGreen, chamferShape(24f))
-                        .padding(24.dp),
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -885,33 +888,69 @@ fun RaceHudOverlay(
                         imageVector = Icons.Filled.EmojiEvents,
                         contentDescription = null,
                         tint = RaceAmber,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                     Text(
                         text = stringResource(R.string.label_finish_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = TrackGreen
                     )
                     Text(
-                        text = "${hud.position}º LUGAR",
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp),
+                        text = "${hud.position}º / ${hud.totalRacers}",
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 38.sp),
                         color = TelemetryWhite
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            text = "MELHOR: ${hud.bestLapTimeMs?.let(::formatLapTime) ?: "--:--"}",
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 11.sp,
-                            color = RaceAmber
-                        )
-                        Text(
-                            text = "DRIFT: ${hud.totalDriftScore}",
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 11.sp,
-                            color = SignalCyan
-                        )
+                    // Technical telemetry grid
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(chamferShape(12f))
+                            .background(Color(0x8810161F))
+                            .border(1.dp, Color(0x44FFFFFF), chamferShape(12f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("TEMPO TOTAL", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                            Text(
+                                if (hud.totalRaceTimeMs > 0L) formatLapTime(hud.totalRaceTimeMs) else "--:--",
+                                fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = TelemetryWhite
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("MELHOR VOLTA", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                            Text(
+                                hud.bestLapTimeMs?.let(::formatLapTime) ?: "--:--",
+                                fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = RaceAmber
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("DRIFT SCORE", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                            Text("${hud.totalDriftScore} PTS", fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = SignalCyan)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("BATIDAS SOFRIDAS", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                            Text(
+                                "$totalHits (${hud.carCollisionsCount} CARRO / ${hud.wallHitsCount} MURO)",
+                                fontFamily = JetBrainsMonoFont, fontSize = 11.sp,
+                                color = if (totalHits == 0) TrackGreen else Color(0xFFF97316)
+                            )
+                        }
+                        if (hud.isCombatMode) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("POWER-UPS COLETADOS", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                Text("${hud.powerUpsCollectedCount}", fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = Color(0xFF38BDF8))
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("ACERTOS POWER-UP", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                Text(
+                                    "${hud.powerUpHitsDealtCount} FEITOS / ${hud.powerUpHitsTakenCount} RECEB.",
+                                    fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = RaceAmber
+                                )
+                            }
+                        }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

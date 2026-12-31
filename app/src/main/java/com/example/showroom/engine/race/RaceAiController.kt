@@ -667,14 +667,20 @@ class RaceAiController(
                 (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL || driftStyle > 0.48f)
             val latGrip = when {
                 rival.oilSlipTimer > 0f -> 1.8f
-                rival.wobbleTimer > 0f -> 4.0f
+                rival.wobbleTimer > 0f -> (2.2f + (1f - (rival.wobbleTimer / 1.2f).coerceIn(0f, 1f)) * 2.6f)
                 inHairpinDrift -> (5.2f + (1f - driftStyle) * 3.8f)
                 abs(kBlend) > 0.009f && speedNow > 28f -> 9.0f + car.gripScore * 3.0f
                 else -> 16.5f + car.gripScore * 3.2f
             }
             latSpeed *= exp(-dt * latGrip).toFloat()
 
-            rival.omegaRad += (targetOmega - rival.omegaRad) * (1f - exp(-dt * 11.5).toFloat())
+            // When recently hit sideways (wobbleTimer > 0), soften AI steering snap so impact torque genuinely spins the car!
+            val yawBlendRate = if (rival.wobbleTimer > 0f) {
+                (2.4 + (1.0 - (rival.wobbleTimer / 1.2).coerceIn(0.0, 1.0)) * 4.2)
+            } else {
+                11.5
+            }
+            rival.omegaRad += (targetOmega - rival.omegaRad) * (1f - exp(-dt * yawBlendRate).toFloat())
             val driftYawLead = if (inHairpinDrift) -sign(kBlend) * driftStyle * 0.28f else 0f
             rival.headingYawDeg = wrapAngleDeg(rival.headingYawDeg - (rival.omegaRad + driftYawLead) * dt * RAD_TO_DEG)
 
@@ -744,11 +750,10 @@ class RaceAiController(
             rival.wheelSpinDeg = (rival.wheelSpinDeg + (fwdSpeed / circ) * 360f * dt) % 360f
         }
 
-        // 8. Solid aligned AI-to-AI OBB collision separation (INCLUDING inside the 360° loop via track-local space!)
-        val halfW = 1.06f
-        val halfL = 2.34f
+        // 8. Solid aligned AI-to-AI 2D rigid-body collisions (same mass/inertia/friction solver as player!)
         val loopLatMin = 2.28f
         val loopLongMin = 4.75f
+        val aiColBuf = FloatArray(16)
         for (i in 0 until rivals.size) {
             val a = rivals[i]
             if (a.respawnTimer > 0f) continue
@@ -800,44 +805,36 @@ class RaceAiController(
                 val dz = b.position.z - a.position.z
                 if (dx * dx + dz * dz > 30f) continue
 
-                val yawA = a.yawDeg * DEG_TO_RAD
-                val aFX = sin(yawA); val aFZ = cos(yawA)
-                val aRX = -cos(yawA); val aRZ = sin(yawA)
-                val yawB = b.yawDeg * DEG_TO_RAD
-                val bFX = sin(yawB); val bFZ = cos(yawB)
-                val bRX = -cos(yawB); val bRZ = sin(yawB)
-
-                var minOverlap = Float.MAX_VALUE
-                var bestNx = 0f
-                var bestNz = 0f
-                var separated = false
-                for (axisIdx in 0 until 4) {
-                    val ax = when (axisIdx) { 0 -> aRX; 1 -> aFX; 2 -> bRX; else -> bFX }
-                    val az = when (axisIdx) { 0 -> aRZ; 1 -> aFZ; 2 -> bRZ; else -> bFZ }
-                    val pA = abs(ax * aRX + az * aRZ) * halfW + abs(ax * aFX + az * aFZ) * halfL
-                    val pB = abs(ax * bRX + az * bRZ) * halfW + abs(ax * bFX + az * bFZ) * halfL
-                    val dist = dx * ax + dz * az
-                    val overlap = (pA + pB) - abs(dist)
-                    if (overlap <= 0f) {
-                        separated = true
-                        break
+                val aHalfW = (a.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)
+                val bHalfW = (b.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)
+                val hit = RacePhysicsEngine.resolveCarPairRigidBody(
+                    aX = a.position.x, aZ = a.position.z,
+                    aYawRad = a.yawDeg * DEG_TO_RAD,
+                    aVelX = a.velX, aVelZ = a.velZ, aOmegaRad = a.omegaRad,
+                    aMassKg = a.carId.weightKg.toFloat(), aHalfW = aHalfW, aHalfL = 2.26f,
+                    bX = b.position.x, bZ = b.position.z,
+                    bYawRad = b.yawDeg * DEG_TO_RAD,
+                    bVelX = b.velX, bVelZ = b.velZ, bOmegaRad = b.omegaRad,
+                    bMassKg = b.carId.weightKg.toFloat(), bHalfW = bHalfW, bHalfL = 2.26f,
+                    restitution = 0.14f,
+                    frictionMu = 0.26f,
+                    out = aiColBuf
+                )
+                if (hit) {
+                    val prevOA = a.omegaRad
+                    val prevOB = b.omegaRad
+                    a.position = Vec3(aiColBuf[0], a.position.y, aiColBuf[1])
+                    a.velX = aiColBuf[2]; a.velZ = aiColBuf[3]; a.omegaRad = aiColBuf[4].coerceIn(-2.2f, 2.2f)
+                    b.position = Vec3(aiColBuf[5], b.position.y, aiColBuf[6])
+                    b.velX = aiColBuf[7]; b.velZ = aiColBuf[8]; b.omegaRad = aiColBuf[9].coerceIn(-2.2f, 2.2f)
+                    val closingSpeed = aiColBuf[14]
+                    val dOA = abs(a.omegaRad - prevOA)
+                    val dOB = abs(b.omegaRad - prevOB)
+                    if (dOA > 0.24f || closingSpeed > 3.2f) {
+                        a.wobbleTimer = maxOf(a.wobbleTimer, (0.18f + dOA * 0.28f + closingSpeed * 0.02f).coerceIn(0.18f, 0.55f))
                     }
-                    if (overlap < minOverlap) {
-                        minOverlap = overlap
-                        val sgn = if (dist >= 0f) 1f else -1f
-                        bestNx = ax * sgn
-                        bestNz = az * sgn
-                    }
-                }
-                if (!separated && minOverlap > 0f && minOverlap < 4.5f) {
-                    val push = minOverlap * 0.52f
-                    a.position = Vec3(a.position.x - bestNx * push, a.position.y, a.position.z - bestNz * push)
-                    b.position = Vec3(b.position.x + bestNx * push, b.position.y, b.position.z + bestNz * push)
-                    val relVn = (b.velX - a.velX) * bestNx + (b.velZ - a.velZ) * bestNz
-                    if (relVn < 0f) {
-                        val impulse = -0.58f * relVn
-                        a.velX -= bestNx * impulse; a.velZ -= bestNz * impulse
-                        b.velX += bestNx * impulse; b.velZ += bestNz * impulse
+                    if (dOB > 0.24f || closingSpeed > 3.2f) {
+                        b.wobbleTimer = maxOf(b.wobbleTimer, (0.18f + dOB * 0.28f + closingSpeed * 0.02f).coerceIn(0.18f, 0.55f))
                     }
                 }
             }

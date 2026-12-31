@@ -125,22 +125,25 @@ class RaceAudioEngine(context: Context) {
         val sfxGainScale = master * vSfxVolume
 
         val rpm = snapshot.rpmNormalized.coerceIn(0.14f, 1.0f)
-        val engRate = (enginePitchBase * (0.58f + rpm * 1.18f + if (snapshot.nitroActive) 0.14f else 0f))
-            .coerceIn(0.50f, 2.00f)
-        val engVol = ((0.18f + rpm * 0.34f + if (snapshot.nitroActive) 0.10f else 0f) * engGainScale)
-            .coerceIn(0f, 0.82f)
+        val engRate = (enginePitchBase * (0.64f + rpm * 1.12f + if (snapshot.nitroActive) 0.14f else 0f))
+            .coerceIn(0.55f, 2.00f)
+        val engVol = ((0.30f + rpm * 0.42f + if (snapshot.nitroActive) 0.12f else 0f) * engGainScale)
+            .coerceIn(0f, 0.92f)
 
         if (engineSoundId != 0) {
             if (engineStreamId == 0) {
-                engineStreamId = sp.play(engineSoundId, engVol, engVol, 1, -1, engRate)
-                lastEngVol = engVol
-                lastEngRate = engRate
+                val sid = sp.play(engineSoundId, engVol, engVol, 2, -1, engRate)
+                if (sid != 0) {
+                    engineStreamId = sid
+                    lastEngVol = engVol
+                    lastEngRate = engRate
+                }
             } else {
-                if (abs(engVol - lastEngVol) >= 0.025f) {
+                if (abs(engVol - lastEngVol) >= 0.02f) {
                     sp.setVolume(engineStreamId, engVol, engVol)
                     lastEngVol = engVol
                 }
-                if (abs(engRate - lastEngRate) >= 0.03f) {
+                if (abs(engRate - lastEngRate) >= 0.025f) {
                     sp.setRate(engineStreamId, engRate)
                     lastEngRate = engRate
                 }

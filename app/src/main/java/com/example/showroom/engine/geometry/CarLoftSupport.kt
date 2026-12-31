@@ -35,7 +35,7 @@ object CarLoftSupport {
         return 0.5f * ((2f * p1) + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
     }
 
-    fun smoothStations(raw: List<BodyStation>, subDivs: Int = 4): List<BodyStation> {
+    fun smoothStations(raw: List<BodyStation>, subDivs: Int = 6): List<BodyStation> {
         val out = ArrayList<BodyStation>((raw.size - 1) * subDivs + 1)
         for (i in 0 until raw.size - 1) {
             val s0 = raw[(i - 1).coerceAtLeast(0)]

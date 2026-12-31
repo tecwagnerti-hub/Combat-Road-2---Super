@@ -229,6 +229,7 @@ jobs:
             "--vendor", "Combat Road 2",
             "--win-shortcut",
             "--win-menu",
+            "--win-menu-group", "Combat Road 2 - Super",
             "--win-per-user-install",
             "--win-dir-chooser",
             "--java-options", "-Dorg.lwjgl.util.NoChecks=true"

@@ -140,6 +140,9 @@ class RaceRenderer(
     private val loopRotMatrix = FloatArray(16)
     private var camUp = Vec3.UP
     private var loopCamBlend: Float = 0f
+    private var finishCamLocked: Boolean = false
+    private var finishCamPos: Vec3 = Vec3.ZERO
+    private var finishCamUp: Vec3 = Vec3.UP
 
     fun applyGraphicsSettings(settings: GraphicsSettings) {
         graphicsSettings = settings
@@ -471,6 +474,7 @@ class RaceRenderer(
         initStage = 0
         lastFrameNanos = System.nanoTime()
         hasInitializedCam = false
+        finishCamLocked = false
         startWarmupIfNeeded()
     }
 
@@ -487,6 +491,7 @@ class RaceRenderer(
             pendingCombatActions.clear()
             physics.reset()
             hasInitializedCam = false
+            finishCamLocked = false
             for (s in sparks) s.active = false
             for (ts in tireSmokePool) ts.active = false
             tireSmokeAccum = 0f
@@ -1128,6 +1133,25 @@ class RaceRenderer(
 
     private fun updateCamera(dt: Float) {
         val targetPos = physics.renderPosition
+        if (physics.isFinished) {
+            if (!finishCamLocked) {
+                val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
+                val fwd = Vec3(sin(yawRad), 0f, cos(yawRad))
+                val right = Vec3(-cos(yawRad), 0f, sin(yawRad))
+                // Fixed cinematic finish-line gantry angle slightly ahead and off-line
+                finishCamPos = targetPos + fwd * 8.5f + right * 7.8f + Vec3(0f, 3.4f, 0f)
+                finishCamUp = Vec3.UP
+                finishCamLocked = true
+            }
+            val panRate = (1f - kotlin.math.exp(-dt * 4.5)).toFloat()
+            camPos = Vec3.lerp(camPos, finishCamPos, panRate)
+            camLook = Vec3.lerp(camLook, targetPos + Vec3(0f, 0.78f, 0f), (1f - kotlin.math.exp(-dt * 6.0)).toFloat())
+            camUp = Vec3.lerp(camUp, finishCamUp, panRate).normalized()
+            camFov += (46f - camFov) * (1f - kotlin.math.exp(-dt * 3.5)).toFloat()
+            return
+        } else if (finishCamLocked) {
+            finishCamLocked = false
+        }
         if (physics.isCrashing) {
             // Crisp Wreckfest-style tracking Crash-Cam: snappy arc around the real impact point
             val t = physics.crashRealTimer

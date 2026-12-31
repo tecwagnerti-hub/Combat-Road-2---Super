@@ -31,6 +31,12 @@ class CombatEngine(
 
     // Blur-style 3-slot floating bag (starts completely EMPTY — drive through glowing track orbs to fill!)
     val bagSlots: Array<PowerUpSlot?> = arrayOfNulls(3)
+    var powerUpsCollectedCount: Int = 0
+        private set
+    var powerUpHitsDealtCount: Int = 0
+        private set
+    var powerUpHitsTakenCount: Int = 0
+        private set
     var selectedSlotIndex: Int = 0
         private set
 
@@ -142,6 +148,9 @@ class CombatEngine(
         bagSlots[0] = null
         bagSlots[1] = null
         bagSlots[2] = null
+        powerUpsCollectedCount = 0
+        powerUpHitsDealtCount = 0
+        powerUpHitsTakenCount = 0
         selectedSlotIndex = 0
 
         events.lastToast = ""
@@ -710,6 +719,7 @@ class CombatEngine(
                 if (dx * dx + dz * dz < 3.4f * 3.4f) {
                     if (grantPowerUpToPlayer(p.type, onPlayerFullNitro)) {
                         p.respawnTimer = 8.0f
+                        powerUpsCollectedCount++
                     }
                 }
             }
@@ -791,6 +801,7 @@ class CombatEngine(
                         spawnDebrisBurst(h.position, h.velX * 0.25f, h.velZ * 0.25f, 16, 1.15f)
                         spawnSmokeBurst(h.position, 12, includeFire = true)
                         onPlayerMineHit(h.position, playerSpeedMs)
+                        powerUpHitsTakenCount++
                         hIter.remove()
                         continue
                     }
@@ -811,6 +822,7 @@ class CombatEngine(
                         spawnSmokeBurst(h.position, 10, includeFire = true)
                         val launch = (3.8f + (r.speedMs / 65f) * 6.5f).coerceIn(3.8f, 10.5f)
                         onRivalHit(r, 42f, launch, 1.35f, h.position, true, h.velX * 0.16f, h.velZ * 0.16f)
+                        if (h.ownerIndex == -1) powerUpHitsDealtCount++
                         break
                     }
                 }
@@ -827,6 +839,7 @@ class CombatEngine(
                     if (inside && (h.hitMask and playerBit) == 0) {
                         h.hitMask = h.hitMask or playerBit
                         onPlayerOilHit()
+                        powerUpHitsTakenCount++
                         showToast("MANCHA DE ÓLEO!", 1.2f)
                     } else if (!inside && (h.hitMask and playerBit) != 0) {
                         h.hitMask = h.hitMask and playerBit.inv()
@@ -993,9 +1006,11 @@ class CombatEngine(
                     if (pr.kind == ProjectileKind.ENERGY_BOLT) {
                         spawnExplosion(ExplosionKind.CYAN_ENERGY, pr.position, 5.5f, 0.55f)
                         onPlayerBoltHit(pr.position)
+                        powerUpHitsTakenCount++
                     } else {
                         spawnExplosion(ExplosionKind.IMPACT_FLASH, pr.position, 2.2f, 0.22f)
                         onPlayerBulletHit(pr.position)
+                        powerUpHitsTakenCount++
                     }
                     pIter.remove()
                     continue
@@ -1018,6 +1033,7 @@ class CombatEngine(
                         spawnExplosion(ExplosionKind.CYAN_ENERGY, pr.position, 6.2f, 0.50f)
                         spawnDebrisBurst(pr.position, pr.velX * 0.22f, pr.velZ * 0.22f, 12, 0.95f)
                         onRivalHit(r, 36f, 4.8f, 1.15f, pr.position, true, pr.velX * 0.14f, pr.velZ * 0.14f)
+                        if (pr.ownerIndex == -1) powerUpHitsDealtCount++
                     } else {
                         spawnExplosion(ExplosionKind.IMPACT_FLASH, pr.position, 2.2f, 0.22f)
                         // Machine gun destabilizes the hit target noticeably!
@@ -1026,6 +1042,7 @@ class CombatEngine(
                         val pushLatX = (-pr.velZ / dLen) * sideSign * 7.5f
                         val pushLatZ = (pr.velX / dLen) * sideSign * 7.5f
                         onRivalHit(r, 15f, 1.1f, 0.72f, pr.position, false, pushLatX, pushLatZ)
+                        if (pr.ownerIndex == -1) powerUpHitsDealtCount++
                     }
                     break
                 }
@@ -1090,6 +1107,7 @@ class CombatEngine(
                     val pushSpeed = 30f
                     spawnExplosion(ExplosionKind.PURPLE_DISARM, r.position + Vec3(0f, 0.8f, 0f), 3.4f, 0.36f)
                     onRivalHit(r, 36f, 3.8f, 1.15f, r.position, false, (dx / d) * pushSpeed, (dz / d) * pushSpeed)
+                    if (sw.ownerIndex == -1) powerUpHitsDealtCount++
                 }
             }
             // Blast player forcefully if rival fired Shellshock
@@ -1101,6 +1119,7 @@ class CombatEngine(
                     sw.hitMask = sw.hitMask or pBit
                     val d = sqrt(dx * dx + dz * dz).coerceAtLeast(0.1f)
                     onPlayerShellshockHit((dx / d) * 28f, (dz / d) * 28f)
+                    powerUpHitsTakenCount++
                 }
             }
         }
