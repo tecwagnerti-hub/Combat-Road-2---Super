@@ -507,14 +507,13 @@ class RaceAiController(
 
             if (ms.isLoop && rival.loopExitGraceTimer <= 0f) {
                 // Analytical lock inside the giant 360° vertical loop with individual pace & lane dodging!
-                val maxLoopLat = (ms.halfWidth - 2.9f).coerceAtLeast(3.2f)
+                val maxLoopLat = RacePhysicsEngine.maxLoopLateralOffset(ms.halfWidth)
                 val targetLat = rival.plannedLane.coerceIn(-maxLoopLat, maxLoopLat)
                 val latDiff = targetLat - rival.lateralOffset
                 val newLat = (rival.lateralOffset + latDiff * (1f - exp(-dt * 5.0).toFloat())).coerceIn(-maxLoopLat, maxLoopLat)
-                val loopMax = (maxOf(carTopSpeedMs * 1.24f, 90f) * (0.94f + (personalSkill - 0.94f) * 0.9f))
-                    .let { min(it, trafficSpeedCap.coerceAtLeast(52f)) }
+                val loopMax = min(carTopSpeedMs * 1.15f, trafficSpeedCap.coerceAtLeast(52f))
                 val loopMinFloor = maxOf(46f, min(speedNow, 62f))
-                val loopSpeed = (speedNow + (carAccelMs2 * 1.45f) * dt).coerceIn(loopMinFloor, maxOf(loopMax, 66f))
+                val loopSpeed = (speedNow + (carAccelMs2 * 1.45f) * dt).coerceIn(loopMinFloor, maxOf(loopMax, loopMinFloor))
                 val ds = loopSpeed * dt
                 val nextProg = (rival.progress + ds * invTrackLen) % 1f
                 val prevLoopRel = rival.relProgress
@@ -696,23 +695,48 @@ class RaceAiController(
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
 
-            // Strict barrier containment aligned with visual guardrails (including Monaco & bridges!)
-            val railOffset = if (ms.isBridge || track.theme.biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
-            val maxAllowedLat = if (rival.airY > 0.4f || rival.wobbleTimer > 0.4f) {
-                ms.halfWidth + railOffset - 1.15f
-            } else {
-                (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
+            // EXACT same 4-corner guardrail/fence barrier containment as player (NO fake kerb wall!)
+            val wallFaceDist = RacePhysicsEngine.barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome)
+            val botHalfW = (car.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)
+            val botHalfL = 2.26f
+            val centerLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
+            var maxPen = 0f
+            var hitSide = 0f
+            for (cIdx in 0 until 4) {
+                val lx = if (cIdx % 2 == 0) botHalfW else -botHalfW
+                val lz = if (cIdx < 2) botHalfL else -botHalfL
+                val rx = nrX * lx + nfX * lz
+                val rz = nrZ * lx + nfZ * lz
+                val cornerLat = centerLat + (rx * ms.rightX + rz * ms.rightZ)
+                if (abs(cornerLat) > wallFaceDist) {
+                    val pen = abs(cornerLat) - wallFaceDist
+                    if (pen > maxPen) {
+                        maxPen = pen
+                        hitSide = if (cornerLat > 0f) 1f else -1f
+                    }
+                }
             }
-            val nextLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
-            if (abs(nextLat) > maxAllowedLat) {
-                val side = if (nextLat > 0f) 1f else -1f
-                val pen = abs(nextLat) - maxAllowedLat
-                nextX -= ms.rightX * side * pen
-                nextZ -= ms.rightZ * side * pen
-                val vn = rival.velX * (-ms.rightX * side) + rival.velZ * (-ms.rightZ * side)
+            if (maxPen > 0f) {
+                val nx = -ms.rightX * hitSide
+                val nz = -ms.rightZ * hitSide
+                val tx = -nz
+                val tz = nx
+                nextX += nx * (maxPen + 0.02f)
+                nextZ += nz * (maxPen + 0.02f)
+                val vn = rival.velX * nx + rival.velZ * nz
+                val vt = rival.velX * tx + rival.velZ * tz
                 if (vn < 0f) {
-                    rival.velX -= 1.05f * vn * (-ms.rightX * side)
-                    rival.velZ -= 1.05f * vn * (-ms.rightZ * side)
+                    val impactSpeed = -vn
+                    val totalSpeed = maxOf(rival.speedMs, 0.1f)
+                    val impactAngleDeg = asin((impactSpeed / totalSpeed).coerceIn(0f, 1f)) * RAD_TO_DEG
+                    val isGlancing = impactAngleDeg < 48f || impactSpeed < 22.0f
+                    val rest = if (isGlancing) 0.12f else 0.24f
+                    rival.velX -= (1f + rest) * vn * nx
+                    rival.velZ -= (1f + rest) * vn * nz
+                    val scrub = if (isGlancing) (0.015f * dt * 60f).coerceAtMost(0.06f) else 0.10f
+                    rival.velX -= vt * scrub * tx
+                    rival.velZ -= vt * scrub * tz
+                    rival.speedMs = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
                 }
                 val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
                 rival.headingYawDeg += wrapAngleDeg(trackYaw - rival.headingYawDeg) * (dt * 4.5f).coerceAtMost(0.25f)
@@ -767,7 +791,7 @@ class RaceAiController(
                     if (abs(dArc) < loopLongMin && abs(dLat) < loopLatMin) {
                         val penLat = loopLatMin - abs(dLat)
                         val penLong = loopLongMin - abs(dArc)
-                        val maxLat = (track.samples[a.hintSampleIdx.coerceIn(0, count - 1)].halfWidth - 2.8f).coerceAtLeast(3.2f)
+                        val maxLat = RacePhysicsEngine.maxLoopLateralOffset(track.samples[a.hintSampleIdx.coerceIn(0, count - 1)].halfWidth)
                         if (penLat <= penLong) {
                             val sgn = if (dLat >= 0f) 1f else -1f
                             val shift = penLat * 0.52f

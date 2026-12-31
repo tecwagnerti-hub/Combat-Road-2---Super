@@ -964,7 +964,7 @@ class RacePhysicsEngine(
         if (ms.isLoop && !isFinished && loopExitGraceTimer <= 0f) {
             currentSectorName = ms.sectorName
             val prevProg = playerProj.progress
-            val maxLoopLat = (ms.halfWidth - 2.6f).coerceAtLeast(3.5f)
+            val maxLoopLat = maxLoopLateralOffset(ms.halfWidth)
             var nextLat = (playerProj.lateralOffset + steerSmoothed * 17.5f * dt)
                 .coerceIn(-maxLoopLat, maxLoopLat)
             val loopMinSpeed = maxOf(46f, minOf(speedMs, 64f))
@@ -1311,8 +1311,7 @@ class RacePhysicsEngine(
         ms = playerProj.sample
         currentSectorName = ms.sectorName
 
-        val railOffset = if (ms.isBridge || track.theme.biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
-        val wallFaceDist = (ms.halfWidth + railOffset - 0.12f).coerceAtLeast(ms.halfWidth + 0.5f)
+        val wallFaceDist = barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome)
         val sampleRX = ms.rightX
         val sampleRZ = ms.rightZ
 
@@ -1558,10 +1557,11 @@ class RacePhysicsEngine(
 
                     // Rival gets matching subtle lane yield & realistic slide recovery
                     val sepTrackDot = (-nx * ms.rightX - nz * ms.rightZ)
-                    val rivalHalfW = (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
+                    val rivalRoadLane = (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
+                    val rivalWallLat = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome) - (rival.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)).coerceAtLeast(3.0f)
                     val laneShift = sepTrackDot * (0.14f + closingSpeed * 0.045f + dOmegaR * 0.25f).coerceAtMost(1.35f)
-                    rival.plannedLane = (rival.plannedLane + laneShift).coerceIn(-rivalHalfW, rivalHalfW)
-                    rival.lateralOffset = (rival.lateralOffset + sepTrackDot * 0.03f).coerceIn(-rivalHalfW, rivalHalfW)
+                    rival.plannedLane = (rival.plannedLane + laneShift).coerceIn(-rivalRoadLane, rivalRoadLane)
+                    rival.lateralOffset = (rival.lateralOffset + sepTrackDot * 0.03f).coerceIn(-rivalWallLat, rivalWallLat)
                     if (dOmegaR > 0.22f || closingSpeed > 3.6f) {
                         val rSev = ((dOmegaR / 2.0f) * 0.55f + (closingSpeed / 20f) * 0.45f).coerceIn(0.16f, 0.80f)
                         rival.wobbleTimer = maxOf(rival.wobbleTimer, (0.20f + rSev * 0.42f).coerceIn(0.20f, 0.62f))
@@ -1892,7 +1892,7 @@ class RacePhysicsEngine(
         // Keep wreck inside outer barriers while bouncing wildly off guardrails
         var clampedX = nextX
         var clampedZ = nextZ
-        val wallLimit = ms.halfWidth + 4.4f
+        val wallLimit = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome) - halfBodyW).coerceAtLeast(ms.halfWidth + 0.5f)
         if (abs(playerProj.lateralOffset) > wallLimit) {
             val side = if (playerProj.lateralOffset > 0f) 1f else -1f
             val pen = abs(playerProj.lateralOffset) - wallLimit
@@ -2304,6 +2304,15 @@ class RacePhysicsEngine(
     internal companion object {
         const val DEG_TO_RAD = (PI / 180.0).toFloat()
         const val RAD_TO_DEG = (180.0 / PI).toFloat()
+
+        /** Single source of truth for the physical fence/guardrail lateral distance (shared by player & AI). */
+        fun barrierWallFaceDist(halfWidth: Float, isBridge: Boolean, biome: TrackBiome): Float {
+            val railOffset = if (isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+            return (halfWidth + railOffset - 0.12f).coerceAtLeast(halfWidth + 0.5f)
+        }
+
+        /** Single source of truth for 360° vertical loop lateral wall containment (shared by player & AI). */
+        fun maxLoopLateralOffset(halfWidth: Float): Float = (halfWidth - 2.6f).coerceAtLeast(3.5f)
 
         /**
          * Shared pure-Kotlin 2D rigid-body OBB collision solver with:
