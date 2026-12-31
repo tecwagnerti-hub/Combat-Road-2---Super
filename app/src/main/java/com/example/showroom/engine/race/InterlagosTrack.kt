@@ -96,6 +96,8 @@ class InterlagosTrack(val trackId: String = "austin") {
     val normalizedMinimapPoints: List<Pair<Float, Float>>
     val loopCenter: Vec3?
     val loopRadius: Float
+    val startFinishIdx: Int
+    val startLineProgress: Float
 
     private class RawNode(
         val pos: Vec3,
@@ -357,6 +359,8 @@ class InterlagosTrack(val trackId: String = "austin") {
             if (r > maxR) maxR = r
         }
         maxRadius = maxR
+        startFinishIdx = builtSamples.indexOfFirst { it.sectorName == definition.defaultGridSector }.coerceAtLeast(15)
+        startLineProgress = (builtSamples[startFinishIdx].distance / totalLength).coerceIn(0f, 0.999f)
 
         // Generate nitro boost pads (Silverstone Metro 360° has nitro EVERYWHERE, especially into & inside the loop!)
         val pads = ArrayList<TrackBoostPad>()
@@ -451,6 +455,13 @@ class InterlagosTrack(val trackId: String = "austin") {
         val span = (d1 - d0).coerceAtLeast(1e-4f)
         outIdxAndT[0] = ((targetDist - d0) / span).coerceIn(0f, 1f)
         return i0
+    }
+
+    /**
+     * Progress normalized relative to the real checkered start/finish gantry (0.0f = crossing line).
+     */
+    fun relativeProgress(rawProgress: Float): Float {
+        return (((rawProgress - startLineProgress) % 1f) + 1f) % 1f
     }
 
     fun sampleAtProgress(progress: Float): TrackSample {
@@ -681,8 +692,13 @@ class InterlagosTrack(val trackId: String = "austin") {
         out.sectorName = if (t < 0.5f) a.sectorName else b.sectorName
         out.isBridge = if (t < 0.5f) a.isBridge else b.isBridge
         out.isTunnel = if (t < 0.5f) a.isTunnel else b.isTunnel
-        out.isLoop = if (t < 0.5f) a.isLoop else b.isLoop
-        out.loopAngleRad = a.loopAngleRad + (b.loopAngleRad - a.loopAngleRad) * t
+        val exitingLoop = a.isLoop && !b.isLoop
+        out.isLoop = if (exitingLoop) (t < 0.995f) else if (t < 0.5f) a.isLoop else b.isLoop
+        out.loopAngleRad = if (exitingLoop) {
+            a.loopAngleRad + ((2f * PI.toFloat()) - a.loopAngleRad) * t
+        } else {
+            a.loopAngleRad + (b.loopAngleRad - a.loopAngleRad) * t
+        }
     }
 
     private fun interpolateSamples(a: TrackSample, b: TrackSample, t: Float): TrackSample {
@@ -690,6 +706,13 @@ class InterlagosTrack(val trackId: String = "austin") {
         val fwd = Vec3.lerp(a.forward, b.forward, t).normalized()
         val right = Vec3.lerp(a.right, b.right, t).normalized()
         val up = Vec3.lerp(a.up, b.up, t).normalized()
+        val exitingLoop = a.isLoop && !b.isLoop
+        val loopFlag = if (exitingLoop) (t < 0.995f) else if (t < 0.5f) a.isLoop else b.isLoop
+        val loopAng = if (exitingLoop) {
+            a.loopAngleRad + ((2f * PI.toFloat()) - a.loopAngleRad) * t
+        } else {
+            a.loopAngleRad + (b.loopAngleRad - a.loopAngleRad) * t
+        }
         return TrackSample(
             index = a.index,
             distance = a.distance,
@@ -705,14 +728,13 @@ class InterlagosTrack(val trackId: String = "austin") {
             sectorName = if (t < 0.5f) a.sectorName else b.sectorName,
             isBridge = if (t < 0.5f) a.isBridge else b.isBridge,
             isTunnel = if (t < 0.5f) a.isTunnel else b.isTunnel,
-            isLoop = if (t < 0.5f) a.isLoop else b.isLoop,
-            loopAngleRad = a.loopAngleRad + (b.loopAngleRad - a.loopAngleRad) * t
+            isLoop = loopFlag,
+            loopAngleRad = loopAng
         )
     }
 
     fun getStartGridTransform(slotIndex: Int): Pair<Vec3, Float> {
-        val startIdx = samples.indexOfFirst { it.sectorName == definition.defaultGridSector }.coerceAtLeast(24)
-        val startDist = samples[startIdx].distance
+        val startDist = samples[startFinishIdx].distance
         val backMeters = (slotIndex / 2) * 9.8f + if (slotIndex == 0) 0f else 6.8f
         val targetDist = ((startDist - backMeters) % totalLength + totalLength) % totalLength
         val sample = sampleAtProgress((targetDist / totalLength).coerceIn(0f, 0.9999f))

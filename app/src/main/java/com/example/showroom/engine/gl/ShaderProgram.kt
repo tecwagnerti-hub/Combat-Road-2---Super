@@ -56,6 +56,7 @@ class ShaderProgram {
     var uBrakeFwd2 = -1
     var uBrakeFwd3 = -1
     var uNitroActive = -1
+    var uHeadlightStrength = -1
     var uVfxMode = -1
     var uVfxParams = -1
     var uVfxColor = -1
@@ -131,6 +132,7 @@ class ShaderProgram {
         uBrakeFwd2 = GLES20.glGetUniformLocation(program, "uBrakeFwd2")
         uBrakeFwd3 = GLES20.glGetUniformLocation(program, "uBrakeFwd3")
         uNitroActive = GLES20.glGetUniformLocation(program, "uNitroActive")
+        uHeadlightStrength = GLES20.glGetUniformLocation(program, "uHeadlightStrength")
         uVfxMode = GLES20.glGetUniformLocation(program, "uVfxMode")
         uVfxParams = GLES20.glGetUniformLocation(program, "uVfxParams")
         uVfxColor = GLES20.glGetUniformLocation(program, "uVfxColor")
@@ -242,6 +244,7 @@ class ShaderProgram {
             uniform vec2 uBrakeFwd2;
             uniform vec2 uBrakeFwd3;
             uniform float uNitroActive;    // 1.0 when player Nitro is active
+            uniform float uHeadlightStrength; // 1.0 on night/dusk tracks or inside tunnels
             uniform float uVfxMode;        // 0=scene, 1..10=procedural volumetric VFX pass
             uniform vec4 uVfxParams;       // x=age01, y=seed, z=intensity, w=extra
             uniform vec4 uVfxColor;        // primary RGB + alpha
@@ -397,7 +400,7 @@ class ShaderProgram {
                 return sky;
             }
 
-            // --- Physical twin-taillight illumination projected directly onto real bumpy asphalt ---
+            // --- Subtle, realistic twin-taillight illumination projected onto asphalt when braking ---
             vec3 evalBrakeSpillForCar(
                 vec3 fragPos,
                 vec3 N,
@@ -409,29 +412,28 @@ class ShaderProgram {
                 float strength = carData.w;
                 if (strength <= 0.01) return vec3(0.0);
                 float dy = abs(fragPos.y - carData.y);
-                if (dy > 3.2) return vec3(0.0);
+                if (dy > 2.6) return vec3(0.0);
                 vec2 rel = fragPos.xz - carData.xz;
                 float alongRear = -dot(rel, carFwd);
-                if (alongRear < 0.8 || alongRear > 10.5) return vec3(0.0);
+                if (alongRear < 0.7 || alongRear > 6.8) return vec3(0.0);
                 vec2 right = vec2(-carFwd.y, carFwd.x);
                 float lat = dot(rel, right);
-                if (abs(lat) > 4.8) return vec3(0.0);
+                if (abs(lat) > 3.4) return vec3(0.0);
 
-                // Twin taillight world origins positioned cleanly behind the rear fascia
                 vec3 carBase = carData.xyz;
-                vec2 lampPosXZ_L = carBase.xz - carFwd * 2.15 - right * 0.62;
-                vec2 lampPosXZ_R = carBase.xz - carFwd * 2.15 + right * 0.62;
-                vec3 pL = vec3(lampPosXZ_L.x, carBase.y + 0.68, lampPosXZ_L.y);
-                vec3 pR = vec3(lampPosXZ_R.x, carBase.y + 0.68, lampPosXZ_R.y);
+                vec2 lampPosXZ_L = carBase.xz - carFwd * 2.15 - right * 0.60;
+                vec2 lampPosXZ_R = carBase.xz - carFwd * 2.15 + right * 0.60;
+                vec3 pL = vec3(lampPosXZ_L.x, carBase.y + 0.66, lampPosXZ_L.y);
+                vec3 pR = vec3(lampPosXZ_R.x, carBase.y + 0.66, lampPosXZ_R.y);
 
                 vec3 vL = pL - fragPos;
                 vec3 vR = pR - fragPos;
-                float dL2 = dot(vL, vL) + 0.42;
-                float dR2 = dot(vR, vR) + 0.42;
+                float dL2 = dot(vL, vL) + 0.75;
+                float dR2 = dot(vR, vR) + 0.75;
                 vec3 lDirL = normalize(vL);
                 vec3 lDirR = normalize(vR);
 
-                float rearCone = smoothstep(0.6, 2.0, alongRear) * (1.0 - smoothstep(4.2, 10.5, alongRear));
+                float rearCone = smoothstep(0.65, 1.85, alongRear) * (1.0 - smoothstep(3.2, 6.8, alongRear));
                 float attL = (1.0 / dL2) * rearCone;
                 float attR = (1.0 / dR2) * rearCone;
                 float ndlL = max(dot(N, lDirL), 0.0);
@@ -439,15 +441,62 @@ class ShaderProgram {
 
                 vec3 hL = normalize(lDirL + V);
                 vec3 hR = normalize(lDirR + V);
-                float shininess = mix(42.0, 12.0, roadRough);
-                float specL = pow(max(dot(N, hL), 0.0001), shininess) * (1.0 - roadRough * 0.68);
-                float specR = pow(max(dot(N, hR), 0.0001), shininess) * (1.0 - roadRough * 0.68);
+                float shininess = mix(38.0, 12.0, roadRough);
+                float specL = pow(max(dot(N, hL), 0.0001), shininess) * (1.0 - roadRough * 0.72);
+                float specR = pow(max(dot(N, hR), 0.0001), shininess) * (1.0 - roadRough * 0.72);
 
-                vec3 ruby = vec3(1.0, 0.06, 0.08);
-                vec3 hotCoral = vec3(1.0, 0.24, 0.14);
+                vec3 ruby = vec3(0.95, 0.06, 0.07);
+                vec3 hotCoral = vec3(1.0, 0.20, 0.12);
                 float diffSum = attL * ndlL + attR * ndlR;
                 float specSum = attL * specL + attR * specR;
-                return (ruby * diffSum * 1.15 + hotCoral * specSum * 2.05) * strength;
+                return (ruby * diffSum * 0.28 + hotCoral * specSum * 0.42) * strength;
+            }
+
+            // --- Dual warm-xenon headlight cones projected forward onto dark road & tunnels ---
+            vec3 evalHeadlightBeamForCar(
+                vec3 fragPos,
+                vec3 N,
+                float roadRough,
+                vec4 carData,
+                vec2 carFwd,
+                float globalStrength
+            ) {
+                if (globalStrength <= 0.01 || carData.y < -500.0) return vec3(0.0);
+                float fwdLen = length(carFwd);
+                if (fwdLen < 0.05) return vec3(0.0);
+                vec2 f = carFwd / fwdLen;
+                vec2 rel = fragPos.xz - carData.xz;
+                float alongFwd = dot(rel, f);
+                if (alongFwd < 1.2 || alongFwd > 46.0) return vec3(0.0);
+                float maxDy = min(2.4 + alongFwd * 0.30, 6.2);
+                float dy = abs(fragPos.y - (carData.y + 0.45));
+                if (dy > maxDy) return vec3(0.0);
+
+                vec2 right = vec2(-f.y, f.x);
+                float lat = dot(rel, right);
+                float spread = 0.62 + alongFwd * 0.145;
+                if (abs(lat) > spread * 2.15 + 1.4) return vec3(0.0);
+
+                float latL = lat + 0.64;
+                float latR = lat - 0.64;
+                float beamW = 0.48 + alongFwd * 0.125;
+                float coneL = exp(-(latL * latL) / (beamW * beamW));
+                float coneR = exp(-(latR * latR) / (beamW * beamW));
+                float dualCone = min(coneL + coneR * 0.96, 1.35);
+
+                float nearFade = smoothstep(1.2, 3.8, alongFwd);
+                float farFade = 1.0 - smoothstep(18.0, 46.0, alongFwd);
+                float distFall = 1.0 / (1.0 + alongFwd * 0.068 + alongFwd * alongFwd * 0.0022);
+                float elevFade = 1.0 - smoothstep(maxDy * 0.58, maxDy, dy);
+                float horizAlign = smoothstep(0.12, 0.45, fwdLen);
+                float beam = dualCone * nearFade * farFade * distFall * elevFade * horizAlign * globalStrength;
+                if (beam <= 0.002) return vec3(0.0);
+
+                // Warm-white xenon core with crisp tarmac bounce
+                float roadBounce = 0.72 + 0.28 * max(N.y, 0.0);
+                float sheenBoost = mix(1.28, 0.92, roadRough);
+                vec3 xenon = mix(vec3(1.0, 0.93, 0.78), vec3(0.95, 0.98, 1.0), smoothstep(2.0, 14.0, alongFwd) * 0.35);
+                return xenon * (beam * roadBounce * sheenBoost * 1.48);
             }
 
             // --- Procedural FBM & SDF helpers for AAA volumetric Blur VFX ---
@@ -821,6 +870,15 @@ class ShaderProgram {
                         evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2) +
                         evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos3, uBrakeFwd3);
 
+                    vec3 headlightBeam = vec3(0.0);
+                    if (uHeadlightStrength > 0.01) {
+                        headlightBeam =
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos0, uBrakeFwd0, uHeadlightStrength) +
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.85) +
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos2, uBrakeFwd2, uHeadlightStrength * 0.85) +
+                            evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos3, uBrakeFwd3, uHeadlightStrength * 0.85);
+                    }
+
                     // Subtle electric cyan aerodynamic road shimmer behind player car during Nitro
                     vec3 nitroRoadWash = vec3(0.0);
                     if (uNitroActive > 0.05) {
@@ -843,6 +901,7 @@ class ShaderProgram {
                         + specLow * 0.45
                         + fresnelBounce * 0.42
                         + brakeSpill
+                        + headlightBeam
                         + nitroRoadWash;
 
                     lit = lit / (lit + vec3(0.76)) * 1.42;
@@ -864,16 +923,17 @@ class ShaderProgram {
                     float rearMask = smoothstep(-0.85, -1.65, vLocalPos.z);
                     float isTailRed = step(0.5, uCarBodyPass)
                         * rearMask
-                        * smoothstep(0.55, 0.82, baseColor.r)
-                        * (1.0 - smoothstep(0.28, 0.48, max(baseColor.g, baseColor.b)));
+                        * smoothstep(0.45, 0.72, baseColor.r)
+                        * (1.0 - smoothstep(0.32, 0.52, max(baseColor.g, baseColor.b)));
                     if (isTailRed > 0.05) {
                         float brake = clamp(uBrakeIntensity, 0.0, 1.0);
-                        float viewAlign = pow(max(dot(Ngeom, V), 0.0001), 2.1);
-                        vec3 rubyEdge = vec3(0.96, 0.03, 0.05);
-                        vec3 diodeCore = vec3(1.0, 0.44, 0.28);
-                        // Smooth ruby position glow when cruising; vivid optical LED surge when braking
-                        vec3 tailOptical = mix(rubyEdge, diodeCore, brake * (0.35 + 0.55 * viewAlign));
-                        float ledGain = 1.25 + brake * (2.65 + 1.45 * viewAlign);
+                        float viewAlign = pow(max(dot(Ngeom, V), 0.0001), 1.6);
+                        // Bright vivid scarlet-ruby LED running lamps when cruising (never look dark/unlit!)
+                        vec3 runningCore = mix(vec3(1.0, 0.16, 0.12), vec3(1.0, 0.42, 0.28), viewAlign * 0.42);
+                        // Intense coral-white laser diode flare when actively braking
+                        vec3 brakingCore = mix(vec3(1.0, 0.34, 0.22), vec3(1.0, 0.80, 0.64), 0.30 + 0.58 * viewAlign);
+                        vec3 tailOptical = mix(runningCore, brakingCore, brake);
+                        float ledGain = 1.65 + brake * (1.85 + 1.05 * viewAlign);
                         emCol = mix(emCol, tailOptical * ledGain, isTailRed);
                     } else if (emissive > 1.15) {
                         emCol += vec3(0.14) * (emCol / (emCol + vec3(1.0)));

@@ -134,6 +134,7 @@ class RaceRenderer(
     private val skyProjMatrix = FloatArray(16)
     private val loopRotMatrix = FloatArray(16)
     private var camUp = Vec3.UP
+    private var loopCamBlend: Float = 0f
 
     fun applyGraphicsSettings(settings: GraphicsSettings) {
         graphicsSettings = settings
@@ -1093,19 +1094,26 @@ class RaceRenderer(
             val orbitAngle = frac * 1.45f + 0.55f
             val orbitDist = 7.6f - frac * 1.1f
             val camY = maxOf(physics.renderGroundY + 1.45f, targetPos.y + 1.75f + sin(frac * 3.14f) * 0.55f)
-            val shakeAmt = physics.collisionCameraShake
-            val crashShake = Vec3(
-                sin(t * 92f) * 0.24f * shakeAmt,
-                cos(t * 78f) * 0.18f * shakeAmt,
-                0f
+            val shakeAmt = physics.collisionCameraShake.coerceIn(0f, 1.35f)
+            val crashShakePos = Vec3(
+                (sin(t * 97f) * 0.62f + cos(t * 151f) * 0.24f) * shakeAmt,
+                (cos(t * 83f) * 0.44f + sin(t * 137f) * 0.18f) * shakeAmt,
+                sin(t * 67f) * 0.28f * shakeAmt
+            )
+            val crashShakeLook = Vec3(
+                (sin(t * 89f + 0.7f) * 0.92f) * shakeAmt,
+                (cos(t * 71f + 1.1f) * 0.64f) * shakeAmt,
+                cos(t * 61f) * 0.25f * shakeAmt
             )
             camPos = Vec3(
                 targetPos.x + cos(orbitAngle) * orbitDist,
                 camY,
                 targetPos.z + sin(orbitAngle) * orbitDist
-            ) + crashShake
-            camLook = Vec3(targetPos.x, targetPos.y + 0.42f, targetPos.z)
-            camFov += (51f - camFov) * (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
+            ) + crashShakePos
+            camLook = Vec3(targetPos.x, targetPos.y + 0.42f, targetPos.z) + crashShakeLook
+            val rollAng = sin(t * 74f) * 0.085f * shakeAmt
+            camUp = Vec3(sin(rollAng), cos(rollAng), 0f).normalized()
+            camFov += (51f + shakeAmt * 4.5f - camFov) * (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
             return
         }
         val carYaw = physics.renderYawDeg
@@ -1125,18 +1133,27 @@ class RaceRenderer(
         val nitroSurge = if (physics.nitroActive) 1.0f else 0.0f
         val speedWarp = ((speed - 24f) / 62f).coerceIn(0f, 1.25f)
         val highSpeedVib = ((speed - 36f) / 56f).coerceIn(0f, 1f).let { it * it }
-        val colShakeAmt = physics.collisionCameraShake
-        val shakeAmpX = 0.006f * highSpeedVib + 0.020f * nitroSurge + 0.11f * colShakeAmt
-        val shakeAmpY = 0.005f * highSpeedVib + 0.016f * nitroSurge + 0.08f * colShakeAmt
-        val shake = if ((highSpeedVib > 0.01f || physics.nitroActive || colShakeAmt > 0.01f) && !isPaused) {
-            Vec3(
-                sin(elapsedTime * 62f) * shakeAmpX,
-                cos(elapsedTime * 49f) * shakeAmpY,
-                0f
-            )
-        } else {
-            Vec3.ZERO
-        }
+        val colShakeAmt = physics.collisionCameraShake.coerceIn(0f, 1.35f)
+        val shakeLat = if (!isPaused) {
+            val s1 = sin(elapsedTime * 64f) * 0.65f + cos(elapsedTime * 119f) * 0.35f
+            s1 * (0.006f * highSpeedVib + 0.022f * nitroSurge + 0.52f * colShakeAmt)
+        } else 0f
+        val shakeVert = if (!isPaused) {
+            val s2 = cos(elapsedTime * 53f) * 0.68f + sin(elapsedTime * 107f) * 0.32f
+            s2 * (0.005f * highSpeedVib + 0.017f * nitroSurge + 0.36f * colShakeAmt)
+        } else 0f
+        val shakeFwd = if (!isPaused && colShakeAmt > 0.01f) {
+            sin(elapsedTime * 81f) * 0.24f * colShakeAmt
+        } else 0f
+        val shakeLookLat = if (!isPaused && colShakeAmt > 0.01f) {
+            (sin(elapsedTime * 73f + 0.8f) * 0.72f + cos(elapsedTime * 131f) * 0.28f) * 1.15f * colShakeAmt
+        } else 0f
+        val shakeLookVert = if (!isPaused && colShakeAmt > 0.01f) {
+            (cos(elapsedTime * 61f + 1.3f) * 0.70f + sin(elapsedTime * 113f) * 0.30f) * 0.82f * colShakeAmt
+        } else 0f
+        val shakeRollRad = if (!isPaused && colShakeAmt > 0.01f) {
+            sin(elapsedTime * 68f + 0.4f) * 0.075f * colShakeAmt
+        } else 0f
 
         val targetSlope = -sin(physics.renderRoadPitchDeg * (PI.toFloat() / 180f)) * 2.0f
         val (targetDist, targetHeight, targetLookDist, targetLookY, desiredFov) = when (cameraMode) {
@@ -1202,28 +1219,59 @@ class RaceRenderer(
         } else {
             0f
         }
-        // Dedicated Sonic / Sega All-Stars style smooth 3D chase camera inside 360° vertical loops
-        if (physics.isPlayerOnLoop) {
+        // Ground-mode camera target with full 3D collision shake (shakes car, road, barriers & sky!)
+        val hOffset = if (cameraMode == RaceCameraMode.CHASE_DYNAMIC) -camSlopeSmoothed * 0.35f else 0f
+        val groundShakePos = right * shakeLat + Vec3(0f, shakeVert, 0f) + fwd * shakeFwd
+        val groundShakeLook = right * shakeLookLat + Vec3(0f, shakeLookVert, 0f)
+        val groundCamPos = targetPos - fwd * camDistSmoothed + right * driftSideSwing + Vec3(0f, camHeightSmoothed + hOffset, 0f) + groundShakePos
+        val groundCamLook = targetPos + fwd * targetLookDist + Vec3(0f, targetLookY + camSlopeSmoothed * 0.72f, 0f) + groundShakeLook
+        val groundBaseUp = if (abs(shakeRollRad) > 0.0005f) {
+            (Vec3.UP + right * sin(shakeRollRad)).normalized()
+        } else Vec3.UP
+
+        // Dedicated Sonic / Sega All-Stars 360° loop chase camera with smooth exit blend (zero snap/teleport!)
+        val targetBlend = if (physics.isPlayerOnLoop) 1f else 0f
+        val blendRate = if (physics.isPlayerOnLoop) 12.0 else 4.2
+        loopCamBlend += (targetBlend - loopCamBlend) * (1f - kotlin.math.exp(-dt * blendRate)).toFloat()
+        if (loopCamBlend < 0.004f) loopCamBlend = 0f
+        if (loopCamBlend > 0.996f) loopCamBlend = 1f
+
+        if (loopCamBlend > 0.004f) {
             val lFwd = Vec3(physics.playerTrackFwdX, physics.playerTrackFwdY, physics.playerTrackFwdZ).normalized()
+            val lRight = Vec3(physics.playerTrackRightX, physics.playerTrackRightY, physics.playerTrackRightZ).normalized()
             val lUp = Vec3(physics.playerTrackUpX, physics.playerTrackUpY, physics.playerTrackUpZ).normalized()
-            val targetCamPos = targetPos - lFwd * 9.6f + lUp * 3.35f + shake
-            val targetCamLook = targetPos + lFwd * 21.0f + lUp * 1.15f
-            val blendPos = (1f - kotlin.math.exp(-dt * 14.5)).toFloat()
-            val blendUp = (1f - kotlin.math.exp(-dt * 10.5)).toFloat()
-            camPos = Vec3.lerp(camPos, targetCamPos, blendPos)
-            camLook = Vec3.lerp(camLook, targetCamLook, blendPos)
-            camUp = Vec3.lerp(camUp, lUp, blendUp).normalized()
-            camFov += (84f - camFov) * (1f - kotlin.math.exp(-dt * 8.0)).toFloat()
+            val loopShakePos = lRight * shakeLat + lUp * shakeVert + lFwd * shakeFwd
+            val loopShakeLook = lRight * shakeLookLat + lUp * shakeLookVert
+            val loopCamPos = targetPos - lFwd * 9.6f + lUp * 3.35f + loopShakePos
+            val loopCamLook = targetPos + lFwd * 21.0f + lUp * 1.15f + loopShakeLook
+            val loopBaseUp = if (abs(shakeRollRad) > 0.0005f) {
+                (lUp + lRight * sin(shakeRollRad)).normalized()
+            } else lUp
+
+            if (physics.isPlayerOnLoop) {
+                val followPos = (1f - kotlin.math.exp(-dt * 14.5)).toFloat()
+                val followUp = (1f - kotlin.math.exp(-dt * 10.5)).toFloat()
+                camPos = Vec3.lerp(camPos, loopCamPos, followPos) + loopShakePos * 0.45f
+                camLook = Vec3.lerp(camLook, loopCamLook, followPos) + loopShakeLook * 0.45f
+                camUp = Vec3.lerp(camUp, loopBaseUp, followUp).normalized()
+                camFov += (84f + colShakeAmt * 3.2f - camFov) * (1f - kotlin.math.exp(-dt * 8.0)).toFloat()
+            } else {
+                // Smooth exit glide from the loop camera into the standard chase camera!
+                camPos = Vec3.lerp(groundCamPos, camPos, loopCamBlend) + groundShakePos * 0.35f
+                camLook = Vec3.lerp(groundCamLook, camLook, loopCamBlend) + groundShakeLook * 0.35f
+                camUp = Vec3.lerp(groundBaseUp, camUp, loopCamBlend).normalized()
+                camFov += (desiredFov.coerceIn(50f, 88f) + colShakeAmt * 3.2f - camFov) * (1f - kotlin.math.exp(-dt * 6.5)).toFloat()
+            }
             return
-        } else {
-            val blendUp = (1f - kotlin.math.exp(-dt * 9.0)).toFloat()
-            camUp = Vec3.lerp(camUp, Vec3.UP, blendUp).normalized()
         }
 
-        // Directly anchored in car-relative coordinates -> 100% stutter-free forward motion!
-        val hOffset = if (cameraMode == RaceCameraMode.CHASE_DYNAMIC) -camSlopeSmoothed * 0.35f else 0f
-        camPos = targetPos - fwd * camDistSmoothed + right * driftSideSwing + Vec3(0f, camHeightSmoothed + hOffset, 0f) + shake
-        camLook = targetPos + fwd * targetLookDist + Vec3(0f, targetLookY + camSlopeSmoothed * 0.72f, 0f)
+        // Directly anchored in car-relative coordinates -> 100% stutter-free forward motion + full-world shake!
+        camPos = groundCamPos
+        camLook = groundCamLook
+        camUp = groundBaseUp
+        if (colShakeAmt > 0.01f) {
+            camFov = (camFov + colShakeAmt * 2.2f).coerceIn(50f, 92f)
+        }
     }
 
     private fun drawCar(
@@ -1914,33 +1962,51 @@ class RaceRenderer(
         GLES20.glUniform1f(shader.uRevIntensity, if (nitroOn) 0.9f else 0f)
         if (shader.uNitroActive >= 0) GLES20.glUniform1f(shader.uNitroActive, if (nitroOn) 1f else 0f)
 
-        // Real physical taillight spill uniforms for player (slot 0) + 3 AI rivals (slots 1..3)
-        val pStrength = if (physics.isBraking && !physics.isCrashing) 1.0f else 0.16f
+        // Headlights turn on automatically at night/dusk tracks OR inside tunnels
+        val headlightOn = if (theme.isNightOrDusk || physics.isPlayerInTunnel) 1.0f else 0.0f
+        if (shader.uHeadlightStrength >= 0) GLES20.glUniform1f(shader.uHeadlightStrength, headlightOn)
+
+        // Real physical taillight spill (strictly when actually braking!) + headlight origin slots
+        // for player (slot 0) + 3 closest AI rivals (slots 1..3) with zero allocations.
+        val pStrength = if (physics.isBraking && !physics.isCrashing) 1.0f else 0.0f
         if (shader.uBrakePos0 >= 0) GLES20.glUniform4f(shader.uBrakePos0, carPos.x, carPos.y, carPos.z, pStrength)
         if (shader.uBrakeFwd0 >= 0) GLES20.glUniform2f(shader.uBrakeFwd0, fx, fz)
-        val r0 = physics.rivals.getOrNull(0)
-        if (r0 != null) {
-            val ry0 = r0.yawDeg * (PI.toFloat() / 180f)
-            if (shader.uBrakePos1 >= 0) GLES20.glUniform4f(shader.uBrakePos1, r0.position.x, r0.position.y, r0.position.z, if (r0.isBraking) 1.0f else 0.14f)
-            if (shader.uBrakeFwd1 >= 0) GLES20.glUniform2f(shader.uBrakeFwd1, sin(ry0), cos(ry0))
-        } else if (shader.uBrakePos1 >= 0) {
-            GLES20.glUniform4f(shader.uBrakePos1, 0f, -999f, 0f, 0f)
+
+        var i0 = -1; var d0 = Float.POSITIVE_INFINITY
+        var i1 = -1; var d1 = Float.POSITIVE_INFINITY
+        var i2 = -1; var d2 = Float.POSITIVE_INFINITY
+        val rivalsList = physics.rivals
+        for (ri in rivalsList.indices) {
+            val rv = rivalsList[ri]
+            val dx = rv.position.x - carPos.x
+            val dz = rv.position.z - carPos.z
+            val d2s = dx * dx + dz * dz
+            if (d2s < d0) {
+                i2 = i1; d2 = d1
+                i1 = i0; d1 = d0
+                i0 = ri; d0 = d2s
+            } else if (d2s < d1) {
+                i2 = i1; d2 = d1
+                i1 = ri; d1 = d2s
+            } else if (d2s < d2) {
+                i2 = ri; d2 = d2s
+            }
         }
-        val r1 = physics.rivals.getOrNull(1)
-        if (r1 != null) {
-            val ry1 = r1.yawDeg * (PI.toFloat() / 180f)
-            if (shader.uBrakePos2 >= 0) GLES20.glUniform4f(shader.uBrakePos2, r1.position.x, r1.position.y, r1.position.z, if (r1.isBraking) 1.0f else 0.14f)
-            if (shader.uBrakeFwd2 >= 0) GLES20.glUniform2f(shader.uBrakeFwd2, sin(ry1), cos(ry1))
-        } else if (shader.uBrakePos2 >= 0) {
-            GLES20.glUniform4f(shader.uBrakePos2, 0f, -999f, 0f, 0f)
-        }
-        val r2 = physics.rivals.getOrNull(2)
-        if (r2 != null) {
-            val ry2 = r2.yawDeg * (PI.toFloat() / 180f)
-            if (shader.uBrakePos3 >= 0) GLES20.glUniform4f(shader.uBrakePos3, r2.position.x, r2.position.y, r2.position.z, if (r2.isBraking) 1.0f else 0.14f)
-            if (shader.uBrakeFwd3 >= 0) GLES20.glUniform2f(shader.uBrakeFwd3, sin(ry2), cos(ry2))
-        } else if (shader.uBrakePos3 >= 0) {
-            GLES20.glUniform4f(shader.uBrakePos3, 0f, -999f, 0f, 0f)
+
+        uploadRivalLightSlot(i0, shader.uBrakePos1, shader.uBrakeFwd1)
+        uploadRivalLightSlot(i1, shader.uBrakePos2, shader.uBrakeFwd2)
+        uploadRivalLightSlot(i2, shader.uBrakePos3, shader.uBrakeFwd3)
+    }
+
+    private fun uploadRivalLightSlot(rIdx: Int, posLoc: Int, fwdLoc: Int) {
+        if (posLoc < 0) return
+        if (rIdx >= 0) {
+            val rv = physics.rivals[rIdx]
+            val ry = rv.yawDeg * (PI.toFloat() / 180f)
+            GLES20.glUniform4f(posLoc, rv.position.x, rv.position.y, rv.position.z, if (rv.isBraking) 1.0f else 0.0f)
+            if (fwdLoc >= 0) GLES20.glUniform2f(fwdLoc, sin(ry), cos(ry))
+        } else {
+            GLES20.glUniform4f(posLoc, 0f, -999f, 0f, 0f)
         }
     }
 

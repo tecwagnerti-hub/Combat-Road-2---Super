@@ -169,7 +169,9 @@ class RaceAiController(
         playerLateralOffset: Float,
         playerSpeedMs: Float,
         playerTotalProgress: Float,
-        isPlayerCrashing: Boolean
+        isPlayerCrashing: Boolean,
+        totalLaps: Int = 3,
+        onRivalCrossedFinish: (AiRivalState) -> Unit = {}
     ) {
         val suspDamp = (1f - exp(-dt * 10.0)).toFloat()
         val trackGrip = track.theme.gripMultiplier
@@ -196,7 +198,12 @@ class RaceAiController(
             val ovBold = p?.overtakeBoldness ?: 0.70f
             val mSeed = p?.mistakePatternSeed ?: (rIdx * 31 + 17)
 
-            val myTotalProgPre = (rival.lap - 1) + rival.progress
+            val myTotalProgPre = if (rival.hasFinished) {
+                rival.finishTotalProgress
+            } else {
+                val frac = if (!rival.passedHalfway && rival.relProgress > 0.80f) rival.relProgress - 1f else rival.relProgress
+                (rival.lap - 1) + frac
+            }
             val playerGapM = (playerTotalProgress - myTotalProgPre) * track.totalLength
             // FACIL empathy: when the player is losing/falling behind (playerGapM < -20m), AI notices & commits more errors!
             val easyEmpathy = if (aiDifficulty == AiDifficulty.FACIL && isRaceStarted && playerGapM < -18f) {
@@ -243,9 +250,21 @@ class RaceAiController(
             track.projectInto(rival.position.x, rival.position.y, rival.position.z, rival.hintSampleIdx, proj)
             rival.hintSampleIdx = proj.sampleIndex
             val ms = proj.sample
-            val prevProg = rival.progress
+            val prevRel = rival.relProgress
+            val currRel = track.relativeProgress(proj.progress)
             rival.progress = proj.progress
-            if (prevProg > 0.85f && proj.progress < 0.15f) rival.lap += 1
+            if (currRel in 0.38f..0.68f) rival.passedHalfway = true
+            if (rival.passedHalfway && prevRel > 0.80f && currRel < 0.20f) {
+                rival.passedHalfway = false
+                if (!rival.hasFinished) {
+                    if (rival.lap >= totalLaps) {
+                        onRivalCrossedFinish(rival)
+                    } else {
+                        rival.lap += 1
+                    }
+                }
+            }
+            rival.relProgress = currRel
             rival.lateralOffset = proj.lateralOffset
             rival.groundY = proj.groundY
 
@@ -258,7 +277,12 @@ class RaceAiController(
             val idx = proj.sampleIndex
             val speedNow = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
             val usableHalfW = (ms.halfWidth - 4.8f).coerceAtLeast(3.0f)
-            val myTotalProg = (rival.lap - 1) + rival.progress
+            val myTotalProg = if (rival.hasFinished) {
+                rival.finishTotalProgress
+            } else {
+                val frac = if (!rival.passedHalfway && currRel > 0.80f) currRel - 1f else currRel
+                (rival.lap - 1) + frac
+            }
 
             // Check Silverstone Nitro Boost Pads!
             if (track.boostPads.isNotEmpty() && rival.boostPadCooldown <= 0f) {
@@ -488,8 +512,17 @@ class RaceAiController(
                 val loopSpeed = (speedNow + (carAccelMs2 * 1.45f) * dt).coerceIn(loopMinFloor, maxOf(loopMax, 66f))
                 val ds = loopSpeed * dt
                 val nextProg = (rival.progress + ds * invTrackLen) % 1f
-                if (rival.progress > 0.85f && nextProg < 0.15f) rival.lap += 1
+                val prevLoopRel = rival.relProgress
+                val nextLoopRel = track.relativeProgress(nextProg)
+                if (nextLoopRel in 0.38f..0.68f) rival.passedHalfway = true
+                if (rival.passedHalfway && prevLoopRel > 0.80f && nextLoopRel < 0.20f) {
+                    rival.passedHalfway = false
+                    if (!rival.hasFinished) {
+                        if (rival.lap >= totalLaps) onRivalCrossedFinish(rival) else rival.lap += 1
+                    }
+                }
                 rival.progress = nextProg
+                rival.relProgress = nextLoopRel
                 rival.lateralOffset = newLat
                 rival.hintSampleIdx = track.sampleIndexForProgress(nextProg)
                 track.sampleInto(nextProg, lookSample)

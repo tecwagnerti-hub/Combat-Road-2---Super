@@ -105,7 +105,12 @@ data class AiRivalState(
     var isOnLoop: Boolean = false,
     val pilotProfile: AiPilotProfile? = null,
     var loopExitGraceTimer: Float = 0f,
-    var nitroCooldownTimer: Float = 0f
+    var nitroCooldownTimer: Float = 0f,
+    var relProgress: Float = 0f,
+    var passedHalfway: Boolean = false,
+    var hasFinished: Boolean = false,
+    var finishOrder: Int = 0,
+    var finishTotalProgress: Float = 0f
 )
 
 data class MinimapCarDot(
@@ -330,6 +335,8 @@ class RacePhysicsEngine(
     // Full 3D track basis for player rendering & camera inside Silverstone's 360° vertical loop
     var isPlayerOnLoop: Boolean = false
         private set
+    var isPlayerInTunnel: Boolean = false
+        private set
     var playerTrackFwdX: Float = 0f
         private set
     var playerTrackFwdY: Float = 0f
@@ -453,8 +460,13 @@ class RacePhysicsEngine(
     private val cornerLZ = floatArrayOf(halfBodyL, halfBodyL, -halfBodyL, -halfBodyL)
     private var hintSampleIndex: Int = -1
     private var lastProgress: Float = 0f
+    private var lastRelProgress: Float = 0f
     private var passedHalfway: Boolean = false
     private var playerTotalProgress: Float = 0f
+    private var finishSequenceCounter: Int = 0
+    private var playerFinishOrder: Int = 0
+    private var playerFinishTotalProgress: Float = 0f
+    private var finalFinishRank: Int = 0
     private var countdownTimer: Float = 0f
     var countdownLights: Int = 5
         private set
@@ -521,6 +533,7 @@ class RacePhysicsEngine(
         boostPadCooldown = 0f
         boostPadBurstTimer = 0f
         isPlayerOnLoop = false
+        isPlayerInTunnel = false
         loopExitGraceTimer = 0f
         playerHealth = 100f
         oilSlipTimer = 0f
@@ -552,6 +565,10 @@ class RacePhysicsEngine(
         lap = 1
         isFinished = false
         passedHalfway = false
+        finishSequenceCounter = 0
+        playerFinishOrder = 0
+        playerFinishTotalProgress = 0f
+        finalFinishRank = 0
         currentLapTimeMs = 0L
         bestLapTimeMs = null
         activeDriftPoints = 0f
@@ -574,8 +591,9 @@ class RacePhysicsEngine(
         pitchDeg = roadPitchDeg
         rollDeg = roadBankDeg
         lastProgress = proj.progress
+        lastRelProgress = track.relativeProgress(proj.progress)
         crashLastProgress = proj.progress
-        playerTotalProgress = proj.progress
+        playerTotalProgress = computeLiveTotalProgress(1, lastRelProgress, false)
         currentSectorName = proj.sample.sectorName
 
         prevPosition = position
@@ -641,6 +659,11 @@ class RacePhysicsEngine(
             rival.boostPadCooldown = 0f
             rival.isOnLoop = false
             rival.loopExitGraceTimer = 0f
+            rival.relProgress = track.relativeProgress(rProj.progress)
+            rival.passedHalfway = false
+            rival.hasFinished = false
+            rival.finishOrder = 0
+            rival.finishTotalProgress = 0f
         }
     }
 
@@ -857,6 +880,7 @@ class RacePhysicsEngine(
         isOffTrack = !ms.isLoop && abs(playerProj.lateralOffset) > halfW + 1.0f
 
         isPlayerOnLoop = ms.isLoop
+        isPlayerInTunnel = ms.isTunnel
         playerTrackFwdX = ms.fwdX; playerTrackFwdY = ms.fwdY; playerTrackFwdZ = ms.fwdZ
         playerTrackRightX = ms.rightX; playerTrackRightY = ms.rightY; playerTrackRightZ = ms.rightZ
         playerTrackUpX = ms.upX; playerTrackUpY = ms.upY; playerTrackUpZ = ms.upZ
@@ -960,7 +984,14 @@ class RacePhysicsEngine(
             wheelSpinDeg = (wheelSpinDeg + (loopSpeed / circ) * 360f * dt) % 360f
             currentRpm = (maxRpm * (0.82f + (loopSpeed / 120f).coerceIn(0f, 0.18f)))
             lastProgress = nextProg
-            playerTotalProgress = (lap - 1) + nextProg
+            val nextRel = track.relativeProgress(nextProg)
+            if (nextRel in 0.38f..0.68f) passedHalfway = true
+            lastRelProgress = nextRel
+            playerTotalProgress = if (isFinished) {
+                playerFinishTotalProgress
+            } else {
+                computeLiveTotalProgress(lap, nextRel, passedHalfway)
+            }
 
             // Clean exit handoff onto the exit deck with Sonic-style burst momentum!
             if (!rivalSample.isLoop) {
@@ -1598,14 +1629,20 @@ class RacePhysicsEngine(
         val circumference = (2.0 * PI * wheelRadius).toFloat()
         wheelSpinDeg = (wheelSpinDeg + (forwardSpeedMs / circumference) * 360f * dt) % 360f
 
-        // Lap validation
+        // Lap validation anchored strictly to the real checkered Start/Finish gantry!
         val currProg = playerProj.progress
-        if (currProg in 0.40f..0.65f) passedHalfway = true
-        if (passedHalfway && lastProgress > 0.85f && currProg < 0.15f && !isFinished) {
+        val currRel = track.relativeProgress(currProg)
+        if (currRel in 0.38f..0.68f) passedHalfway = true
+        if (passedHalfway && lastRelProgress > 0.80f && currRel < 0.20f && !isFinished) {
             passedHalfway = false
             val lapMs = currentLapTimeMs
             if (bestLapTimeMs == null || lapMs < bestLapTimeMs!!) bestLapTimeMs = lapMs
             if (lap >= totalLaps) {
+                finishSequenceCounter += 1
+                playerFinishOrder = finishSequenceCounter
+                finalFinishRank = playerFinishOrder
+                playerFinishTotalProgress = totalLaps.toFloat() + (1f - playerFinishOrder * 0.001f)
+                playerTotalProgress = playerFinishTotalProgress
                 isFinished = true
             } else {
                 lap += 1
@@ -1615,7 +1652,12 @@ class RacePhysicsEngine(
             }
         }
         lastProgress = currProg
-        playerTotalProgress = (lap - 1) + currProg + (if (passedHalfway && currProg < 0.15f) 1f else 0f)
+        lastRelProgress = currRel
+        playerTotalProgress = if (isFinished) {
+            playerFinishTotalProgress
+        } else {
+            computeLiveTotalProgress(lap, currRel, passedHalfway)
+        }
 
         updateRivals(dt)
     }
@@ -2014,6 +2056,17 @@ class RacePhysicsEngine(
         )
     }
 
+    private fun computeLiveTotalProgress(lapNum: Int, relProg: Float, halfwayPassed: Boolean): Float {
+        // Cars starting on the grid behind the checkered gantry sit at relProg ≈ 0.96..0.99;
+        // treat that as slightly before 0% of Lap 1 instead of 98% done!
+        val lapFrac = if (!halfwayPassed && relProg > 0.80f) relProg - 1f else relProg
+        return (lapNum - 1) + lapFrac
+    }
+
+    private fun rivalEffectiveProgress(r: AiRivalState): Float {
+        return if (r.hasFinished) r.finishTotalProgress else computeLiveTotalProgress(r.lap, r.relProgress, r.passedHalfway)
+    }
+
     private fun updateRivals(dt: Float) {
         aiController.stepRivals(
             dt = dt,
@@ -2026,7 +2079,16 @@ class RacePhysicsEngine(
             playerLateralOffset = playerProj.lateralOffset,
             playerSpeedMs = speedMs,
             playerTotalProgress = playerTotalProgress,
-            isPlayerCrashing = isCrashing
+            isPlayerCrashing = isCrashing,
+            totalLaps = totalLaps,
+            onRivalCrossedFinish = { rival ->
+                if (!rival.hasFinished) {
+                    finishSequenceCounter += 1
+                    rival.hasFinished = true
+                    rival.finishOrder = finishSequenceCounter
+                    rival.finishTotalProgress = totalLaps.toFloat() + (1f - rival.finishOrder * 0.001f)
+                }
+            }
         )
     }
 
@@ -2038,10 +2100,11 @@ class RacePhysicsEngine(
     }
 
     fun getCurrentPositionRank(): Int {
+        if (isFinished && finalFinishRank > 0) return finalFinishRank
+        val pTotal = if (isFinished) playerFinishTotalProgress else playerTotalProgress
         var rank = 1
         for (r in rivals) {
-            val rTotal = (r.lap - 1) + r.progress
-            if (rTotal > playerTotalProgress) rank++
+            if (rivalEffectiveProgress(r) > pTotal) rank++
         }
         return rank
     }
@@ -2063,26 +2126,31 @@ class RacePhysicsEngine(
                     name = r.name,
                     isPlayer = false,
                     accentHex = r.paintHex,
-                    totalProgress = (r.lap - 1) + r.progress
+                    totalProgress = rivalEffectiveProgress(r)
                 )
             )
         }
         val (px, py) = track.getMinimapCoord(position)
         dots.add(MinimapCarDot(px, py, isPlayer = true))
+        val pTotal = if (isFinished) playerFinishTotalProgress else playerTotalProgress
         rawBoard.add(
             LeaderboardEntry(
                 rank = 0,
                 name = "VOCÊ",
                 isPlayer = true,
                 accentHex = 0xFFFF5E1A,
-                totalProgress = playerTotalProgress
+                totalProgress = pTotal
             )
         )
         rawBoard.sortByDescending { it.totalProgress }
         val sortedBoard = rawBoard.mapIndexed { idx, entry -> entry.copy(rank = idx + 1) }
-        val completionPct = ((playerTotalProgress / totalLaps.coerceAtLeast(1).toFloat()) * 100f)
-            .toInt()
-            .coerceIn(0, 100)
+        val completionPct = if (isFinished) {
+            100
+        } else {
+            ((pTotal.coerceAtLeast(0f) / totalLaps.coerceAtLeast(1).toFloat()) * 100f)
+                .toInt()
+                .coerceIn(0, 100)
+        }
 
         val gearLabel = if (forwardSpeedMs < -0.5f) "R" else (currentGearIndex + 1).toString()
 
