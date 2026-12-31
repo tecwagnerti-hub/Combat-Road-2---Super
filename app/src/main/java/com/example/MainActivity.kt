@@ -15,6 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.showroom.crash.CrashReporter
 import com.example.showroom.engine.scene.GameHostGLView
 import com.example.showroom.ui.ShowroomScreen
 import com.example.showroom.ui.UpdateDialogOverlay
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReporter.install(applicationContext)
         enableEdgeToEdge()
 
         // Immersive sticky fullscreen landscape experience for GRID 2 style presentation

@@ -3,8 +3,10 @@ package com.example.showroom.engine.race
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import com.example.showroom.engine.geometry.CarDriverBuilder
 import com.example.showroom.engine.geometry.CarMeshGenerator
 import com.example.showroom.engine.geometry.GeneratedCarMeshes
+import com.example.showroom.engine.math.MeshData
 import com.example.showroom.engine.gl.GlMeshBuffer
 import com.example.showroom.engine.gl.ShaderProgram
 import com.example.showroom.engine.math.Color4
@@ -76,7 +78,8 @@ private data class RacePrebuiltAssets(
     val horizon: GeneratedHorizon,
     val initialChunks: List<PreparedTrackChunk>,
     val playerMeshes: GeneratedCarMeshes,
-    val rivalMeshes: List<GeneratedCarMeshes>
+    val rivalMeshes: List<GeneratedCarMeshes>,
+    val bmvDriverMesh: MeshData? = null
 )
 
 private class GlTrackChunk(prepared: PreparedTrackChunk) {
@@ -94,17 +97,19 @@ private class GlTrackChunk(prepared: PreparedTrackChunk) {
     }
 }
 
-private class GlCarBundle(meshes: GeneratedCarMeshes) {
+private class GlCarBundle(meshes: GeneratedCarMeshes, driverMesh: MeshData? = null) {
     val body = GlMeshBuffer(meshes.body)
     val wheel = GlMeshBuffer(meshes.wheelSpin)
     val caliper = GlMeshBuffer(meshes.caliper)
     val shadow = GlMeshBuffer(meshes.contactShadow)
+    val driver: GlMeshBuffer? = driverMesh?.let { GlMeshBuffer(it) }
 
     fun release() {
         body.release()
         wheel.release()
         caliper.release()
         shadow.release()
+        driver?.release()
     }
 }
 
@@ -295,7 +300,10 @@ class RaceRenderer(
                     }
                     val playerMeshes = CarMeshGenerator.generate(playerBuild)
                     val rMeshes = rivalBuilds.map { CarMeshGenerator.generate(it) }
-                    prebuiltAssets = RacePrebuiltAssets(horizon, initialChunks, playerMeshes, rMeshes)
+                    val needsBmvDriver = playerBuild.carId == ShowroomCarId.BMV_507_ROADSTER ||
+                        rivalBuilds.any { it.carId == ShowroomCarId.BMV_507_ROADSTER }
+                    val bmvDriver = if (needsBmvDriver) CarDriverBuilder.buildBmv507Driver() else null
+                    prebuiltAssets = RacePrebuiltAssets(horizon, initialChunks, playerMeshes, rMeshes, bmvDriver)
                 }
             } finally {
                 warmupRunning.set(false)
@@ -422,7 +430,10 @@ class RaceRenderer(
         }
         if (disposed) return
 
-        prebuiltAssets = RacePrebuiltAssets(horizon, initialChunks, playerMeshes, rMeshes)
+        val needsBmvDriver = playerBuild.carId == ShowroomCarId.BMV_507_ROADSTER ||
+            rivalBuilds.any { it.carId == ShowroomCarId.BMV_507_ROADSTER }
+        val bmvDriver = if (needsBmvDriver) CarDriverBuilder.buildBmv507Driver() else null
+        prebuiltAssets = RacePrebuiltAssets(horizon, initialChunks, playerMeshes, rMeshes, bmvDriver)
         onProgress(1.0f)
     }
 
@@ -632,10 +643,20 @@ class RaceRenderer(
             tireSmokeQuadBuffer = GlMeshBuffer(buildTireSmokeQuadMesh())
             scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
             mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
-            playerCarBundle = GlCarBundle(ready.playerMeshes)
+            val bmvDriver = ready.bmvDriverMesh
+            playerCarBundle = GlCarBundle(
+                ready.playerMeshes,
+                if (playerBuild.carId == ShowroomCarId.BMV_507_ROADSTER) bmvDriver else null
+            )
             rivalBundles.clear()
-            for (rMesh in ready.rivalMeshes) {
-                rivalBundles.add(GlCarBundle(rMesh))
+            for ((rIdx, rMesh) in ready.rivalMeshes.withIndex()) {
+                val rCarId = rivalBuilds.getOrNull(rIdx)?.carId
+                rivalBundles.add(
+                    GlCarBundle(
+                        rMesh,
+                        if (rCarId == ShowroomCarId.BMV_507_ROADSTER) bmvDriver else null
+                    )
+                )
             }
             // Optimize GPU memory: skip loading combat pickups/weapons when not in Combat Road!
             combatEffects.initGl(enableCombatAssets = physics.isCombatMode)
@@ -761,6 +782,7 @@ class RaceRenderer(
                 drawContactShadow = !rival.isOnLoop && shadowLevel >= 1,
                 tumbleWheelsWithBody = rival.isOnLoop || rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f,
                 drawCalipers = distSq <= 38f * 38f,
+                showDriver = physics.isRaceStarted && distSq <= 45f * 45f,
                 useLoopBasis = rival.isOnLoop,
                 loopFwdX = rival.trackFwdX, loopFwdY = rival.trackFwdY, loopFwdZ = rival.trackFwdZ,
                 loopRightX = rival.trackRightX, loopRightY = rival.trackRightY, loopRightZ = rival.trackRightZ,
@@ -789,6 +811,7 @@ class RaceRenderer(
                     useStencilShadow = !physics.isPlayerOnLoop && shadowLevel >= 2 && (!physics.isCrashing || (pPos.y - physics.renderGroundY) < 4.5f),
                     drawContactShadow = !physics.isPlayerOnLoop && shadowLevel >= 1,
                     tumbleWheelsWithBody = physics.isPlayerOnLoop || physics.isCrashing || physics.airY > 0.08f,
+                    showDriver = physics.isRaceStarted,
                     useLoopBasis = physics.isPlayerOnLoop,
                     loopFwdX = physics.playerTrackFwdX, loopFwdY = physics.playerTrackFwdY, loopFwdZ = physics.playerTrackFwdZ,
                     loopRightX = physics.playerTrackRightX, loopRightY = physics.playerTrackRightY, loopRightZ = physics.playerTrackRightZ,
@@ -1295,6 +1318,7 @@ class RaceRenderer(
         drawContactShadow: Boolean = true,
         tumbleWheelsWithBody: Boolean = false,
         drawCalipers: Boolean = true,
+        showDriver: Boolean = false,
         useLoopBasis: Boolean = false,
         loopFwdX: Float = 0f, loopFwdY: Float = 0f, loopFwdZ: Float = 1f,
         loopRightX: Float = 1f, loopRightY: Float = 0f, loopRightZ: Float = 0f,
@@ -1405,6 +1429,9 @@ class RaceRenderer(
         if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 1f)
         if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, if (isBraking) 1f else 0f)
         bundle.body.draw(shader)
+        if (showDriver) {
+            bundle.driver?.draw(shader)
+        }
         if (shader.uCarBodyPass >= 0) GLES20.glUniform1f(shader.uCarBodyPass, 0f)
         if (shader.uBrakeIntensity >= 0) GLES20.glUniform1f(shader.uBrakeIntensity, 0f)
 

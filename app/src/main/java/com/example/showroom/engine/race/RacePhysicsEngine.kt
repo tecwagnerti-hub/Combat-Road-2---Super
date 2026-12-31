@@ -435,6 +435,11 @@ class RacePhysicsEngine(
         SpoilerStyle.GT_WING -> 0.22f
         SpoilerStyle.DUCKTAIL -> 0.12f
         SpoilerStyle.CLEAN_LIP -> 0.04f
+        SpoilerStyle.SWAN_NECK -> 0.24f
+        SpoilerStyle.TIME_ATTACK -> 0.28f
+        SpoilerStyle.WHALE_TAIL -> 0.14f
+        SpoilerStyle.LOW_CARBON_BLADE -> 0.16f
+        SpoilerStyle.TWIN_PLANE_GT -> 0.26f
     }
     private val maxSpeedMs: Float = (playerCarId.topSpeedKmh / 3.6f).coerceIn(82f, 108f)
     private val peakAccelMs2: Float = (playerCarId.horsepower / massKg * 28.5f).coerceIn(11.5f, 17.5f)
@@ -1394,12 +1399,17 @@ class RacePhysicsEngine(
                             velX *= boostScale
                             velZ *= boostScale
                         }
-                        // Gentle directional correction nudging nose slightly away from barrier along track tangent
+                        // Improved steering correction nudging nose smoothly back off barrier toward track center
                         val trackYaw = atan2(ms.fwdX, ms.fwdZ) * RAD_TO_DEG
                         val yawErr = wrapAngleDeg(trackYaw - headingYawDeg)
-                        headingYawDeg += yawErr.coerceIn(-22f, 22f) * (dt * 4.2f).coerceAtMost(0.16f)
-                        omegaRad *= exp(-dt * 8.0).toFloat()
-                        driftFactor *= exp(-dt * 2.4).toFloat()
+                        val awayOffset = if (playerProj.lateralOffset > 0f) -6.5f else 6.5f
+                        val targetRecoverYaw = yawErr + awayOffset
+                        headingYawDeg += targetRecoverYaw.coerceIn(-28f, 28f) * (dt * 7.5f).coerceAtMost(0.32f)
+                        omegaRad *= exp(-dt * 10.5).toFloat()
+                        driftFactor *= exp(-dt * 3.0).toFloat()
+                        // Subtle inward velocity push so player pulls cleanly away from corner guardrail
+                        velX += nx * (2.6f * (1f - (impactAngleDeg / 50f).coerceIn(0f, 0.5f)))
+                        velZ += nz * (2.6f * (1f - (impactAngleDeg / 50f).coerceIn(0f, 0.5f)))
                     } else {
                         // Moderate angled/corner hit: preserve forward slide momentum smoothly + realistic yaw whip
                         val bounce = (0.10f + (impactSpeed / 56f) * 0.14f).coerceIn(0.10f, 0.24f)
@@ -1426,19 +1436,23 @@ class RacePhysicsEngine(
 
                     if (impactSpeed > 1.5f || (isGlancing && tangSpeed > 6f)) {
                         val intensity = if (isGlancing) {
-                            ((impactSpeed / 18f) + (tangSpeed / 52f)).coerceIn(0.52f, 0.88f)
+                            ((impactSpeed / 24f) + (tangSpeed / 95f)).coerceIn(0.12f, 0.34f)
                         } else {
-                            (impactSpeed / 20f).coerceIn(0.38f, 0.85f)
+                            (impactSpeed / 28f).coerceIn(0.22f, 0.78f)
                         }
-                        collisionCameraShake = maxOf(collisionCameraShake, intensity)
-                        combat.events.damageFlash = maxOf(combat.events.damageFlash, if (isGlancing) 0f else intensity * 0.34f)
-                        suspVelY += intensity * 0.44f
-                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 8f else 18f)
-                        suspRollVel += -hitSide * intensity * (if (isGlancing) 11f else 16f)
+                        // Screen shake ONLY on violent high-speed non-glancing collisions — never on glancing wall scrapes!
+                        if (!isGlancing && impactSpeed >= 15.5f && totalSpeed >= 24f) {
+                            val shake = ((impactSpeed - 14f) / 22f).coerceIn(0.20f, 0.78f)
+                            collisionCameraShake = maxOf(collisionCameraShake, shake)
+                        }
+                        combat.events.damageFlash = maxOf(combat.events.damageFlash, if (isGlancing || impactSpeed < 13f) 0f else intensity * 0.28f)
+                        suspVelY += intensity * (if (isGlancing) 0.16f else 0.34f)
+                        suspPitchVel += (if (hitLZ > 0f) 1f else -1f) * intensity * (if (isGlancing) 4f else 14f)
+                        suspRollVel += -hitSide * intensity * (if (isGlancing) 6f else 12f)
                         if (collisionSoundCooldown <= 0f) {
                             collisionEventSeq++
                             lastCollisionIntensity = intensity
-                            collisionSoundCooldown = if (isGlancing) 0.16f else 0.22f
+                            collisionSoundCooldown = if (isGlancing) 0.22f else 0.24f
                         }
                     }
                 }
@@ -1505,19 +1519,23 @@ class RacePhysicsEngine(
                         rival.velX -= impulse * bestNx * 0.44f
                         rival.velZ -= impulse * bestNz * 0.44f
                         val intensity = if (isSideGlance) {
-                            (-rvn / 12f).coerceIn(0.45f, 0.78f)
+                            (-rvn / 18f).coerceIn(0.14f, 0.42f)
                         } else {
-                            (-rvn / 15f).coerceIn(0.32f, 0.92f)
+                            (-rvn / 20f).coerceIn(0.22f, 0.82f)
                         }
-                        collisionCameraShake = maxOf(collisionCameraShake, intensity)
-                        suspRollVel += -(bestNx * nRightX + bestNz * nRightZ) * intensity * 16f
+                        // Only shake camera on violent high-speed non-glancing car collisions
+                        if (!isSideGlance && -rvn >= 13.5f && speedMs >= 26f) {
+                            val shake = ((-rvn - 12f) / 18f).coerceIn(0.22f, 0.82f)
+                            collisionCameraShake = maxOf(collisionCameraShake, shake)
+                        }
+                        suspRollVel += -(bestNx * nRightX + bestNz * nRightZ) * intensity * 12f
                         if (isSideGlance) {
-                            scrapeIntensity = maxOf(scrapeIntensity, intensity)
+                            scrapeIntensity = maxOf(scrapeIntensity, intensity * 0.85f)
                         }
                         if (collisionSoundCooldown <= 0f) {
                             collisionEventSeq++
                             lastCollisionIntensity = intensity
-                            collisionSoundCooldown = 0.18f
+                            collisionSoundCooldown = 0.22f
                         }
                     }
                 }

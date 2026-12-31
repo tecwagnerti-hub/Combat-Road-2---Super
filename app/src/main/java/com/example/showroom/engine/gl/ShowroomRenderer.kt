@@ -364,10 +364,13 @@ class ShowroomRenderer(
         val revRoll = if (revIntensity > 0f) sin(elapsedTime * 38f) * 0.65f * revIntensity else 0f
 
         val gs = graphicsSettings
-        val drawFloorReflection = gs.preset != GraphicsPreset.BAIXO && gs.reflectionQuality != ReflectionQuality.LOW
+        val drawFloorReflection = gs.preset != GraphicsPreset.BAIXO &&
+            gs.preset != GraphicsPreset.MEDIO &&
+            gs.reflectionQuality != ReflectionQuality.LOW &&
+            gs.reflectionQuality != ReflectionQuality.MEDIUM
         val drawProjectedShadow = gs.shadowQuality.level >= 2
 
-        // 1 & 2. Render floor reflection strictly inside floor stencil mask (skipped on BAIXO preset for 2x+ FPS)
+        // 1 & 2. Render floor reflection strictly inside floor stencil mask (skipped on BAIXO/MEDIO for steady 60 FPS)
         if (drawFloorReflection) {
             GLES20.glEnable(GLES20.GL_STENCIL_TEST)
             GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
@@ -385,7 +388,7 @@ class ShowroomRenderer(
 
             Matrix.setIdentityM(reflMatrix, 0)
             Matrix.scaleM(reflMatrix, 0, 1f, -1f, 1f)
-            drawVehicleAssembly(reflMatrix, revLift, revRoll)
+            drawVehicleAssembly(reflMatrix, revLift, revRoll, drawCalipers = false)
 
             GLES20.glUniform1f(shader.uReflectionPass, 0f)
             if (!drawProjectedShadow) {
@@ -519,7 +522,12 @@ class ShowroomRenderer(
         render()
     }
 
-    private fun drawVehicleAssembly(rootTransform: FloatArray, revLift: Float, revRoll: Float) {
+    private fun drawVehicleAssembly(
+        rootTransform: FloatArray,
+        revLift: Float,
+        revRoll: Float,
+        drawCalipers: Boolean = true
+    ) {
         val car = activeConfig.carId
         val zFront = car.wheelBase * 0.5f
         val zRear = -car.wheelBase * 0.5f
@@ -557,17 +565,19 @@ class ShowroomRenderer(
             uploadMatrices(modelMatrix)
             carWheelBuffer?.draw(shader)
 
-            // Upright non-rotating brake caliper
-            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
-            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
-            if (steerDeg != 0f) {
-                Matrix.rotateM(modelMatrix, 0, steerDeg, 0f, 1f, 0f)
+            // Upright non-rotating brake caliper (skipped in floor reflection for FPS)
+            if (drawCalipers) {
+                System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+                if (steerDeg != 0f) {
+                    Matrix.rotateM(modelMatrix, 0, steerDeg, 0f, 1f, 0f)
+                }
+                if (isLeft) {
+                    Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+                }
+                uploadMatrices(modelMatrix)
+                carCaliperBuffer?.draw(shader)
             }
-            if (isLeft) {
-                Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
-            }
-            uploadMatrices(modelMatrix)
-            carCaliperBuffer?.draw(shader)
         }
     }
 

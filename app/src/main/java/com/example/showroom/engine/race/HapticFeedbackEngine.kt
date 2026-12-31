@@ -30,81 +30,100 @@ class HapticFeedbackEngine(private val context: Context) {
         }
     }
 
+    @Volatile var enabled: Boolean = true
+    @Volatile var strengthScale: Float = 1.0f
+
     private var lastScrapeMs = 0L
     private var lastImpactMs = 0L
     private var lastTapMs = 0L
 
+    private fun scaledAmp(raw: Int): Int {
+        if (!enabled || strengthScale <= 0.02f) return 0
+        return (raw * strengthScale).toInt().coerceIn(1, 255)
+    }
+
     fun triggerCrashDramatic() {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastImpactMs < 240L) return
         lastImpactMs = now
-        // Two-stage heavy wreck pulse: massive crunch -> brief pause -> rolling rumble tail
-        val timings = longArrayOf(0L, 140L, 45L, 260L, 40L, 140L)
-        val amps = intArrayOf(0, 255, 0, 210, 0, 130)
-        emitWaveform(timings, amps, durationFallbackMs = 520L)
+        val timings = longArrayOf(0L, 120L, 42L, 210L, 38L, 110L)
+        val amps = intArrayOf(0, scaledAmp(255), 0, scaledAmp(195), 0, scaledAmp(115))
+        emitWaveform(timings, amps, durationFallbackMs = 460L)
     }
 
     fun triggerExplosion(intensity: Float = 1f) {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastImpactMs < 140L) return
         lastImpactMs = now
-        val ampHigh = (255 * intensity.coerceIn(0.45f, 1f)).toInt()
-        val ampTail = (150 * intensity.coerceIn(0.35f, 1f)).toInt()
-        emitWaveform(longArrayOf(0L, 110L, 30L, 160L), intArrayOf(0, ampHigh, 0, ampTail), durationFallbackMs = 280L)
+        val ampHigh = scaledAmp((230 * intensity.coerceIn(0.40f, 1f)).toInt())
+        val ampTail = scaledAmp((130 * intensity.coerceIn(0.30f, 1f)).toInt())
+        emitWaveform(longArrayOf(0L, 95L, 28L, 130L), intArrayOf(0, ampHigh, 0, ampTail), durationFallbackMs = 240L)
     }
 
     fun triggerImpact(intensity: Float) {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastImpactMs < 95L) return
         lastImpactMs = now
-        val clamped = intensity.coerceIn(0.18f, 1f)
-        val ms = (45L + (clamped * 110L)).toLong()
-        val amp = (70 + (clamped * 185f)).toInt().coerceIn(40, 255)
-        emitOneShot(ms, amp)
+        val clamped = intensity.coerceIn(0.15f, 1f)
+        val ms = (32L + (clamped * 68L)).toLong()
+        val amp = scaledAmp((52 + (clamped * 128f)).toInt().coerceIn(36, 200))
+        if (amp > 0) emitOneShot(ms, amp)
     }
 
     fun triggerGlanceBump(intensity: Float) {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastImpactMs < 85L) return
+        if (now - lastImpactMs < 90L) return
         lastImpactMs = now
-        val clamped = intensity.coerceIn(0.35f, 1f)
-        val ms = (70L + (clamped * 55L)).toLong()
-        val amp = (175 + (clamped * 80f)).toInt().coerceIn(150, 255)
-        emitOneShot(ms, amp)
+        val clamped = intensity.coerceIn(0.10f, 1f)
+        val ms = (28L + (clamped * 28L)).toLong()
+        val amp = scaledAmp((55 + (clamped * 65f)).toInt().coerceIn(45, 130))
+        if (amp > 0) emitOneShot(ms, amp)
     }
 
     fun triggerScrapeTick(intensity: Float) {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastScrapeMs < 65L) return
+        if (now - lastScrapeMs < 85L) return
         lastScrapeMs = now
         val clamped = intensity.coerceIn(0f, 1f)
-        val amp = (115 + clamped * 115f).toInt().coerceIn(100, 230)
-        emitOneShot(46L, amp)
+        val amp = scaledAmp((42 + clamped * 56f).toInt().coerceIn(38, 105))
+        if (amp > 0) emitOneShot(24L, amp)
     }
 
     fun triggerGunshot() {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastTapMs < 55L) return
         lastTapMs = now
-        emitOneShot(32L, 145)
+        val amp = scaledAmp(120)
+        if (amp > 0) emitOneShot(26L, amp)
     }
 
     fun triggerShellshock() {
-        emitWaveform(longArrayOf(0L, 80L, 28L, 140L), intArrayOf(0, 200, 0, 150), durationFallbackMs = 220L)
+        if (!enabled) return
+        emitWaveform(longArrayOf(0L, 70L, 28L, 120L), intArrayOf(0, scaledAmp(185), 0, scaledAmp(135)), durationFallbackMs = 190L)
     }
 
     fun triggerPickup() {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastTapMs < 60L) return
         lastTapMs = now
-        emitOneShot(36L, 110)
+        val amp = scaledAmp(90)
+        if (amp > 0) emitOneShot(28L, amp)
     }
 
     fun triggerUiTick() {
+        if (!enabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastTapMs < 35L) return
         lastTapMs = now
-        emitOneShot(18L, 65)
+        val amp = scaledAmp(55)
+        if (amp > 0) emitOneShot(16L, amp)
     }
 
     fun cancelAll() {
@@ -117,6 +136,7 @@ class HapticFeedbackEngine(private val context: Context) {
     }
 
     private fun emitOneShot(ms: Long, amp: Int) {
+        if (!enabled || amp <= 0) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val effect = VibrationEffect.createOneShot(ms, amp.coerceIn(1, 255))
             vibrateWithEffect(phoneVibrator, effect, ms)

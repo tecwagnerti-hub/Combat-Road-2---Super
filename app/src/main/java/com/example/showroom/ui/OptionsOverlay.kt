@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,15 +15,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,9 +37,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,8 +54,11 @@ import androidx.compose.ui.unit.sp
 import com.example.showroom.engine.model.AiDifficulty
 import com.example.showroom.engine.model.AntiAliasingMode
 import com.example.showroom.engine.model.AtmosphereQuality
+import com.example.showroom.engine.model.AudioSettings
+import com.example.showroom.engine.model.ControlSettings
 import com.example.showroom.engine.model.GraphicsPreset
 import com.example.showroom.engine.model.GraphicsSettings
+import com.example.showroom.engine.model.PowerUpSettings
 import com.example.showroom.engine.model.ReflectionQuality
 import com.example.showroom.engine.model.ShadowQuality
 import com.example.ui.theme.AsphaltObsidian
@@ -57,6 +73,14 @@ import com.example.ui.theme.TelemetrySubtle
 import com.example.ui.theme.TelemetryWhite
 import com.example.ui.theme.TrackGreen
 import kotlin.math.roundToInt
+
+enum class OptionsTab(val label: String, val icon: ImageVector) {
+    SOUND("SOM", Icons.AutoMirrored.Filled.VolumeUp),
+    GRAPHICS("GRÁFICOS", Icons.Filled.DisplaySettings),
+    DIFFICULTY("DIFICULDADE", Icons.Filled.Speed),
+    CONTROLS("CONTROLE", Icons.Filled.Gamepad),
+    POWER_UPS("POWER-UPS", Icons.Filled.Bolt)
+}
 
 const val OPTIONS_ROW_COUNT = 15
 
@@ -173,23 +197,29 @@ fun OptionsOverlay(
     settings: GraphicsSettings,
     aiDifficulty: AiDifficulty = AiDifficulty.INTERMEDIARIO,
     isRelentlessUnlocked: Boolean = false,
+    audioSettings: AudioSettings = AudioSettings(),
+    controlSettings: ControlSettings = ControlSettings(),
+    powerUpSettings: PowerUpSettings = PowerUpSettings(),
     focusedRow: Int,
     onFocusRow: (Int) -> Unit,
     onUpdateSettings: (GraphicsSettings) -> Unit,
     onSelectAiDifficulty: (AiDifficulty) -> Unit = {},
+    onUpdateAudioSettings: (AudioSettings) -> Unit = {},
+    onUpdateControlSettings: (ControlSettings) -> Unit = {},
+    onUpdatePowerUpSettings: (PowerUpSettings) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var activeTab by remember { mutableStateOf(OptionsTab.GRAPHICS) }
     val listState = rememberLazyListState()
-    LaunchedEffect(focusedRow) {
-        val target = focusedRow.coerceIn(0, OPTIONS_ROW_COUNT - 1)
-        listState.animateScrollToItem(target)
+    LaunchedEffect(activeTab) {
+        listState.scrollToItem(0)
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(AsphaltObsidian.copy(alpha = 0.84f))
+            .background(AsphaltObsidian.copy(alpha = 0.86f))
             .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -197,8 +227,8 @@ fun OptionsOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 760.dp)
-                .heightIn(max = 420.dp)
+                .widthIn(max = 780.dp)
+                .heightIn(max = 430.dp)
                 .clip(panelShape)
                 .background(CarbonPanelGlass)
                 .border(1.5.dp, RaceOrange, panelShape)
@@ -222,12 +252,18 @@ fun OptionsOverlay(
                     )
                     Column {
                         Text(
-                            text = "OPÇÕES / GRÁFICOS",
+                            text = "OPÇÕES / ${activeTab.label}",
                             style = MaterialTheme.typography.titleLarge.copy(letterSpacing = 1.6.sp),
                             color = RaceAmber
                         )
                         Text(
-                            text = "Preset: ${settings.preset.label} • Alcance ${settings.effectiveDrawFarPlane().toInt()}m • Setas/Joystick: ajustar • ESC/B: fechar",
+                            text = when (activeTab) {
+                                OptionsTab.SOUND -> "Controle de áudio e volume da corrida"
+                                OptionsTab.GRAPHICS -> "Preset: ${settings.preset.label} • Alcance ${settings.effectiveDrawFarPlane().toInt()}m"
+                                OptionsTab.DIFFICULTY -> "Dificuldade da IA: ${aiDifficulty.label}"
+                                OptionsTab.CONTROLS -> "Vibração, sensibilidade e acelerador automático"
+                                OptionsTab.POWER_UPS -> "Itens ativos no modo Combat Road"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = TelemetrySubtle,
                             maxLines = 1,
@@ -249,7 +285,49 @@ fun OptionsOverlay(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Options list (15 rows)
+            // 5 Category Tabs: Som | Gráficos | Dificuldade | Controle | Power-ups
+            LazyRow(
+                contentPadding = PaddingValues(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(OptionsTab.entries) { tab ->
+                    val selected = tab == activeTab
+                    val chipShape = chamferShape(10f)
+                    Row(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(chipShape)
+                            .background(if (selected) RaceOrange else CarbonPanel)
+                            .border(1.2.dp, if (selected) RaceAmber else SteelBorder, chipShape)
+                            .clickable { activeTab = tab }
+                            .testTag("options_tab_${tab.name.lowercase()}")
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = if (selected) AsphaltObsidian else TelemetrySubtle,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.8.sp
+                            ),
+                            color = if (selected) AsphaltObsidian else TelemetryWhite,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Active Tab Content
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -257,269 +335,453 @@ fun OptionsOverlay(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Row 0: Presets
-                item {
-                    val isFocused = focusedRow == 0
-                    val shape = chamferShape(12f)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(if (isFocused) RaceOrange.copy(alpha = 0.16f) else CarbonPanel)
-                            .border(if (isFocused) 2.dp else 1.dp, if (isFocused) RaceAmber else SteelBorder, shape)
-                            .clickable { onFocusRow(0) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "PRESET GRÁFICO",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (isFocused) RaceAmber else TelemetryWhite,
-                            modifier = Modifier.widthIn(min = 120.dp)
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            selectablePresets.forEach { preset ->
-                                val active = settings.preset == preset
-                                val chipShape = chamferShape(8f)
-                                Box(
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .clip(chipShape)
-                                        .background(if (active) RaceOrange else AsphaltObsidian)
-                                        .border(1.dp, if (active) RaceAmber else SteelBorder, chipShape)
-                                        .clickable {
-                                            onFocusRow(0)
-                                            onUpdateSettings(
-                                                GraphicsSettings.forPreset(preset)
-                                                    .copy(showFpsCounter = settings.showFpsCounter)
+                when (activeTab) {
+                    OptionsTab.SOUND -> {
+                        item {
+                            OptionToggleRow(
+                                label = "ÁUDIO DO JOGO",
+                                enabled = audioSettings.soundEnabled,
+                                isFocused = false,
+                                testTag = "audio_enabled_toggle",
+                                onToggle = {
+                                    onUpdateAudioSettings(audioSettings.copy(soundEnabled = !audioSettings.soundEnabled))
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "VOLUME GERAL",
+                                value = "${(audioSettings.masterVolume * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "audio_master_volume",
+                                onStep = { d ->
+                                    onUpdateAudioSettings(
+                                        audioSettings.copy(masterVolume = stepClampedPercent(audioSettings.masterVolume, d * 0.10f, 0f, 1f))
+                                    )
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "VOLUME DO MOTOR",
+                                value = "${(audioSettings.engineVolume * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "audio_engine_volume",
+                                onStep = { d ->
+                                    onUpdateAudioSettings(
+                                        audioSettings.copy(engineVolume = stepClampedPercent(audioSettings.engineVolume, d * 0.10f, 0f, 1f))
+                                    )
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "EFEITOS SONOROS (SFX)",
+                                value = "${(audioSettings.sfxVolume * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "audio_sfx_volume",
+                                onStep = { d ->
+                                    onUpdateAudioSettings(
+                                        audioSettings.copy(sfxVolume = stepClampedPercent(audioSettings.sfxVolume, d * 0.10f, 0f, 1f))
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    OptionsTab.GRAPHICS -> {
+                        item {
+                            val isFocused = focusedRow == 0
+                            val shape = chamferShape(12f)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(if (isFocused) RaceOrange.copy(alpha = 0.16f) else CarbonPanel)
+                                    .border(if (isFocused) 2.dp else 1.dp, if (isFocused) RaceAmber else SteelBorder, shape)
+                                    .clickable { onFocusRow(0) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "PRESET GRÁFICO",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isFocused) RaceAmber else TelemetryWhite,
+                                    modifier = Modifier.widthIn(min = 120.dp)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    selectablePresets.forEach { preset ->
+                                        val active = settings.preset == preset
+                                        val chipShape = chamferShape(8f)
+                                        Box(
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .clip(chipShape)
+                                                .background(if (active) RaceOrange else AsphaltObsidian)
+                                                .border(1.dp, if (active) RaceAmber else SteelBorder, chipShape)
+                                                .clickable {
+                                                    onFocusRow(0)
+                                                    onUpdateSettings(
+                                                        GraphicsSettings.forPreset(preset)
+                                                            .copy(showFpsCounter = settings.showFpsCounter)
+                                                    )
+                                                }
+                                                .testTag("gfx_preset_${preset.name.lowercase()}")
+                                                .padding(horizontal = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = if (active) AsphaltObsidian else TelemetryWhite
                                             )
                                         }
-                                        .testTag("gfx_preset_${preset.name.lowercase()}")
-                                        .padding(horizontal = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "DISTÂNCIA DE VISÃO",
+                                value = "${(settings.drawDistanceScale * 100).roundToInt()}% (${settings.effectiveDrawFarPlane().toInt()}m)",
+                                isFocused = focusedRow == 2,
+                                testTag = "gfx_draw_distance",
+                                onStep = { d ->
+                                    onFocusRow(2)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 2, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "DENSIDADE DE DETALHES",
+                                value = "${(settings.detailDensity * 100).roundToInt()}%",
+                                isFocused = focusedRow == 3,
+                                testTag = "gfx_detail_density",
+                                onStep = { d ->
+                                    onFocusRow(3)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 3, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "ANTI-SERRILHADO (AA)",
+                                value = settings.antiAliasing.label,
+                                isFocused = focusedRow == 4,
+                                testTag = "gfx_aa_mode",
+                                onStep = { d ->
+                                    onFocusRow(4)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 4, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "QUALIDADE DE SOMBRAS",
+                                value = settings.shadowQuality.label,
+                                isFocused = focusedRow == 5,
+                                testTag = "gfx_shadows",
+                                onStep = { d ->
+                                    onFocusRow(5)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 5, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "REFLEXOS DA PINTURA",
+                                value = settings.reflectionQuality.label,
+                                isFocused = focusedRow == 6,
+                                testTag = "gfx_reflections",
+                                onStep = { d ->
+                                    onFocusRow(6)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 6, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "ATMOSFERA & NEBLINA",
+                                value = settings.atmosphereQuality.label,
+                                isFocused = focusedRow == 7,
+                                testTag = "gfx_atmosphere",
+                                onStep = { d ->
+                                    onFocusRow(7)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 7, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "DENSIDADE DE PARTÍCULAS",
+                                value = "${(settings.particleDensity * 100).roundToInt()}%",
+                                isFocused = focusedRow == 8,
+                                testTag = "gfx_particles",
+                                onStep = { d ->
+                                    onFocusRow(8)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 8, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionToggleRow(
+                                label = "MOTION BLUR",
+                                enabled = settings.motionBlurEnabled,
+                                isFocused = focusedRow == 9,
+                                testTag = "gfx_motion_blur_toggle",
+                                onToggle = {
+                                    onFocusRow(9)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 9, 1, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "FORÇA DO MOTION BLUR",
+                                value = "${(settings.motionBlurStrength * 100).roundToInt()}%",
+                                isFocused = focusedRow == 10,
+                                testTag = "gfx_motion_blur_strength",
+                                onStep = { d ->
+                                    onFocusRow(10)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 10, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionToggleRow(
+                                label = "RETROVISOR 3D AO VIVO",
+                                enabled = settings.rearViewMirrorEnabled,
+                                isFocused = focusedRow == 11,
+                                testTag = "gfx_rear_mirror_toggle",
+                                onToggle = {
+                                    onFocusRow(11)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 11, 1, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "ESCALA DE RESOLUÇÃO",
+                                value = "${(settings.resolutionScale * 100).roundToInt()}%",
+                                isFocused = focusedRow == 12,
+                                testTag = "gfx_res_scale",
+                                onStep = { d ->
+                                    onFocusRow(12)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 12, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionStepperRow(
+                                label = "BRILHO / GLOW (BLOOM)",
+                                value = "${(settings.bloomGlowStrength * 100).roundToInt()}%",
+                                isFocused = focusedRow == 13,
+                                testTag = "gfx_bloom",
+                                onStep = { d ->
+                                    onFocusRow(13)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 13, d, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                        item {
+                            OptionToggleRow(
+                                label = "CONTADOR DE FPS",
+                                enabled = settings.showFpsCounter,
+                                isFocused = focusedRow == 14,
+                                testTag = "gfx_fps_toggle",
+                                onToggle = {
+                                    onFocusRow(14)
+                                    adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 14, 1, onUpdateSettings, onSelectAiDifficulty)
+                                }
+                            )
+                        }
+                    }
+
+                    OptionsTab.DIFFICULTY -> {
+                        val available = AiDifficulty.entries.filter { it.unlockedByDefault || isRelentlessUnlocked }
+                        items(available) { diff ->
+                            val selected = diff == aiDifficulty
+                            val accent = if (diff == AiDifficulty.IMPLACAVEL) Color(0xFFFF3B30) else SignalCyan
+                            val shape = chamferShape(12f)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp)
+                                    .clip(shape)
+                                    .background(if (selected) accent.copy(alpha = 0.16f) else CarbonPanel)
+                                    .border(if (selected) 2.dp else 1.dp, if (selected) accent else SteelBorder, shape)
+                                    .clickable { onSelectAiDifficulty(diff) }
+                                    .testTag("options_diff_${diff.name.lowercase()}")
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
                                     Text(
-                                        text = preset.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
-                                        ),
-                                        color = if (active) AsphaltObsidian else TelemetryWhite
+                                        text = diff.label,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
+                                        color = if (selected) accent else TelemetryWhite
+                                    )
+                                    Text(
+                                        text = diff.shortDesc,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TelemetrySubtle
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Selecionado",
+                                        tint = accent
                                     )
                                 }
                             }
                         }
                     }
-                }
 
-                // Row 1: AI Difficulty (Implacável strictly hidden until game is completed!)
-                item {
-                    val diffColor = if (aiDifficulty == AiDifficulty.IMPLACAVEL) androidx.compose.ui.graphics.Color(0xFFFF3B30) else SignalCyan
-                    OptionStepperRow(
-                        label = "DIFICULDADE DA IA",
-                        value = aiDifficulty.label,
-                        isFocused = focusedRow == 1,
-                        testTag = "options_ai_difficulty",
-                        valueColor = diffColor,
-                        onStep = { d ->
-                            onFocusRow(1)
-                            adjustOptionRow(
-                                settings = settings,
-                                aiDifficulty = aiDifficulty,
-                                isRelentlessUnlocked = isRelentlessUnlocked,
-                                rowIndex = 1,
-                                delta = d,
-                                onUpdateSettings = onUpdateSettings,
-                                onSelectAiDifficulty = onSelectAiDifficulty
+                    OptionsTab.CONTROLS -> {
+                        item {
+                            OptionToggleRow(
+                                label = "VIBRAÇÃO (CELULAR & JOYSTICK)",
+                                enabled = controlSettings.vibrationEnabled,
+                                isFocused = false,
+                                testTag = "ctrl_vibration_toggle",
+                                onToggle = {
+                                    onUpdateControlSettings(controlSettings.copy(vibrationEnabled = !controlSettings.vibrationEnabled))
+                                }
                             )
                         }
-                    )
-                }
-
-                // Row 2: Draw Distance
-                item {
-                    OptionStepperRow(
-                        label = "DISTÂNCIA DE VISÃO",
-                        value = "${(settings.drawDistanceScale * 100).roundToInt()}% (${settings.effectiveDrawFarPlane().toInt()}m)",
-                        isFocused = focusedRow == 2,
-                        testTag = "gfx_draw_distance",
-                        onStep = { d ->
-                            onFocusRow(2)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 2, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionStepperRow(
+                                label = "INTENSIDADE DA VIBRAÇÃO",
+                                value = "${(controlSettings.vibrationStrength * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "ctrl_vibration_strength",
+                                onStep = { d ->
+                                    onUpdateControlSettings(
+                                        controlSettings.copy(
+                                            vibrationStrength = stepClampedPercent(controlSettings.vibrationStrength, d * 0.10f, 0.20f, 1.0f)
+                                        )
+                                    )
+                                }
+                            )
                         }
-                    )
-                }
-
-                // Row 3: Detail Density
-                item {
-                    OptionStepperRow(
-                        label = "DENSIDADE DE DETALHES",
-                        value = "${(settings.detailDensity * 100).roundToInt()}%",
-                        isFocused = focusedRow == 3,
-                        testTag = "gfx_detail_density",
-                        onStep = { d ->
-                            onFocusRow(3)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 3, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "ACELERADOR AUTOMÁTICO",
+                                enabled = controlSettings.autoThrottleDefault,
+                                isFocused = false,
+                                testTag = "ctrl_auto_throttle_toggle",
+                                onToggle = {
+                                    onUpdateControlSettings(controlSettings.copy(autoThrottleDefault = !controlSettings.autoThrottleDefault))
+                                }
+                            )
                         }
-                    )
-                }
-
-                // Row 4: Anti-Aliasing
-                item {
-                    OptionStepperRow(
-                        label = "ANTI-SERRILHADO (AA)",
-                        value = settings.antiAliasing.label,
-                        isFocused = focusedRow == 4,
-                        testTag = "gfx_aa_mode",
-                        onStep = { d ->
-                            onFocusRow(4)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 4, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionStepperRow(
+                                label = "SENSIBILIDADE DA DIREÇÃO",
+                                value = "${(controlSettings.steerSensitivity * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "ctrl_steer_sensitivity",
+                                onStep = { d ->
+                                    onUpdateControlSettings(
+                                        controlSettings.copy(
+                                            steerSensitivity = stepClampedPercent(controlSettings.steerSensitivity, d * 0.10f, 0.60f, 1.40f)
+                                        )
+                                    )
+                                }
+                            )
                         }
-                    )
-                }
+                    }
 
-                // Row 5: Shadows
-                item {
-                    OptionStepperRow(
-                        label = "QUALIDADE DE SOMBRAS",
-                        value = settings.shadowQuality.label,
-                        isFocused = focusedRow == 5,
-                        testTag = "gfx_shadows",
-                        onStep = { d ->
-                            onFocusRow(5)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 5, d, onUpdateSettings, onSelectAiDifficulty)
+                    OptionsTab.POWER_UPS -> {
+                        item {
+                            OptionStepperRow(
+                                label = "FREQUÊNCIA DE ITENS",
+                                value = "${(powerUpSettings.spawnFrequency * 100).roundToInt()}%",
+                                isFocused = false,
+                                testTag = "pu_spawn_frequency",
+                                onStep = { d ->
+                                    onUpdatePowerUpSettings(
+                                        powerUpSettings.copy(
+                                            spawnFrequency = stepClampedPercent(powerUpSettings.spawnFrequency, d * 0.10f, 0.50f, 1.50f)
+                                        )
+                                    )
+                                }
+                            )
                         }
-                    )
-                }
-
-                // Row 6: Reflections
-                item {
-                    OptionStepperRow(
-                        label = "REFLEXOS DA PINTURA",
-                        value = settings.reflectionQuality.label,
-                        isFocused = focusedRow == 6,
-                        testTag = "gfx_reflections",
-                        onStep = { d ->
-                            onFocusRow(6)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 6, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "NITRO",
+                                enabled = powerUpSettings.allowNitro,
+                                isFocused = false,
+                                testTag = "pu_toggle_nitro",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowNitro = !powerUpSettings.allowNitro)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 7: Atmosphere
-                item {
-                    OptionStepperRow(
-                        label = "ATMOSFERA & NEBLINA",
-                        value = settings.atmosphereQuality.label,
-                        isFocused = focusedRow == 7,
-                        testTag = "gfx_atmosphere",
-                        onStep = { d ->
-                            onFocusRow(7)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 7, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "MINA EXPLOSIVA",
+                                enabled = powerUpSettings.allowMine,
+                                isFocused = false,
+                                testTag = "pu_toggle_mine",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowMine = !powerUpSettings.allowMine)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 8: Particles
-                item {
-                    OptionStepperRow(
-                        label = "DENSIDADE DE PARTÍCULAS",
-                        value = "${(settings.particleDensity * 100).roundToInt()}%",
-                        isFocused = focusedRow == 8,
-                        testTag = "gfx_particles",
-                        onStep = { d ->
-                            onFocusRow(8)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 8, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "MANCHA DE ÓLEO",
+                                enabled = powerUpSettings.allowOilSlick,
+                                isFocused = false,
+                                testTag = "pu_toggle_oil",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowOilSlick = !powerUpSettings.allowOilSlick)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 9: Motion Blur toggle
-                item {
-                    OptionToggleRow(
-                        label = "MOTION BLUR",
-                        enabled = settings.motionBlurEnabled,
-                        isFocused = focusedRow == 9,
-                        testTag = "gfx_motion_blur_toggle",
-                        onToggle = {
-                            onFocusRow(9)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 9, 1, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "DESCARGA DE ENERGIA",
+                                enabled = powerUpSettings.allowEnergyBolt,
+                                isFocused = false,
+                                testTag = "pu_toggle_bolt",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowEnergyBolt = !powerUpSettings.allowEnergyBolt)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 10: Motion Blur strength
-                item {
-                    OptionStepperRow(
-                        label = "FORÇA DO MOTION BLUR",
-                        value = "${(settings.motionBlurStrength * 100).roundToInt()}%",
-                        isFocused = focusedRow == 10,
-                        testTag = "gfx_motion_blur_strength",
-                        onStep = { d ->
-                            onFocusRow(10)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 10, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "METRALHADORA",
+                                enabled = powerUpSettings.allowMachineGun,
+                                isFocused = false,
+                                testTag = "pu_toggle_gun",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowMachineGun = !powerUpSettings.allowMachineGun)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 11: Rear-View Mirror toggle
-                item {
-                    OptionToggleRow(
-                        label = "RETROVISOR 3D AO VIVO",
-                        enabled = settings.rearViewMirrorEnabled,
-                        isFocused = focusedRow == 11,
-                        testTag = "gfx_rear_mirror_toggle",
-                        onToggle = {
-                            onFocusRow(11)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 11, 1, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "SHELLSHOCK (ONDA ROXA)",
+                                enabled = powerUpSettings.allowShellshock,
+                                isFocused = false,
+                                testTag = "pu_toggle_shellshock",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowShellshock = !powerUpSettings.allowShellshock)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 12: Resolution Scale
-                item {
-                    OptionStepperRow(
-                        label = "ESCALA DE RESOLUÇÃO",
-                        value = "${(settings.resolutionScale * 100).roundToInt()}%",
-                        isFocused = focusedRow == 12,
-                        testTag = "gfx_res_scale",
-                        onStep = { d ->
-                            onFocusRow(12)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 12, d, onUpdateSettings, onSelectAiDifficulty)
+                        item {
+                            OptionToggleRow(
+                                label = "REPARO",
+                                enabled = powerUpSettings.allowRepair,
+                                isFocused = false,
+                                testTag = "pu_toggle_repair",
+                                onToggle = { onUpdatePowerUpSettings(powerUpSettings.copy(allowRepair = !powerUpSettings.allowRepair)) }
+                            )
                         }
-                    )
-                }
-
-                // Row 13: Bloom / Glow
-                item {
-                    OptionStepperRow(
-                        label = "BRILHO / GLOW (BLOOM)",
-                        value = "${(settings.bloomGlowStrength * 100).roundToInt()}%",
-                        isFocused = focusedRow == 13,
-                        testTag = "gfx_bloom",
-                        onStep = { d ->
-                            onFocusRow(13)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 13, d, onUpdateSettings, onSelectAiDifficulty)
-                        }
-                    )
-                }
-
-                // Row 14: FPS Counter
-                item {
-                    OptionToggleRow(
-                        label = "CONTADOR DE FPS",
-                        enabled = settings.showFpsCounter,
-                        isFocused = focusedRow == 14,
-                        testTag = "gfx_fps_toggle",
-                        onToggle = {
-                            onFocusRow(14)
-                            adjustOptionRow(settings, aiDifficulty, isRelentlessUnlocked, 14, 1, onUpdateSettings, onSelectAiDifficulty)
-                        }
-                    )
+                    }
                 }
             }
 
@@ -548,7 +810,7 @@ private fun OptionStepperRow(
     isFocused: Boolean,
     testTag: String,
     onStep: (Int) -> Unit,
-    valueColor: androidx.compose.ui.graphics.Color = RaceAmber
+    valueColor: Color = RaceAmber
 ) {
     val shape = chamferShape(12f)
     Row(

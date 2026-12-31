@@ -277,6 +277,7 @@ object Feratti488Builder {
             SpoilerStyle.CLEAN_LIP -> {
                 mb.addChamferedPrism(Vec3(0f, 0.752f, -2.22f), 0.68f, 0.020f, 0.052f, 0.008f, paint, paintMat, rotX = -0.22f)
             }
+            else -> Unit
         }
     }
 }

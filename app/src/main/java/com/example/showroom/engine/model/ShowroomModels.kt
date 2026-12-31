@@ -301,13 +301,38 @@ val SHOWROOM_PAINTS: List<PaintSwatch> = listOf(
 enum class RimStyle(val label: String) {
     SPLIT_FIVE("5 Raios GT"),
     TURBOFAN("Turbofan"),
-    DEEP_MESH("Raiada Pro")
+    DEEP_MESH("Raiada Pro"),
+    BBS_MESH("BBS Y-Mesh"),
+    TE37_SIX("6 Raios TE"),
+    CENTERLOCK_GT3("GT3 Mono"),
+    TURBINE_AERO("Turbina Aero"),
+    DEEP_DISH_FIVE("Tala Funda 5")
 }
 
 enum class SpoilerStyle(val label: String) {
     GT_WING("Asa GT3"),
     DUCKTAIL("Ducktail"),
-    CLEAN_LIP("Limpo")
+    CLEAN_LIP("Limpo"),
+    SWAN_NECK("Swan-Neck"),
+    TIME_ATTACK("Time Attack"),
+    WHALE_TAIL("Whale Tail"),
+    LOW_CARBON_BLADE("Lâmina Baixa"),
+    TWIN_PLANE_GT("Dupla Asa GT")
+}
+
+enum class SkirtStyle(val label: String) {
+    NONE("Sem Saia"),
+    STREET("Street"),
+    CARBON_GT("Carbon GT"),
+    WIDE_AERO("Wide Aero")
+}
+
+enum class DecalStyle(val label: String) {
+    NONE("Limpo"),
+    DUAL_STRIPS("Faixas Duplas"),
+    SIDE_BOLT("Raio Lateral"),
+    APEX_CHEVRON("Chevron Apex"),
+    CHECKER_TAIL("Quadriculado")
 }
 
 enum class CameraPreset(
@@ -413,6 +438,8 @@ data class CarBuildConfig(
     val paint: PaintSwatch = SHOWROOM_PAINTS[0],
     val rimStyle: RimStyle = RimStyle.SPLIT_FIVE,
     val spoilerStyle: SpoilerStyle = SpoilerStyle.GT_WING,
+    val skirtStyle: SkirtStyle = SkirtStyle.NONE,
+    val decalStyle: DecalStyle = DecalStyle.NONE,
     val lighting: GarageLightingPreset = GarageLightingPreset.GRID_INDUSTRIAL
 ) {
     fun accentColor(): Color4 = Color4.fromHex(paint.accentHex)

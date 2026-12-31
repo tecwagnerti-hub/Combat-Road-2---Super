@@ -39,6 +39,7 @@ object CarMeshGenerator {
             ShowroomCarId.FERATTI_250_GTR -> Feratti250GtoBuilder.build(mb, config)
             ShowroomCarId.MERCEDEZ_300_SLX -> Mercedez300SlBuilder.build(mb, config)
             ShowroomCarId.BMV_507_ROADSTER -> Bmv507Builder.build(mb, config)
+            ShowroomCarId.KORSEN_V10_LM -> KorsenV10Builder.build(mb, config)
             else -> {
                 val paintColor = config.paintColor()
                 val paintMat = VertexMaterial(
@@ -58,6 +59,8 @@ object CarMeshGenerator {
                 )
             }
         }
+
+        CarCustomAeroBuilder.applyCustomExtras(mb, config)
 
         val body = mb.build()
         val wheelSpin = CarWheelBuilder.buildWheel(config)

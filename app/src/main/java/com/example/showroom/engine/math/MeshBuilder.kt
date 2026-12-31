@@ -451,8 +451,24 @@ class MeshBuilder {
             inner1.add(Vec3(center.x + c * innerR, center.y + s * innerR, center.z + hz + slant))
         }
         addLoft(listOf(outer0, outer1), outerColor, material, closedRing = true)
-        addLoft(listOf(outer1, inner1), outerColor.brighten(0.85f), material, closedRing = true)
-        addLoft(listOf(inner1, inner0), innerColor, VertexMaterial.MATTE_RUBBER, closedRing = true)
+        // Visible rear tip bevel lip (outer0 -> inner0 at z - hz facing backward)
+        addLoft(listOf(inner0, outer0), outerColor.brighten(0.88f), material, closedRing = true)
+        // Dark matte soot-lined inner pipe wall
+        val sootCol = Color4.fromHex(0x050608)
+        addLoft(listOf(inner1, inner0), sootCol, VertexMaterial.MATTE_RUBBER, closedRing = true)
+        // Recessed opaque matte-black baffle disc inside the bore so body paint NEVER shows through!
+        val plugZ = center.z - hz + (length * 0.34f).coerceIn(0.025f, length * 0.72f)
+        val plugRing = ArrayList<Vec3>(segments)
+        for (i in 0 until segments) {
+            val a = (i.toFloat() / segments) * (PI * 2.0).toFloat()
+            plugRing.add(Vec3(center.x + cos(a) * innerR * 0.99f, center.y + sin(a) * innerR * 0.99f, plugZ))
+        }
+        val plugCenter = Vec3(center.x, center.y, plugZ)
+        for (i in 0 until segments) {
+            val p0 = plugRing[i]
+            val p1 = plugRing[(i + 1) % segments]
+            addTri(plugCenter, p1, p0, sootCol, VertexMaterial.MATTE_RUBBER)
+        }
     }
 
     /**

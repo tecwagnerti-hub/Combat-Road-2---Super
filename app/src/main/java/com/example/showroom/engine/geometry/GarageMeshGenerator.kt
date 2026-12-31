@@ -150,10 +150,10 @@ object GarageMeshGenerator {
                     mb.addQuad(Vec3(wallX, 0f, za), Vec3(wallX, 0f, z0), Vec3(wallX, wallH, z0), Vec3(wallX, wallH, za), wallDark, wallMat)
                 }
             }
-            // Horizontal motorsport accent stripe band running down each side wall
+            // Horizontal motorsport accent stripe band running cleanly proud of corrugated side ribs (zero z-fighting!)
             mb.addChamferedPrism(
-                Vec3(wallX - sign * 0.16f, 1.38f, (zBack + zFront) * 0.5f),
-                0.04f, 0.11f, (zFront - zBack) * 0.5f, 0.01f, accentStripe.brighten(0.75f), VertexMaterial.PAINT_TOOL
+                Vec3(wallX - sign * 0.22f, 1.38f, (zBack + zFront) * 0.5f),
+                0.025f, 0.11f, (zFront - zBack) * 0.5f - 0.05f, 0.008f, accentStripe.brighten(0.75f), VertexMaterial.PAINT_TOOL
             )
             // Lower concrete dado curb
             mb.addChamferedPrism(
@@ -177,7 +177,7 @@ object GarageMeshGenerator {
 
         // Front wall (encloses the 360° orbit so camera never sees void!)
         mb.addChamferedPrism(Vec3(0f, wallH * 0.5f, zFront), halfW + 0.2f, wallH * 0.5f, 0.20f, 0.04f, Color4.fromHex(0x13171F), wallMat)
-        mb.addChamferedPrism(Vec3(0f, 1.38f, zFront - 0.16f), halfW, 0.10f, 0.04f, 0.01f, accentStripe.brighten(0.75f), VertexMaterial.PAINT_TOOL)
+        mb.addChamferedPrism(Vec3(0f, 1.38f, zFront - 0.245f), halfW - 0.15f, 0.10f, 0.024f, 0.008f, accentStripe.brighten(0.75f), VertexMaterial.PAINT_TOOL)
 
         // Ceiling dark deck
         mb.addQuad(

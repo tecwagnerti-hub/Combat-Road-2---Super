@@ -49,6 +49,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".showroom.crash.CrashLogActivity"
+            android:exported="false"
+            android:label="Crash Log"
+            android:process=":crash"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.MyApplication" />
     </application>
 
 </manifest>

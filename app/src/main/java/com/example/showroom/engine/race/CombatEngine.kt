@@ -45,8 +45,8 @@ class CombatEngine(
     private var debrisCursor = 0
     private var smokeCursor = 0
 
-    // Balanced AI fire timers
-    private val rivalCombatCooldown = FloatArray(3) { 6f + it * 3.5f }
+    // Balanced AI fire timers (sized for up to 16 rivals so Combat Road never crashes with 11+ bots)
+    private val rivalCombatCooldown = FloatArray(16) { 6f + (it % 5) * 2.5f }
 
     private val weightedPool = arrayOf(
         PowerUpType.NITRO,
@@ -61,6 +61,15 @@ class CombatEngine(
         PowerUpType.REPAIR
     )
 
+    var powerUpSettings: com.example.showroom.engine.model.PowerUpSettings =
+        com.example.showroom.engine.model.PowerUpSettings()
+        private set
+
+    fun applyPowerUpSettings(settings: com.example.showroom.engine.model.PowerUpSettings) {
+        powerUpSettings = settings
+        buildTrackPickups()
+    }
+
     init {
         buildTrackPickups()
         reset()
@@ -71,25 +80,34 @@ class CombatEngine(
         return ((randSeed shr 8) and 0xFFFFu).toFloat() / 65535f
     }
 
+    private fun activePool(): List<PowerUpType> {
+        val filtered = weightedPool.filter { powerUpSettings.isTypeEnabled(it.name) }
+        return if (filtered.isEmpty()) listOf(PowerUpType.NITRO) else filtered
+    }
+
     private fun buildTrackPickups() {
         pickups.clear()
-        // Anchor first row exactly 42m ahead of the real start grid position so orbs are unmistakably visible off the line!
+        val pool = activePool()
         val startGridPos = track.getStartGridTransform(0).first
         val startProg = track.project(startGridPos).progress
         val firstRowProg = 42f / track.totalLength.coerceAtLeast(100f)
-        val rowCount = (track.totalLength / 195f).toInt().coerceIn(24, 60)
+        val spacingMeters = (195f / powerUpSettings.spawnFrequency.coerceIn(0.5f, 1.5f))
+        val rowCount = (track.totalLength / spacingMeters).toInt().coerceIn(16, 72)
         val laneOffsets = floatArrayOf(-4.8f, 0f, 4.8f)
         var id = 1
         val rs = MutableTrackSample()
         for (row in 0 until rowCount) {
             val prog = (startProg + firstRowProg + row.toFloat() / rowCount) % 1f
             track.sampleInto(prog, rs)
-            val baseTypes = when (row % 5) {
-                0 -> arrayOf(PowerUpType.NITRO, PowerUpType.ENERGY_BOLT, PowerUpType.MINE)
-                1 -> arrayOf(PowerUpType.OIL_SLICK, PowerUpType.MACHINE_GUN, PowerUpType.SHELLSHOCK)
-                2 -> arrayOf(PowerUpType.REPAIR, PowerUpType.NITRO, PowerUpType.ENERGY_BOLT)
-                3 -> arrayOf(PowerUpType.MINE, PowerUpType.SHELLSHOCK, PowerUpType.OIL_SLICK)
-                else -> arrayOf(PowerUpType.MACHINE_GUN, PowerUpType.NITRO, PowerUpType.REPAIR)
+            val baseTypes = Array(3) { lane ->
+                val raw = when (row % 5) {
+                    0 -> when (lane) { 0 -> PowerUpType.NITRO; 1 -> PowerUpType.ENERGY_BOLT; else -> PowerUpType.MINE }
+                    1 -> when (lane) { 0 -> PowerUpType.OIL_SLICK; 1 -> PowerUpType.MACHINE_GUN; else -> PowerUpType.SHELLSHOCK }
+                    2 -> when (lane) { 0 -> PowerUpType.REPAIR; 1 -> PowerUpType.NITRO; else -> PowerUpType.ENERGY_BOLT }
+                    3 -> when (lane) { 0 -> PowerUpType.MINE; 1 -> PowerUpType.SHELLSHOCK; else -> PowerUpType.OIL_SLICK }
+                    else -> when (lane) { 0 -> PowerUpType.MACHINE_GUN; 1 -> PowerUpType.NITRO; else -> PowerUpType.REPAIR }
+                }
+                if (powerUpSettings.isTypeEnabled(raw.name)) raw else pool[(row * 3 + lane) % pool.size]
             }
             for (l in laneOffsets.indices) {
                 val lat = laneOffsets[l]
@@ -801,7 +819,7 @@ class CombatEngine(
                 }
             } else {
                 // OIL_SLICK: persists and affects MULTIPLE cars until it dries up!
-                val playerBit = 1 shl 10
+                val playerBit = 1 shl 20
                 if (!playerIntangible) {
                     val dx = playerPos.x - h.position.x
                     val dz = playerPos.z - h.position.z
@@ -1075,7 +1093,7 @@ class CombatEngine(
                 }
             }
             // Blast player forcefully if rival fired Shellshock
-            val pBit = 1 shl 10
+            val pBit = 1 shl 20
             if (sw.ownerIndex != -1 && !playerIntangible && (sw.hitMask and pBit) == 0) {
                 val dx = playerPos.x - sw.center.x
                 val dz = playerPos.z - sw.center.z
@@ -1093,6 +1111,7 @@ class CombatEngine(
 
     private fun updateRivalCombat(dt: Float, playerPos: Vec3, rivals: List<AiRivalState>) {
         for (i in rivals.indices) {
+            if (i !in rivalCombatCooldown.indices) continue
             val r = rivals[i]
             if (r.respawnTimer > 0f) continue
             rivalCombatCooldown[i] -= dt

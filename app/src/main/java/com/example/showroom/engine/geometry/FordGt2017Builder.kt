@@ -182,11 +182,37 @@ object FordGt2017Builder {
             }
             mb.addLoft(hRings, paint, paintMat, closedRing = true, capStart = true, capEnd = true)
 
-            // Dark vertical radiator intake opening tucked inside the rear haunch mouth
-            mb.addExtrudedYZ(
-                polygonYZ = listOf(0.26f to -0.66f, 0.65f to -0.66f, 0.62f to -0.82f, 0.24f to -0.80f),
-                x0 = sign * 0.64f, x1 = sign * 0.78f,
-                color = darkTrim, material = VertexMaterial.DARK_PLASTIC
+            // Hollow recessed side radiator intake cavity with thick framed walls (zero z-fighting!)
+            val frameCol = paint.brighten(0.96f)
+            val cavityZFront = -0.685f
+            val cavityZBack = -0.84f
+            // Matte black recessed back wall strictly inside the duct opening
+            mb.addChamferedPrism(
+                Vec3(sign * 0.675f, 0.455f, -0.785f),
+                0.042f, 0.165f, 0.055f, 0.006f,
+                Color4.fromHex(0x06080B), VertexMaterial.MATTE_RUBBER
+            )
+            // Outer framed lip walls (top, bottom, outer vertical edge) proud of cavity so it reads as a thick hollow duct
+            mb.addChamferedPrism(
+                Vec3(sign * 0.725f, 0.635f, (cavityZFront + cavityZBack) * 0.5f),
+                0.068f, 0.024f, 0.078f, 0.006f,
+                frameCol, paintMat
+            )
+            mb.addChamferedPrism(
+                Vec3(sign * 0.725f, 0.275f, (cavityZFront + cavityZBack) * 0.5f),
+                0.068f, 0.024f, 0.078f, 0.006f,
+                frameCol, paintMat
+            )
+            mb.addChamferedPrism(
+                Vec3(sign * 0.782f, 0.455f, (cavityZFront + cavityZBack) * 0.5f),
+                0.022f, 0.195f, 0.078f, 0.006f,
+                frameCol, paintMat
+            )
+            // Internal horizontal splitter vane inside the hollow intake
+            mb.addChamferedPrism(
+                Vec3(sign * 0.730f, 0.455f, -0.735f),
+                0.052f, 0.012f, 0.045f, 0.003f,
+                carbon, VertexMaterial.CARBON_FIBER
             )
         }
 
@@ -196,26 +222,26 @@ object FordGt2017Builder {
             mb.addWheelArchFlare(sign * (trackX + 0.03f), rWheel, zRear, rWheel + 0.016f, rWheel + 0.042f, 0.074f, 40, paint.brighten(1.03f), paintMat, maxTopY = 0.79f)
         }
 
-        // Exterior panel shut-lines, flush door handles, hood seams, side gills & fuel cap
+        // Exterior panel shut-lines hugged tightly to the Forte GT-R's pinched waist (zero floating "macarrão" seams!)
         CarDetailAssembly.buildPanelLinesAndVents(
             mb = mb,
-            doorFrontZ = 0.68f,
-            doorRearZ = -0.32f,
+            doorFrontZ = 0.66f,
+            doorRearZ = -0.30f,
             sillY = 0.26f,
             midY = 0.42f,
-            beltY = 0.68f,
-            doorHalfW = 0.88f,
-            hoodTipZ = 2.08f,
+            beltY = 0.67f,
+            doorHalfW = 0.755f,
+            hoodTipZ = 2.04f,
             hoodBaseZ = 0.96f,
             hoodTipY = 0.46f,
             hoodBaseY = 0.69f,
-            hoodHalfW = 0.56f,
+            hoodHalfW = 0.54f,
             fenderGillZ = 0.92f,
             fenderGillY = 0.54f,
-            fenderGillHalfW = 0.95f,
+            fenderGillHalfW = 0.90f,
             fuelCapZ = -0.96f,
             fuelCapY = 0.68f,
-            fuelCapHalfW = 0.96f,
+            fuelCapHalfW = 0.91f,
             addSideGills = true,
             addSideIntakeSlash = false
         )
@@ -538,6 +564,7 @@ object FordGt2017Builder {
                     carbon, VertexMaterial.CARBON_FIBER, rotX = -0.24f
                 )
             }
+            else -> Unit
         }
     }
 

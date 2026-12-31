@@ -111,26 +111,27 @@ object Bmv507Builder {
             // Subtle sculpted rear deck cockpit cowling headrest roll
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.785f, -0.52f), 0.18f, 0.06f, 0.18f, 0.035f, tanLeather, VertexMaterial.MATTE_RUBBER)
         }
-        // Classic ivory painted dashboard with twin chrome dial bezels & 3-spoke steering wheel
-        mb.addChamferedPrism(Vec3(0f, 0.72f, 0.44f), 0.60f, 0.09f, 0.12f, 0.022f, dashIvory, paintMat)
-        mb.addChamferedPrism(Vec3(0f, 0.79f, 0.44f), 0.62f, 0.025f, 0.13f, 0.012f, tanDark, VertexMaterial.MATTE_RUBBER)
-        for (dx in listOf(-0.22f, -0.36f)) {
-            mb.addStrut(Vec3(dx, 0.72f, 0.33f), Vec3(dx, 0.72f, 0.31f), 0.044f, 12, chrome, VertexMaterial.CHROME)
-            mb.addStrut(Vec3(dx, 0.72f, 0.32f), Vec3(dx, 0.72f, 0.305f), 0.034f, 10, darkTrim, VertexMaterial.DARK_PLASTIC)
+        // Classic ivory painted dashboard tucked cleanly behind & below curved windshield (zero poke-through!)
+        mb.addChamferedPrism(Vec3(0f, 0.675f, 0.34f), 0.54f, 0.072f, 0.085f, 0.018f, dashIvory, paintMat)
+        mb.addChamferedPrism(Vec3(0f, 0.735f, 0.34f), 0.56f, 0.020f, 0.095f, 0.010f, tanDark, VertexMaterial.MATTE_RUBBER)
+        // Twin chrome gauges positioned on driver side (+X = left seat in right-handed +Z forward!)
+        for (dx in listOf(0.22f, 0.36f)) {
+            mb.addStrut(Vec3(dx, 0.685f, 0.265f), Vec3(dx, 0.685f, 0.245f), 0.040f, 12, chrome, VertexMaterial.CHROME)
+            mb.addStrut(Vec3(dx, 0.685f, 0.255f), Vec3(dx, 0.685f, 0.240f), 0.030f, 10, darkTrim, VertexMaterial.DARK_PLASTIC)
         }
-        // Classic thin-rim steering wheel (driver side -X)
-        val swC = Vec3(-0.30f, 0.78f, 0.22f)
-        val swR = 0.145f
+        // Classic thin-rim steering wheel (correct driver side +X = LEFT seat!)
+        val swC = Vec3(0.30f, 0.775f, 0.16f)
+        val swR = 0.140f
         for (i in 0 until 16) {
             val a0 = (i.toFloat() / 16f) * (PI * 2.0).toFloat()
             val a1 = ((i + 1).toFloat() / 16f) * (PI * 2.0).toFloat()
             mb.addStrut(
                 swC + Vec3(cos(a0) * swR, sin(a0) * swR * 0.90f, sin(a0) * swR * 0.42f),
                 swC + Vec3(cos(a1) * swR, sin(a1) * swR * 0.90f, sin(a1) * swR * 0.42f),
-                radius = 0.012f, sides = 5, color = dashIvory, material = VertexMaterial.PAINT_TOOL
+                radius = 0.011f, sides = 5, color = dashIvory, material = VertexMaterial.PAINT_TOOL
             )
         }
-        mb.addStrut(Vec3(-0.30f, 0.70f, 0.38f), swC, 0.016f, 6, chrome, VertexMaterial.CHROME)
+        mb.addStrut(Vec3(0.30f, 0.675f, 0.31f), swC, 0.015f, 6, chrome, VertexMaterial.CHROME)
         mb.addStrut(swC + Vec3(-swR, 0f, 0f), swC + Vec3(swR, 0f, 0f), 0.008f, 5, chrome, VertexMaterial.CHROME)
         mb.addStrut(swC, swC + Vec3(0f, -swR * 0.9f, -swR * 0.42f), 0.008f, 5, chrome, VertexMaterial.CHROME)
         // Chrome gear shifter & leather boot
@@ -197,13 +198,13 @@ object Bmv507Builder {
         CarLoftSupport.buildChromeBumperBar(mb, 2.17f, 0.275f, 0.76f, 0.18f, isFront = true, addOverriders = true)
         CarLoftSupport.buildChromeBumperBar(mb, -2.17f, 0.335f, 0.72f, 0.18f, isFront = false, addOverriders = true)
 
-        // Slim classic oval chrome rear taillights + centered trunk handle & twin exhausts
+        // Slim classic oval chrome rear taillights pushed cleanly proud of -2.14f rear cap (zero z-fighting!)
         for (sign in listOf(-1f, 1f)) {
-            mb.addChamferedPrism(Vec3(sign * 0.54f, 0.54f, -2.11f), 0.095f, 0.032f, 0.020f, 0.015f, chrome, VertexMaterial.CHROME)
-            mb.addChamferedPrism(Vec3(sign * 0.54f, 0.54f, -2.126f), 0.078f, 0.020f, 0.014f, 0.008f, tailRed, VertexMaterial.EMISSIVE_STRONG)
+            mb.addChamferedPrism(Vec3(sign * 0.54f, 0.54f, -2.148f), 0.095f, 0.032f, 0.018f, 0.014f, chrome, VertexMaterial.CHROME)
+            mb.addChamferedPrism(Vec3(sign * 0.54f, 0.54f, -2.164f), 0.078f, 0.020f, 0.011f, 0.008f, tailRed, VertexMaterial.EMISSIVE_STRONG)
         }
-        mb.addChamferedPrism(Vec3(0f, 0.535f, -2.125f), 0.15f, 0.038f, 0.010f, 0.004f, Color4.fromHex(0xDCE3EB), VertexMaterial.DARK_PLASTIC)
-        mb.addPipeZ(Vec3(-0.34f, 0.265f, -2.06f), 0.025f, 0.033f, 0.24f, 12, chrome, darkTrim, VertexMaterial.CHROME)
-        mb.addPipeZ(Vec3(0.34f, 0.265f, -2.06f), 0.025f, 0.033f, 0.24f, 12, chrome, darkTrim, VertexMaterial.CHROME)
+        mb.addChamferedPrism(Vec3(0f, 0.535f, -2.148f), 0.15f, 0.038f, 0.010f, 0.004f, Color4.fromHex(0xDCE3EB), VertexMaterial.DARK_PLASTIC)
+        mb.addPipeZ(Vec3(-0.34f, 0.265f, -2.12f), 0.025f, 0.033f, 0.28f, 12, chrome, darkTrim, VertexMaterial.CHROME)
+        mb.addPipeZ(Vec3(0.34f, 0.265f, -2.12f), 0.025f, 0.033f, 0.28f, 12, chrome, darkTrim, VertexMaterial.CHROME)
     }
 }

@@ -31,11 +31,22 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
     @Volatile private var vCollisionIntensity: Float = 0f
     @Volatile private var vGunshotSeq: Int = 0
     @Volatile private var vRepairSeq: Int = 0
+    @Volatile private var vSoundEnabled: Boolean = true
+    @Volatile private var vMasterVolume: Float = 0.85f
+    @Volatile private var vEngineVolume: Float = 1.0f
+    @Volatile private var vSfxVolume: Float = 0.90f
 
     @Volatile private var isPaused: Boolean = false
     @Volatile private var isReleased: Boolean = false
     @Volatile private var isStarted: Boolean = false
     @Volatile private var mixerThread: Thread? = null
+
+    fun applyAudioSettings(settings: com.example.showroom.engine.model.AudioSettings) {
+        vSoundEnabled = settings.soundEnabled
+        vMasterVolume = settings.masterVolume.coerceIn(0f, 1f)
+        vEngineVolume = settings.engineVolume.coerceIn(0f, 1f)
+        vSfxVolume = settings.sfxVolume.coerceIn(0f, 1f)
+    }
 
     fun start() {
         if (isStarted || isReleased) return
@@ -385,14 +396,15 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
                     val rawEng = ((sub * 0.30 + h1 + h2 + h3 + h4) * burble).toFloat()
                     // Warm exhaust saturation
                     val satEng = (rawEng * (1.15f + sThrottle * 0.55f)).let { it / (1f + abs(it) * 0.65f) }
-                    var mix = satEng * sEngineGain
+                    var mix = satEng * sEngineGain * vEngineVolume
+                    var sfxMix = 0f
 
                     // 2. Tire screech (SVF bandpass filtered noise)
                     if (sScreechGain > 0.002f) {
                         val screechHp = white - screechLp - screechQ * screechBp
                         screechBp += screechF * screechHp
                         screechLp += screechF * screechBp
-                        mix += screechBp * sScreechGain * 0.95f
+                        sfxMix += screechBp * sScreechGain * 0.95f
                     }
 
                     // 3. Nitro turbine/jet whoosh + sub-bass surge
@@ -403,7 +415,7 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
                         nitroBp += nitroF * nitroHp
                         nitroLp += nitroF * nitroBp
                         val nitroTone = sin(nitroSubPhase * twoPi).toFloat() * 0.35f
-                        mix += (nitroBp * 0.85f + nitroTone) * sNitroGain
+                        sfxMix += (nitroBp * 0.85f + nitroTone) * sNitroGain
                     }
 
                     // 4. Crisp procedural gunshot (sharp supersonic snap + punchy chamber thump + short echo tail)
@@ -423,7 +435,7 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
                         val shotRaw = highCrack * snapEnv * 1.15f + (punch * bodyEnv + gunLp * (bodyEnv * 0.95f + tailEnv))
                         // Subtle aggressive muzzle saturation for crisp presence over the engine
                         val shotSat = shotRaw / (1f + abs(shotRaw) * 0.48f)
-                        mix += shotSat * 0.82f
+                        sfxMix += shotSat * 0.82f
                         gunTimer--
                     }
 
@@ -444,7 +456,7 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
                         val mist = (white - repairLp) * 0.36f * env
                         val chime = (sin(repairPhase1 * twoPi).toFloat() * 0.55f +
                             sin(repairPhase2 * twoPi).toFloat() * 0.32f) * env
-                        mix += (chime + mist) * 0.44f
+                        sfxMix += (chime + mist) * 0.44f
                         repairTimer--
                     }
 
@@ -462,7 +474,7 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
                         impactLp += (white - impactLp) * (0.48f - prog * 0.25f)
                         val thud = sin(impactPhase * twoPi).toFloat() * 0.72f
                         val clang = sin(clangPhase * twoPi).toFloat() * 0.24f * (1f - prog * 0.6f)
-                        mix += (thud + clang + impactLp * 0.78f) * env * colAmp * 0.75f
+                        sfxMix += (thud + clang + impactLp * 0.78f) * env * colAmp * 0.75f
                         colTimer--
                     }
 
@@ -480,12 +492,13 @@ class RaceAudioEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
                             if (tonePhase2 >= 1.0) tonePhase2 -= 1.0
                             tSample += sin(tonePhase2 * twoPi).toFloat() * 0.44f
                         }
-                        mix += tSample * env * 0.42f
+                        sfxMix += tSample * env * 0.42f
                         toneTimer--
                     }
 
-                    // Master gain + soft limiter to prevent digital clipping
-                    val scaled = mix * sMasterGain
+                    // Master gain + user volume controls + soft limiter to prevent digital clipping
+                    val userMaster = if (vSoundEnabled) vMasterVolume else 0f
+                    val scaled = (mix + sfxMix * vSfxVolume) * sMasterGain * userMaster
                     val limited = scaled / (1f + abs(scaled) * 0.42f)
                     val sampleInt = (limited * 30500f).toInt().coerceIn(-32767, 32767)
                     pcm[i] = sampleInt.toShort()

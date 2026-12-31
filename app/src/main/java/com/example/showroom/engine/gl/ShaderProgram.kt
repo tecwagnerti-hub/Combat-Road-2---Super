@@ -769,18 +769,6 @@ class ShaderProgram {
                     return;
                 }
 
-                // Compute continuous screen-space derivatives
-                vec3 dPdx = vec3(0.0);
-                vec3 dPdy = vec3(0.0);
-                float fwWorldXZ = 0.0;
-                float fwLocal = 0.0;
-                #ifdef DERIVATIVES_SUPPORTED
-                dPdx = dFdx(vWorldPos);
-                dPdy = dFdy(vWorldPos);
-                fwWorldXZ = max(fwidth(vWorldPos.x), fwidth(vWorldPos.z));
-                fwLocal = max(max(fwidth(vLocalPos.x), fwidth(vLocalPos.y)), fwidth(vLocalPos.z));
-                #endif
-
                 vec3 Ngeom = normalize(vWorldNormal);
                 vec3 V = normalize(uCameraPos - vWorldPos);
                 if (dot(Ngeom, V) < 0.0) {
@@ -868,13 +856,15 @@ class ShaderProgram {
                     }
 
                     vec3 brakeSpill = vec3(0.0);
-                    if (uBrakePos0.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos0, uBrakeFwd0);
-                    if (uBrakePos1.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos1, uBrakeFwd1);
-                    if (uBrakePos2.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2);
-                    if (uBrakePos3.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos3, uBrakeFwd3);
+                    if (distToCam < 95.0) {
+                        if (uBrakePos0.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos0, uBrakeFwd0);
+                        if (uBrakePos1.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos1, uBrakeFwd1);
+                        if (uBrakePos2.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2);
+                        if (uBrakePos3.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos3, uBrakeFwd3);
+                    }
 
                     vec3 headlightBeam = vec3(0.0);
-                    if (uHeadlightStrength > 0.01) {
+                    if (uHeadlightStrength > 0.01 && distToCam < 120.0) {
                         headlightBeam =
                             evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos0, uBrakeFwd0, uHeadlightStrength) +
                             evalHeadlightBeamForCar(vWorldPos, N, roadRough, uBrakePos1, uBrakeFwd1, uHeadlightStrength * 0.85) +
@@ -967,6 +957,10 @@ class ShaderProgram {
                     float rad = length(vLocalPos.yz);
                     float ang = atan(vLocalPos.y, vLocalPos.z);
 
+                    float fwLocal = 0.0;
+                    #ifdef DERIVATIVES_SUPPORTED
+                    fwLocal = max(max(fwidth(vLocalPos.x), fwidth(vLocalPos.y)), fwidth(vLocalPos.z));
+                    #endif
                     float fRub = aaFade(fwLocal * 38.0, 0.16, 0.72);
                     vec3 rubberCol = baseColor;
 

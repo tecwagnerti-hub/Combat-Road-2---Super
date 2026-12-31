@@ -283,3 +283,43 @@ data class TrackEnvironmentTheme(
     val isNightOrDusk: Boolean,
     val gripMultiplier: Float = 1.0f
 )
+
+data class AudioSettings(
+    val soundEnabled: Boolean = true,
+    val masterVolume: Float = 0.85f,
+    val engineVolume: Float = 1.0f,
+    val sfxVolume: Float = 0.90f
+)
+
+data class ControlSettings(
+    val vibrationEnabled: Boolean = true,
+    val vibrationStrength: Float = 0.80f,
+    val autoThrottleDefault: Boolean = true,
+    val steerSensitivity: Float = 1.0f
+)
+
+data class PowerUpSettings(
+    val allowNitro: Boolean = true,
+    val allowMine: Boolean = true,
+    val allowOilSlick: Boolean = true,
+    val allowEnergyBolt: Boolean = true,
+    val allowMachineGun: Boolean = true,
+    val allowShellshock: Boolean = true,
+    val allowRepair: Boolean = true,
+    val spawnFrequency: Float = 1.0f // 0.5f .. 1.5f
+) {
+    fun isTypeEnabled(typeName: String): Boolean = when (typeName) {
+        "NITRO" -> allowNitro
+        "MINE" -> allowMine
+        "OIL_SLICK" -> allowOilSlick
+        "ENERGY_BOLT" -> allowEnergyBolt
+        "MACHINE_GUN" -> allowMachineGun
+        "SHELLSHOCK" -> allowShellshock
+        "REPAIR" -> allowRepair
+        else -> true
+    }
+
+    fun hasAnyEnabled(): Boolean =
+        allowNitro || allowMine || allowOilSlick || allowEnergyBolt || allowMachineGun || allowShellshock || allowRepair
+}
+

@@ -265,6 +265,7 @@ object Porscha911Builder {
             SpoilerStyle.CLEAN_LIP -> {
                 mb.addChamferedPrism(Vec3(0f, 0.75f, -2.10f), 0.66f, 0.022f, 0.058f, 0.008f, matteBlack, VertexMaterial.DARK_PLASTIC, rotX = -0.22f)
             }
+            else -> Unit
         }
     }
 }

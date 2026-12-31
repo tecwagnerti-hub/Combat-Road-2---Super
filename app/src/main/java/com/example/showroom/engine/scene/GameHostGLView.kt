@@ -139,6 +139,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var nativeLayoutHeight: Int = 0
     private var appliedResolutionScale: Float = -1f
     private var latestGraphicsSettings: GraphicsSettings = GraphicsSettings()
+    private var latestAudioSettings: com.example.showroom.engine.model.AudioSettings =
+        com.example.showroom.engine.model.AudioSettings()
+    private var latestControlSettings: com.example.showroom.engine.model.ControlSettings =
+        com.example.showroom.engine.model.ControlSettings()
+    private var latestPowerUpSettings: com.example.showroom.engine.model.PowerUpSettings =
+        com.example.showroom.engine.model.PowerUpSettings()
 
     @Volatile var isRaceSceneActive: Boolean = false
         private set
@@ -331,8 +337,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         backCallback = onBack
 
         val appCtx = context.applicationContext
-        val audio = RaceAudioEngine(appCtx)
-        val haptics = HapticFeedbackEngine(appCtx)
+        val audio = RaceAudioEngine(appCtx).apply { applyAudioSettings(latestAudioSettings) }
+        val haptics = HapticFeedbackEngine(appCtx).apply {
+            enabled = latestControlSettings.vibrationEnabled
+            strengthScale = latestControlSettings.vibrationStrength
+        }
+        autoThrottleEnabled = latestControlSettings.autoThrottleDefault
         raceAudioEngine = audio
         raceHaptics = haptics
 
@@ -356,7 +366,9 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                         raceAudioEngine?.update(snap, shiftSeq, colSeq, colIntensity)
                         if (colSeq != lastCollisionHapticSeq) {
                             lastCollisionHapticSeq = colSeq
-                            if (colIntensity > 0.08f) {
+                            if (colIntensity >= 0.45f) {
+                                raceHaptics?.triggerImpact(colIntensity)
+                            } else if (colIntensity > 0.06f) {
                                 raceHaptics?.triggerGlanceBump(colIntensity)
                             }
                         }
@@ -402,6 +414,7 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
                 mainHandler.post { onProgress(progress, label) }
             },
             onSceneReady = {
+                activeRace()?.physics?.combat?.applyPowerUpSettings(latestPowerUpSettings)
                 mainHandler.post {
                     if (raceAudioEngine === audio) {
                         audio.start()
@@ -493,6 +506,26 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         applyResolutionScaleIfNeeded(settings.resolutionScale)
         activeRace()?.applyGraphicsSettings(settings)
         activeShowroom()?.applyGraphicsSettings(settings)
+    }
+
+    fun applyAudioSettings(settings: com.example.showroom.engine.model.AudioSettings) {
+        latestAudioSettings = settings
+        raceAudioEngine?.applyAudioSettings(settings)
+    }
+
+    fun applyControlSettings(settings: com.example.showroom.engine.model.ControlSettings) {
+        latestControlSettings = settings
+        autoThrottleEnabled = settings.autoThrottleDefault
+        raceHaptics?.let {
+            it.enabled = settings.vibrationEnabled
+            it.strengthScale = settings.vibrationStrength
+        }
+        pushInput()
+    }
+
+    fun applyPowerUpSettings(settings: com.example.showroom.engine.model.PowerUpSettings) {
+        latestPowerUpSettings = settings
+        activeRace()?.physics?.combat?.applyPowerUpSettings(settings)
     }
 
     fun isRacePausedOrFinished(): Boolean {
@@ -1031,12 +1064,13 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
 
         val steerLeft = touchSteerLeft || hudSteerLeft || keyLeft
         val steerRight = touchSteerRight || hudSteerRight || keyRight
-        val steer = when {
+        val rawSteer = when {
             abs(gamepadSteer) > 0.12f -> gamepadSteer
             steerLeft && !steerRight -> -1f
             steerRight && !steerLeft -> 1f
             else -> 0f
         }
+        val steer = (rawSteer * latestControlSettings.steerSensitivity).coerceIn(-1f, 1f)
 
         val manualThrottle = maxOf(
             gamepadThrottle,

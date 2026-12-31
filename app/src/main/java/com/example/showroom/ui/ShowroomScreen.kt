@@ -75,10 +75,12 @@ import com.example.showroom.auth.findHostActivity
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.GarageLightingPreset
 import com.example.showroom.engine.model.RaceMode
+import com.example.showroom.engine.model.DecalStyle
 import com.example.showroom.engine.model.RimStyle
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.SHOWROOM_TRACKS
 import com.example.showroom.engine.model.ShowroomCarId
+import com.example.showroom.engine.model.SkirtStyle
 import com.example.showroom.engine.model.SpoilerStyle
 import com.example.showroom.engine.race.RaceHudSnapshot
 import com.example.showroom.engine.scene.GameHostGLView
@@ -314,6 +316,16 @@ fun ShowroomScreen(
                                         val all = SpoilerStyle.entries
                                         val next = (all.indexOf(uiState.carBuild.spoilerStyle) + step + all.size) % all.size
                                         vm.selectSpoiler(all[next])
+                                    }
+                                    GarageTab.SKIRTS -> {
+                                        val all = SkirtStyle.entries
+                                        val next = (all.indexOf(uiState.carBuild.skirtStyle) + step + all.size) % all.size
+                                        vm.selectSkirt(all[next])
+                                    }
+                                    GarageTab.DECALS -> {
+                                        val all = DecalStyle.entries
+                                        val next = (all.indexOf(uiState.carBuild.decalStyle) + step + all.size) % all.size
+                                        vm.selectDecal(all[next])
                                     }
                                     GarageTab.LIGHTING -> {
                                         val all = GarageLightingPreset.entries
@@ -618,6 +630,15 @@ fun ShowroomScreen(
             gameHostView.revEngine()
         }
     }
+    LaunchedEffect(uiState.audioSettings) {
+        gameHostView.applyAudioSettings(uiState.audioSettings)
+    }
+    LaunchedEffect(uiState.controlSettings) {
+        gameHostView.applyControlSettings(uiState.controlSettings)
+    }
+    LaunchedEffect(uiState.powerUpSettings) {
+        gameHostView.applyPowerUpSettings(uiState.powerUpSettings)
+    }
 
     // Login silencioso não-bloqueante após o primeiro frame estabilizar
     LaunchedEffect(hostActivity) {
@@ -901,6 +922,8 @@ fun ShowroomScreen(
                             onSelectPaint = vm::selectPaint,
                             onSelectRim = vm::selectRim,
                             onSelectSpoiler = vm::selectSpoiler,
+                            onSelectSkirt = vm::selectSkirt,
+                            onSelectDecal = vm::selectDecal,
                             onSelectLighting = vm::selectLighting,
                             onViewSheet = { id -> sheetCarId = id },
                             onBack = vm::navigateBackToHome,
@@ -977,10 +1000,16 @@ fun ShowroomScreen(
                 settings = uiState.graphicsSettings,
                 aiDifficulty = uiState.aiDifficulty,
                 isRelentlessUnlocked = uiState.isRelentlessUnlocked,
+                audioSettings = uiState.audioSettings,
+                controlSettings = uiState.controlSettings,
+                powerUpSettings = uiState.powerUpSettings,
                 focusedRow = optionsFocusedRow,
                 onFocusRow = { optionsFocusedRow = it },
                 onUpdateSettings = { vm.updateGraphicsSettings(it, context) },
                 onSelectAiDifficulty = { vm.selectAiDifficulty(it, context) },
+                onUpdateAudioSettings = { vm.updateAudioSettings(it, context) },
+                onUpdateControlSettings = { vm.updateControlSettings(it, context) },
+                onUpdatePowerUpSettings = { vm.updatePowerUpSettings(it, context) },
                 onDismiss = { vm.setOptionsOpen(false) }
             )
         }

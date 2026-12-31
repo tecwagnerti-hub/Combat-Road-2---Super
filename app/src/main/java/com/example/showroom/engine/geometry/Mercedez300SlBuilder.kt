@@ -76,8 +76,6 @@ object Mercedez300SlBuilder {
             for (row in -1..1 step 2) {
                 mb.addChamferedPrism(Vec3(sign * 0.896f, 0.61f + row * 0.024f, 0.60f), 0.010f, 0.009f, 0.165f, 0.004f, chrome, VertexMaterial.CHROME)
             }
-            // Twin hood power-dome twin chrome louver strips
-            mb.addChamferedPrism(Vec3(sign * 0.18f, 0.805f, 1.18f), 0.030f, 0.016f, 0.56f, 0.008f, paint.brighten(1.06f), paintMat, rotX = 0.08f)
             // Classic chrome side mirror
             mb.addStrut(Vec3(sign * 0.74f, 0.79f, 0.52f), Vec3(sign * 0.86f, 0.86f, 0.50f), 0.009f, 6, chrome, VertexMaterial.CHROME)
             mb.addStrut(Vec3(sign * 0.86f, 0.87f, 0.54f), Vec3(sign * 0.86f, 0.87f, 0.45f), 0.028f, 10, chrome, VertexMaterial.CHROME)
@@ -181,15 +179,15 @@ object Mercedez300SlBuilder {
             )
         }
 
-        // Classic pill-shaped chrome-bezel rear taillights + trunk plate & handle
+        // Classic pill-shaped chrome-bezel rear taillights pushed cleanly proud of -2.12f rear body cap (zero z-fighting!)
         for (sign in listOf(-1f, 1f)) {
-            mb.addChamferedPrism(Vec3(sign * 0.52f, 0.535f, -2.09f), 0.115f, 0.036f, 0.022f, 0.016f, chrome, VertexMaterial.CHROME)
-            mb.addChamferedPrism(Vec3(sign * 0.52f, 0.535f, -2.106f), 0.095f, 0.024f, 0.014f, 0.010f, tailRed, VertexMaterial.EMISSIVE_STRONG)
+            mb.addChamferedPrism(Vec3(sign * 0.52f, 0.535f, -2.128f), 0.115f, 0.036f, 0.018f, 0.014f, chrome, VertexMaterial.CHROME)
+            mb.addChamferedPrism(Vec3(sign * 0.52f, 0.535f, -2.144f), 0.095f, 0.024f, 0.011f, 0.008f, tailRed, VertexMaterial.EMISSIVE_STRONG)
         }
-        mb.addChamferedPrism(Vec3(0f, 0.535f, -2.115f), 0.15f, 0.040f, 0.010f, 0.004f, Color4.fromHex(0xDCE3EB), VertexMaterial.DARK_PLASTIC)
-        // Twin classic driver-side exhaust pipes
-        mb.addPipeZ(Vec3(-0.34f, 0.27f, -2.04f), 0.026f, 0.034f, 0.26f, 12, chrome, darkTrim, VertexMaterial.CHROME)
-        mb.addPipeZ(Vec3(-0.24f, 0.27f, -2.04f), 0.026f, 0.034f, 0.26f, 12, chrome, darkTrim, VertexMaterial.CHROME)
+        mb.addChamferedPrism(Vec3(0f, 0.535f, -2.132f), 0.15f, 0.040f, 0.010f, 0.004f, Color4.fromHex(0xDCE3EB), VertexMaterial.DARK_PLASTIC)
+        // Twin classic driver-side exhaust pipes protruding cleanly past rear bumper
+        mb.addPipeZ(Vec3(-0.34f, 0.27f, -2.10f), 0.026f, 0.034f, 0.28f, 12, chrome, darkTrim, VertexMaterial.CHROME)
+        mb.addPipeZ(Vec3(-0.24f, 0.27f, -2.10f), 0.026f, 0.034f, 0.28f, 12, chrome, darkTrim, VertexMaterial.CHROME)
 
         if (config.spoilerStyle == SpoilerStyle.GT_WING) {
             val wy = 0.94f

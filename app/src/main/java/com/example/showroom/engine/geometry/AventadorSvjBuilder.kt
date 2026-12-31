@@ -417,6 +417,7 @@ object AventadorSvjBuilder {
                     carbon, VertexMaterial.CARBON_FIBER, rotX = -0.24f
                 )
             }
+            else -> Unit
         }
     }
 

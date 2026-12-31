@@ -21,10 +21,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flare
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SettingsInputComponent
 import androidx.compose.material.icons.filled.WindPower
@@ -47,11 +49,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.DecalStyle
 import com.example.showroom.engine.model.GarageLightingPreset
 import com.example.showroom.engine.model.PaintSwatch
 import com.example.showroom.engine.model.RimStyle
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.ShowroomCarId
+import com.example.showroom.engine.model.SkirtStyle
 import com.example.showroom.engine.model.SpoilerStyle
 import com.example.ui.theme.AsphaltObsidian
 import com.example.ui.theme.CarbonPanel
@@ -72,6 +76,8 @@ fun GarageCustomizationPanel(
     onSelectPaint: (PaintSwatch) -> Unit,
     onSelectRim: (RimStyle) -> Unit,
     onSelectSpoiler: (SpoilerStyle) -> Unit,
+    onSelectSkirt: (SkirtStyle) -> Unit = {},
+    onSelectDecal: (DecalStyle) -> Unit = {},
     onSelectLighting: (GarageLightingPreset) -> Unit,
     onViewSheet: (ShowroomCarId) -> Unit = {},
     onBack: () -> Unit,
@@ -200,6 +206,8 @@ fun GarageCustomizationPanel(
                     GarageTab.PAINT -> Icons.Filled.Palette
                     GarageTab.RIMS -> Icons.Filled.SettingsInputComponent
                     GarageTab.AERO -> Icons.Filled.WindPower
+                    GarageTab.SKIRTS -> Icons.Filled.Layers
+                    GarageTab.DECALS -> Icons.Filled.AutoAwesome
                     GarageTab.LIGHTING -> Icons.Filled.Flare
                 }
                 val shape = chamferShape(12f)
@@ -354,6 +362,11 @@ fun GarageCustomizationPanel(
                                 RimStyle.SPLIT_FIVE -> "Liga leve • Prata"
                                 RimStyle.TURBOFAN -> "Aero Carbono"
                                 RimStyle.DEEP_MESH -> "Dourado Clássico"
+                                RimStyle.BBS_MESH -> "Y-Spoke Champanhe"
+                                RimStyle.TE37_SIX -> "Forjada Bronze"
+                                RimStyle.CENTERLOCK_GT3 -> "Mono-porca Preto"
+                                RimStyle.TURBINE_AERO -> "Aletas Esportivas"
+                                RimStyle.DEEP_DISH_FIVE -> "Borda Cromada"
                             },
                             selected = rim == carBuild.rimStyle,
                             onClick = { onSelectRim(rim) },
@@ -374,10 +387,58 @@ fun GarageCustomizationPanel(
                                 SpoilerStyle.GT_WING -> "Alta carga downforce"
                                 SpoilerStyle.DUCKTAIL -> "Equilíbrio de pista"
                                 SpoilerStyle.CLEAN_LIP -> "Velocidade final"
+                                SpoilerStyle.SWAN_NECK -> "Montagem superior"
+                                SpoilerStyle.TIME_ATTACK -> "Máxima aderência"
+                                SpoilerStyle.WHALE_TAIL -> "Clássico Turbo"
+                                SpoilerStyle.LOW_CARBON_BLADE -> "Discreto • Carbono"
+                                SpoilerStyle.TWIN_PLANE_GT -> "Duplo plano GT"
                             },
                             selected = spoiler == carBuild.spoilerStyle,
                             onClick = { onSelectSpoiler(spoiler) },
                             testTag = "spoiler_${spoiler.name.lowercase()}"
+                        )
+                    }
+                }
+            }
+            GarageTab.SKIRTS -> {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(SkirtStyle.entries) { skirt ->
+                        OptionChipCard(
+                            title = skirt.label,
+                            subtitle = when (skirt) {
+                                SkirtStyle.NONE -> "Original de fábrica"
+                                SkirtStyle.STREET -> "Acabamento limpo"
+                                SkirtStyle.CARBON_GT -> "Lâmina + barbatana"
+                                SkirtStyle.WIDE_AERO -> "Widebody de pista"
+                            },
+                            selected = skirt == carBuild.skirtStyle,
+                            onClick = { onSelectSkirt(skirt) },
+                            testTag = "skirt_${skirt.name.lowercase()}"
+                        )
+                    }
+                }
+            }
+            GarageTab.DECALS -> {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(DecalStyle.entries) { decal ->
+                        OptionChipCard(
+                            title = decal.label,
+                            subtitle = when (decal) {
+                                DecalStyle.NONE -> "Pintura pura"
+                                DecalStyle.DUAL_STRIPS -> "Capô e teto"
+                                DecalStyle.SIDE_BOLT -> "Gráfico agressivo"
+                                DecalStyle.APEX_CHEVRON -> "Listras triplas"
+                                DecalStyle.CHECKER_TAIL -> "Bandeira lateral"
+                            },
+                            selected = decal == carBuild.decalStyle,
+                            onClick = { onSelectDecal(decal) },
+                            testTag = "decal_${decal.name.lowercase()}"
                         )
                     }
                 }

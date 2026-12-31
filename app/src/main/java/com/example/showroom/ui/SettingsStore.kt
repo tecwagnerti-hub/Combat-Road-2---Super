@@ -143,4 +143,73 @@ object SettingsStore {
             .putBoolean(KEY_SHOW_FPS, s.showFpsCounter)
             .apply()
     }
+
+    fun loadAudioSettings(context: Context): com.example.showroom.engine.model.AudioSettings {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return com.example.showroom.engine.model.AudioSettings(
+            soundEnabled = p.getBoolean("audio_enabled", true),
+            masterVolume = p.getFloat("audio_master", 0.85f).coerceIn(0f, 1f),
+            engineVolume = p.getFloat("audio_engine", 1.0f).coerceIn(0f, 1f),
+            sfxVolume = p.getFloat("audio_sfx", 0.90f).coerceIn(0f, 1f)
+        )
+    }
+
+    fun saveAudioSettings(context: Context, s: com.example.showroom.engine.model.AudioSettings) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("audio_enabled", s.soundEnabled)
+            .putFloat("audio_master", s.masterVolume)
+            .putFloat("audio_engine", s.engineVolume)
+            .putFloat("audio_sfx", s.sfxVolume)
+            .apply()
+    }
+
+    fun loadControlSettings(context: Context): com.example.showroom.engine.model.ControlSettings {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return com.example.showroom.engine.model.ControlSettings(
+            vibrationEnabled = p.getBoolean("ctrl_vib_enabled", true),
+            vibrationStrength = p.getFloat("ctrl_vib_strength", 0.80f).coerceIn(0.2f, 1f),
+            autoThrottleDefault = p.getBoolean("ctrl_auto_throttle", true),
+            steerSensitivity = p.getFloat("ctrl_steer_sens", 1.0f).coerceIn(0.6f, 1.4f)
+        )
+    }
+
+    fun saveControlSettings(context: Context, s: com.example.showroom.engine.model.ControlSettings) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("ctrl_vib_enabled", s.vibrationEnabled)
+            .putFloat("ctrl_vib_strength", s.vibrationStrength)
+            .putBoolean("ctrl_auto_throttle", s.autoThrottleDefault)
+            .putFloat("ctrl_steer_sens", s.steerSensitivity)
+            .apply()
+    }
+
+    fun loadPowerUpSettings(context: Context): com.example.showroom.engine.model.PowerUpSettings {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return com.example.showroom.engine.model.PowerUpSettings(
+            allowNitro = p.getBoolean("pu_nitro", true),
+            allowMine = p.getBoolean("pu_mine", true),
+            allowOilSlick = p.getBoolean("pu_oil", true),
+            allowEnergyBolt = p.getBoolean("pu_bolt", true),
+            allowMachineGun = p.getBoolean("pu_gun", true),
+            allowShellshock = p.getBoolean("pu_shell", true),
+            allowRepair = p.getBoolean("pu_repair", true),
+            spawnFrequency = p.getFloat("pu_freq", 1.0f).coerceIn(0.5f, 1.5f)
+        )
+    }
+
+    fun savePowerUpSettings(context: Context, s: com.example.showroom.engine.model.PowerUpSettings) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("pu_nitro", s.allowNitro)
+            .putBoolean("pu_mine", s.allowMine)
+            .putBoolean("pu_oil", s.allowOilSlick)
+            .putBoolean("pu_bolt", s.allowEnergyBolt)
+            .putBoolean("pu_gun", s.allowMachineGun)
+            .putBoolean("pu_shell", s.allowShellshock)
+            .putBoolean("pu_repair", s.allowRepair)
+            .putFloat("pu_freq", s.spawnFrequency)
+            .apply()
+    }
 }
+

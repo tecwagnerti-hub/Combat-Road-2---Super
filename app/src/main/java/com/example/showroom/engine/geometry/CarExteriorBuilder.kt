@@ -398,6 +398,7 @@ object CarExteriorBuilder {
             SpoilerStyle.CLEAN_LIP -> {
                 mb.addChamferedPrism(Vec3(0f, actualDeckY + 0.002f, -2.15f), 0.68f, 0.028f, 0.062f, 0.008f, carbon, VertexMaterial.CARBON_FIBER, rotX = -0.24f)
             }
+            else -> Unit
         }
     }
 

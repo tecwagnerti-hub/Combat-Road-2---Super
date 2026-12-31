@@ -239,6 +239,7 @@ object JaguardFTypeBuilder {
             SpoilerStyle.CLEAN_LIP -> {
                 mb.addChamferedPrism(Vec3(0f, 0.752f, -2.19f), 0.64f, 0.018f, 0.048f, 0.006f, paint, paintMat, rotX = -0.20f)
             }
+            else -> Unit
         }
     }
 }

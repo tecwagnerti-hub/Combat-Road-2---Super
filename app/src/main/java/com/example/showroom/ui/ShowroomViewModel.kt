@@ -4,17 +4,22 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.showroom.engine.model.AiDifficulty
+import com.example.showroom.engine.model.AudioSettings
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
+import com.example.showroom.engine.model.ControlSettings
+import com.example.showroom.engine.model.DecalStyle
 import com.example.showroom.engine.model.GarageLightingPreset
 import com.example.showroom.engine.model.GraphicsSettings
 import com.example.showroom.engine.model.PaintSwatch
+import com.example.showroom.engine.model.PowerUpSettings
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.model.RaceTrack
 import com.example.showroom.engine.model.RimStyle
 import com.example.showroom.engine.model.SHOWROOM_PAINTS
 import com.example.showroom.engine.model.SHOWROOM_TRACKS
 import com.example.showroom.engine.model.ShowroomCarId
+import com.example.showroom.engine.model.SkirtStyle
 import com.example.showroom.engine.model.SpoilerStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +41,8 @@ enum class GarageTab(val label: String) {
     PAINT("PINTURA"),
     RIMS("RODAS"),
     AERO("AEROFÓLIO"),
+    SKIRTS("SAIAS"),
+    DECALS("TATUAGENS"),
     LIGHTING("ESTÚDIO")
 }
 
@@ -51,6 +58,9 @@ data class ShowroomUiState(
     val aiDifficulty: AiDifficulty = AiDifficulty.INTERMEDIARIO,
     val isRelentlessUnlocked: Boolean = false,
     val graphicsSettings: GraphicsSettings = GraphicsSettings(),
+    val audioSettings: AudioSettings = AudioSettings(),
+    val controlSettings: ControlSettings = ControlSettings(),
+    val powerUpSettings: PowerUpSettings = PowerUpSettings(),
     val isOptionsOpen: Boolean = false,
     val currentFps: Int = 60,
     val revTriggerCount: Int = 0,
@@ -70,6 +80,9 @@ class ShowroomViewModel : ViewModel() {
         val unlocked = SettingsStore.isRelentlessUnlocked(context)
         val diff = SettingsStore.loadAiDifficulty(context)
         val gfx = SettingsStore.loadGraphicsSettings(context)
+        val audio = SettingsStore.loadAudioSettings(context)
+        val ctrl = SettingsStore.loadControlSettings(context)
+        val pu = SettingsStore.loadPowerUpSettings(context)
         val trackId = SettingsStore.loadSelectedTrackId(context, SHOWROOM_TRACKS.first().id)
         val track = SHOWROOM_TRACKS.firstOrNull { it.id == trackId } ?: SHOWROOM_TRACKS.first()
         _uiState.update {
@@ -77,6 +90,9 @@ class ShowroomViewModel : ViewModel() {
                 aiDifficulty = diff,
                 isRelentlessUnlocked = unlocked,
                 graphicsSettings = gfx,
+                audioSettings = audio,
+                controlSettings = ctrl,
+                powerUpSettings = pu,
                 selectedTrack = track
             )
         }
@@ -158,6 +174,26 @@ class ShowroomViewModel : ViewModel() {
         }
     }
 
+    fun selectSkirt(skirt: SkirtStyle) {
+        _uiState.update { state ->
+            state.copy(
+                carBuild = state.carBuild.copy(skirtStyle = skirt),
+                cameraPreset = if (state.mode == ShowroomScreenMode.GARAGE) CameraPreset.SIDE_PROFILE else state.cameraPreset,
+                autoOrbit = false
+            )
+        }
+    }
+
+    fun selectDecal(decal: DecalStyle) {
+        _uiState.update { state ->
+            state.copy(
+                carBuild = state.carBuild.copy(decalStyle = decal),
+                cameraPreset = if (state.mode == ShowroomScreenMode.GARAGE) CameraPreset.HERO_THREE_QUARTER else state.cameraPreset,
+                autoOrbit = false
+            )
+        }
+    }
+
     fun selectLighting(lighting: GarageLightingPreset) {
         _uiState.update { state ->
             state.copy(carBuild = state.carBuild.copy(lighting = lighting))
@@ -176,6 +212,8 @@ class ShowroomViewModel : ViewModel() {
             GarageTab.PAINT -> CameraPreset.HERO_THREE_QUARTER
             GarageTab.RIMS -> CameraPreset.WHEEL_DETAIL
             GarageTab.AERO -> CameraPreset.REAR_DIFFUSER
+            GarageTab.SKIRTS -> CameraPreset.SIDE_PROFILE
+            GarageTab.DECALS -> CameraPreset.HERO_THREE_QUARTER
             GarageTab.LIGHTING -> CameraPreset.TOP_STUDIO
         }
         _uiState.update {
@@ -238,6 +276,21 @@ class ShowroomViewModel : ViewModel() {
     fun updateGraphicsSettings(settings: GraphicsSettings, context: Context? = null) {
         _uiState.update { it.copy(graphicsSettings = settings) }
         if (context != null) SettingsStore.saveGraphicsSettings(context, settings)
+    }
+
+    fun updateAudioSettings(settings: AudioSettings, context: Context? = null) {
+        _uiState.update { it.copy(audioSettings = settings) }
+        if (context != null) SettingsStore.saveAudioSettings(context, settings)
+    }
+
+    fun updateControlSettings(settings: ControlSettings, context: Context? = null) {
+        _uiState.update { it.copy(controlSettings = settings) }
+        if (context != null) SettingsStore.saveControlSettings(context, settings)
+    }
+
+    fun updatePowerUpSettings(settings: PowerUpSettings, context: Context? = null) {
+        _uiState.update { it.copy(powerUpSettings = settings) }
+        if (context != null) SettingsStore.savePowerUpSettings(context, settings)
     }
 
     fun setOptionsOpen(open: Boolean) {
