@@ -103,7 +103,7 @@ class RaceAiController(
                 val usable = (s.halfWidth - 5.2f).coerceAtLeast(3.2f)
                 val k = kappa[i]
                 val bendStrength = (abs(k) / 0.011f).coerceIn(0f, 1f)
-                idealLane[i] = -sign(k) * usable * 0.42f * bendStrength
+                idealLane[i] = -sign(k) * usable * 0.68f * bendStrength
             }
             baseProfileCurv[i] = maxOf(abs(kappa[i]), abs(rawK[i]) * 0.85f)
         }
@@ -147,7 +147,7 @@ class RaceAiController(
             } else if (k < 0.0012f) {
                 maxStraightSpeed
             } else {
-                sqrt((aLatMax * 0.82f) / k).coerceIn(13.5f, maxStraightSpeed)
+                sqrt((aLatMax * 0.95f) / k).coerceIn(14.5f, maxStraightSpeed)
             }
             val reachable = sqrt(cornerSpeed * cornerSpeed + 2f * effectiveBrake * distAccum)
             if (reachable < bestAllowed) bestAllowed = reachable
@@ -210,20 +210,24 @@ class RaceAiController(
             val easyEmpathy = if (aiDifficulty == AiDifficulty.FACIL && isRaceStarted && playerGapM < -18f) {
                 ((-playerGapM - 18f) / 140f).coerceIn(0f, 1f)
             } else 0f
-            // PROFISSIONAL adaptive rival: lifts pace subtly when player is pulling away to fight for the win!
-            val proAdapt = if (aiDifficulty == AiDifficulty.PROFISSIONAL && isRaceStarted && playerGapM > 22f) {
-                ((playerGapM - 22f) / 220f).coerceIn(0f, 0.08f)
+            // Adaptive rival chase: lifts pace smoothly when player pulls ahead so races stay fierce!
+            val proAdapt = if (isRaceStarted && playerGapM > 18f) {
+                when (aiDifficulty) {
+                    AiDifficulty.INTERMEDIARIO -> ((playerGapM - 18f) / 180f).coerceIn(0f, 0.07f)
+                    AiDifficulty.PROFISSIONAL, AiDifficulty.IMPLACAVEL -> ((playerGapM - 18f) / 160f).coerceIn(0f, 0.10f)
+                    AiDifficulty.FACIL -> 0f
+                }
             } else 0f
 
-            // Strict human-equal vehicle limits: AI obeys the exact car topSpeedKmh (scaled only downward on easier tiers)
-            val skillPaceScale = (0.985f + (personalSkill - 0.94f) * 0.16f).coerceIn(0.97f, 1.00f)
-            val effectivePace = (aiDifficulty.paceFactor * (1f + proAdapt) - easyEmpathy * 0.14f).coerceIn(0.72f, 1.00f)
+            // Unlock personal pilot skill spread so top frontrunners genuinely fight for wins
+            val skillPaceScale = (0.985f + (personalSkill - 0.94f) * 0.45f).coerceIn(0.97f, 1.03f)
+            val effectivePace = (aiDifficulty.paceFactor * (1f + proAdapt) - easyEmpathy * 0.14f).coerceIn(0.76f, 1.07f)
             val carTopSpeedMs = (car.topSpeedKmh / 3.6f) * effectivePace * skillPaceScale
             val powerToWeight = (car.horsepower.toFloat() / car.weightKg.toFloat()).coerceIn(0.11f, 0.65f)
-            val carAccelMs2 = (7.8f + powerToWeight * 24.5f) * aiDifficulty.accelUsage.coerceAtMost(1.04f) * (0.95f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
-            val carBrakeMs2 = (11.6f + car.gripScore * 6.2f) * aiDifficulty.brakePrecision.coerceAtMost(1.02f) * brakeAgg
-            // Realistic GT/supercar lateral grip (~1.5–1.9G) so bots cannot snap-corner at absurd speeds!
-            val carLatMax = (11.8f + car.gripScore * 6.8f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.04f)
+            val carAccelMs2 = (8.2f + powerToWeight * 25.0f) * aiDifficulty.accelUsage.coerceAtMost(1.10f) * (0.96f + car.accelScore * 0.14f) * (1f - easyEmpathy * 0.16f)
+            val carBrakeMs2 = (13.4f + car.gripScore * 5.2f) * aiDifficulty.brakePrecision.coerceAtMost(1.08f) * brakeAgg
+            // Match player lateral grip baseline (14.4 + gripScore * 4.2) so AI can hold competitive corner speeds!
+            val carLatMax = (14.0f + car.gripScore * 4.9f) * trackGrip * aiDifficulty.gripUsage.coerceAtMost(1.10f)
 
             if (rival.respawnTimer > 0f) {
                 rival.respawnTimer = (rival.respawnTimer - dt).coerceAtLeast(0f)
@@ -597,45 +601,51 @@ class RaceAiController(
 
             // 6. Independent per-pilot nitro usage!
             // - FACIL: rarely uses nitro when player is trailing
-            // - PROFISSIONAL: uses nitro on EVERY straight!
-            // - IMPLACAVEL: +1.0s extra nitro duration on every activation!
-            val onStraight = abs(kBlend) < (if (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL) 0.0052f else 0.0038f)
-            val eagerStraight = aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL
-            if (isRaceStarted && onStraight && speedNow > 26f && rival.nitroCharge >= nitroThresh &&
+            // - INTERMEDIARIO/PROFISSIONAL: fires nitro confidently on straights!
+            // - IMPLACAVEL: +1.2s extra nitro duration on every activation!
+            val eagerStraight = aiDifficulty != AiDifficulty.FACIL
+            val onStraight = abs(kBlend) < (if (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL) 0.0056f else if (eagerStraight) 0.0048f else 0.0038f)
+            if (isRaceStarted && onStraight && speedNow > 24f && rival.nitroCharge >= nitroThresh &&
                 rival.nitroActiveTimer <= 0f && rival.nitroCooldownTimer <= 0f
             ) {
                 val allowedByEmpathy = easyEmpathy < 0.35f || ((mSeed + rival.lap) % 3 == 0)
                 val gapToLeader = (playerTotalProgress - myTotalProg) * track.totalLength
                 val shouldFire = eagerStraight || gapToLeader > -30f || draftingActive || track.hasLoop360
                 if (allowedByEmpathy && shouldFire && aiDifficulty.nitroUsage > 0.2f) {
-                    val baseDur = 1.15f + aiDifficulty.nitroUsage * 1.10f + (1f - nitroCdBias) * 0.25f
-                    rival.nitroActiveTimer = (baseDur + aiDifficulty.extraNitroSec).coerceAtLeast(1.0f)
-                    rival.nitroCharge = (rival.nitroCharge - (if (eagerStraight) 26f else 32f)).coerceAtLeast(0f)
-                    rival.nitroCooldownTimer = (if (eagerStraight) 0.8f else 2.2f) * nitroCdBias + (mSeed % 4) * 0.22f
+                    val baseDur = 1.25f + aiDifficulty.nitroUsage * 1.15f + (1f - nitroCdBias) * 0.25f
+                    rival.nitroActiveTimer = (baseDur + aiDifficulty.extraNitroSec).coerceAtLeast(1.1f)
+                    rival.nitroCharge = (rival.nitroCharge - (if (eagerStraight) 24f else 30f)).coerceAtLeast(0f)
+                    rival.nitroCooldownTimer = (if (eagerStraight) 0.65f else 2.0f) * nitroCdBias + (mSeed % 4) * 0.18f
                 }
             }
             if (rival.nitroActiveTimer > 0f) {
                 rival.nitroActiveTimer = (rival.nitroActiveTimer - dt).coerceAtLeast(0f)
             } else if (nitroChargeUnlocked) {
-                val regenRate = if (eagerStraight) 5.2f else (1.8f + aiDifficulty.nitroUsage * 2.2f)
+                val regenRate = when (aiDifficulty) {
+                    AiDifficulty.IMPLACAVEL -> 6.4f
+                    AiDifficulty.PROFISSIONAL -> 5.8f
+                    AiDifficulty.INTERMEDIARIO -> 4.6f
+                    AiDifficulty.FACIL -> 2.4f
+                }
                 rival.nitroCharge = (rival.nitroCharge + dt * regenRate).coerceAtMost(100f)
             }
 
-            // 7. Per-car lookahead target speed + fair human-equal speed cap (NO over-spec bots!)
+            // 7. Per-car lookahead target speed + responsive catch-up rubber band so strong leaders stay ahead
             val gapToPlayerM = (playerTotalProgress - myTotalProg) * track.totalLength
             val rbStr = aiDifficulty.rubberBandStrength
             val rubberBand = when {
                 !isRaceStarted -> 1.0f
-                gapToPlayerM > 120f -> (1.0f + ((gapToPlayerM - 120f) / 400f).coerceAtMost(0.05f) * (rbStr / 0.25f).coerceIn(0.2f, 1.0f))
-                gapToPlayerM < -120f -> (1.0f - ((-gapToPlayerM - 120f) / 420f).coerceAtMost(0.09f) * (rbStr / 0.25f).coerceIn(0.2f, 1.2f))
+                gapToPlayerM > 55f -> (1.0f + ((gapToPlayerM - 55f) / 280f).coerceAtMost(0.09f) * (rbStr / 0.22f).coerceIn(0.4f, 1.15f))
+                gapToPlayerM < -180f -> (1.0f - ((-gapToPlayerM - 180f) / 500f).coerceAtMost(0.04f) * (rbStr / 0.24f).coerceIn(0.25f, 1.0f))
                 else -> 1.0f
             }
 
-            val draftBoost = if (draftingActive) (1f + 0.05f * aiDifficulty.slipstreamSkill) else 1f
-            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.12f else 1f
+            val draftBoost = if (draftingActive) (1f + 0.06f * aiDifficulty.slipstreamSkill) else 1f
+            val nitroSpeedBoost = if (rival.nitroActiveTimer > 0f) 1.14f else 1f
             val rawCarMaxMs = car.topSpeedKmh / 3.6f
+            val paceCeiling = if (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL) effectivePace.coerceAtLeast(1.0f) else 1.02f
             val effTopSpeed = (carTopSpeedMs * rubberBand * draftBoost * nitroSpeedBoost * rival.mistakeThrottleScale)
-                .coerceAtMost(rawCarMaxMs * draftBoost * nitroSpeedBoost)
+                .coerceAtMost(rawCarMaxMs * paceCeiling * draftBoost * nitroSpeedBoost)
 
             val lookTargetSpeed = computeLookaheadTargetSpeed(
                 startIdx = idx,
@@ -649,8 +659,8 @@ class RaceAiController(
             steerTargetSpeed = min(lookTargetSpeed, trafficSpeedCap) * offTrackFactor * oilFactor
 
             val speedDiff = steerTargetSpeed - speedNow
-            accelCmd = if (speedDiff > 0.25f) (speedDiff / 4.2f).coerceIn(0f, 1f) else 0f
-            brakeCmd = if (speedDiff < -2.6f) ((-speedDiff - 2.6f) / 10.5f).coerceIn(0f, 1f) else 0f
+            accelCmd = if (speedDiff > 0.15f) (speedDiff / 2.2f).coerceIn(0f, 1f) else 0f
+            brakeCmd = if (speedDiff < -3.4f) ((-speedDiff - 3.4f) / 8.5f).coerceIn(0f, 1f) else 0f
             rival.isBraking = brakeCmd > 0.16f
 
             var fwdSpeed = rival.velX * fwdX + rival.velZ * fwdZ
@@ -658,20 +668,20 @@ class RaceAiController(
 
             // Real-time longitudinal physics matching player: P/v power limit, tire traction clamp & calibrated aero drag!
             val rMassKg = car.weightKg.toFloat()
-            val rPowerW = car.horsepower * 745.7f * 0.87f * aiDifficulty.accelUsage.coerceAtMost(1.04f) * (1f - easyEmpathy * 0.14f)
+            val rPowerW = car.horsepower * 745.7f * 0.87f * aiDifficulty.accelUsage.coerceAtMost(1.10f) * (1f - easyEmpathy * 0.14f)
             val rVmaxRaw = (car.topSpeedKmh / 3.6f).coerceAtLeast(35f)
             val rCdA = (((rPowerW / rVmaxRaw - 0.015f * rMassKg * 9.81f).coerceAtLeast(320f)) / (0.5f * 1.225f * rVmaxRaw * rVmaxRaw)).coerceIn(0.46f, 1.35f)
-            val rTractionMax = (1.12f + car.gripScore * 0.22f) * 9.81f
+            val rTractionMax = (1.16f + car.gripScore * 0.24f) * 9.81f
             val rPowerAccel = (rPowerW / (rMassKg * fwdSpeed.coerceAtLeast(12f))).coerceAtMost(rTractionMax)
-            val rNitroAccel = if (rival.nitroActiveTimer > 0f) 7.2f else 0f
-            val rDraftDragScale = if (draftingActive) 0.74f else 1.0f
+            val rNitroAccel = if (rival.nitroActiveTimer > 0f) 7.8f else 0f
+            val rDraftDragScale = if (draftingActive) 0.72f else 1.0f
             val rAeroDecel = (0.5f * 1.225f * rCdA * rDraftDragScale * fwdSpeed * abs(fwdSpeed)) / rMassKg
             val rRollDecel = (if (abs(rival.lateralOffset) > ms.halfWidth) 0.09f else 0.015f) * 9.81f
-            val rBrakeDecel = brakeCmd * carBrakeMs2 * 1.08f
+            val rBrakeDecel = brakeCmd * carBrakeMs2 * 1.10f
             fwdSpeed += (accelCmd * rPowerAccel + rNitroAccel - rBrakeDecel - rAeroDecel - rRollDecel) * dt
             fwdSpeed += -ms.fwdY * 9.81f * dt
-            if (isRaceStarted && fwdSpeed < 4.5f && accelCmd > 0.2f) fwdSpeed += (6.5f * accelCmd) * dt
-            fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed * 1.04f, 25f))
+            if (isRaceStarted && fwdSpeed < 4.5f && accelCmd > 0.2f) fwdSpeed += (7.2f * accelCmd) * dt
+            fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed * 1.05f, 25f))
 
             // Genuine power-oversteer drifting when entering medium/tight bends hot!
             val latAccelDemand = abs(kBlend) * speedNow * speedNow

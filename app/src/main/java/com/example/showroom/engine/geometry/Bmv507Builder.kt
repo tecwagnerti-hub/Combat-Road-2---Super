@@ -137,15 +137,15 @@ object Bmv507Builder {
             mb.addChamferedPrism(Vec3(sign * 0.30f, 0.785f, -0.52f), 0.18f, 0.06f, 0.18f, 0.035f, tanLeather, VertexMaterial.MATTE_RUBBER)
         }
         // Classic ivory painted dashboard tucked cleanly behind & below curved windshield (zero poke-through!)
-        mb.addChamferedPrism(Vec3(0f, 0.675f, 0.34f), 0.54f, 0.072f, 0.085f, 0.018f, dashIvory, paintMat)
-        mb.addChamferedPrism(Vec3(0f, 0.735f, 0.34f), 0.56f, 0.020f, 0.095f, 0.010f, tanDark, VertexMaterial.MATTE_RUBBER)
+        mb.addChamferedPrism(Vec3(0f, 0.625f, 0.34f), 0.54f, 0.068f, 0.085f, 0.016f, dashIvory, paintMat)
+        mb.addChamferedPrism(Vec3(0f, 0.682f, 0.34f), 0.56f, 0.018f, 0.095f, 0.009f, tanDark, VertexMaterial.MATTE_RUBBER)
         // Twin chrome gauges positioned on driver side (+X = left seat in right-handed +Z forward!)
         for (dx in listOf(0.22f, 0.36f)) {
-            mb.addStrut(Vec3(dx, 0.685f, 0.265f), Vec3(dx, 0.685f, 0.245f), 0.040f, 12, chrome, VertexMaterial.CHROME)
-            mb.addStrut(Vec3(dx, 0.685f, 0.255f), Vec3(dx, 0.685f, 0.240f), 0.030f, 10, darkTrim, VertexMaterial.DARK_PLASTIC)
+            mb.addStrut(Vec3(dx, 0.635f, 0.265f), Vec3(dx, 0.635f, 0.245f), 0.040f, 12, chrome, VertexMaterial.CHROME)
+            mb.addStrut(Vec3(dx, 0.635f, 0.255f), Vec3(dx, 0.635f, 0.240f), 0.030f, 10, darkTrim, VertexMaterial.DARK_PLASTIC)
         }
         // Classic thin-rim steering wheel (correct driver side +X = LEFT seat!)
-        val swC = Vec3(0.30f, 0.775f, 0.16f)
+        val swC = Vec3(0.30f, 0.745f, 0.16f)
         val swR = 0.140f
         for (i in 0 until 16) {
             val a0 = (i.toFloat() / 16f) * (PI * 2.0).toFloat()
@@ -156,20 +156,20 @@ object Bmv507Builder {
                 radius = 0.011f, sides = 5, color = dashIvory, material = VertexMaterial.PAINT_TOOL
             )
         }
-        mb.addStrut(Vec3(0.30f, 0.675f, 0.31f), swC, 0.015f, 6, chrome, VertexMaterial.CHROME)
+        mb.addStrut(Vec3(0.30f, 0.625f, 0.31f), swC, 0.015f, 6, chrome, VertexMaterial.CHROME)
         mb.addStrut(swC + Vec3(-swR, 0f, 0f), swC + Vec3(swR, 0f, 0f), 0.008f, 5, chrome, VertexMaterial.CHROME)
         mb.addStrut(swC, swC + Vec3(0f, -swR * 0.9f, -swR * 0.42f), 0.008f, 5, chrome, VertexMaterial.CHROME)
         // Chrome gear shifter & leather boot
         mb.addStrut(Vec3(0f, 0.62f, 0.12f), Vec3(0f, 0.78f, 0.06f), 0.008f, 6, chrome, VertexMaterial.CHROME)
         mb.addStrut(Vec3(0f, 0.78f, 0.06f), Vec3(0f, 0.80f, 0.05f), 0.022f, 8, dashIvory, VertexMaterial.PAINT_TOOL)
 
-        // Low sweeping wrap-around chrome-framed glass roadster windshield
+        // Low sweeping wrap-around chrome-framed glass roadster windshield seated flush into the cowl
         val wsStations = listOf(
-            Vec3(-0.67f, 0.74f, 0.40f) to Vec3(-0.59f, 1.00f, 0.18f),
-            Vec3(-0.38f, 0.76f, 0.56f) to Vec3(-0.32f, 1.02f, 0.34f),
-            Vec3(0.0f, 0.77f, 0.62f) to Vec3(0.0f, 1.03f, 0.40f),
-            Vec3(0.38f, 0.76f, 0.56f) to Vec3(0.32f, 1.02f, 0.34f),
-            Vec3(0.67f, 0.74f, 0.40f) to Vec3(0.59f, 1.00f, 0.18f)
+            Vec3(-0.68f, 0.625f, 0.42f) to Vec3(-0.60f, 0.890f, 0.19f),
+            Vec3(-0.38f, 0.660f, 0.58f) to Vec3(-0.33f, 0.920f, 0.35f),
+            Vec3(0.0f, 0.675f, 0.64f) to Vec3(0.0f, 0.935f, 0.41f),
+            Vec3(0.38f, 0.660f, 0.58f) to Vec3(0.33f, 0.920f, 0.35f),
+            Vec3(0.68f, 0.625f, 0.42f) to Vec3(0.60f, 0.890f, 0.19f)
         )
         val wsRings = wsStations.map { (bot, top) -> listOf(bot, top) }
         mb.addLoft(wsRings, glassCol, glassMat, closedRing = false, capStart = false, capEnd = false)
@@ -181,7 +181,7 @@ object Bmv507Builder {
         mb.addStrut(wsStations.first().first, wsStations.first().second, 0.018f, 6, chrome, VertexMaterial.CHROME)
         mb.addStrut(wsStations.last().first, wsStations.last().second, 0.018f, 6, chrome, VertexMaterial.CHROME)
         // Rearview mirror centered at top of glass frame
-        mb.addChamferedPrism(Vec3(0f, 0.99f, 0.36f), 0.068f, 0.020f, 0.014f, 0.005f, chrome, VertexMaterial.CHROME)
+        mb.addChamferedPrism(Vec3(0f, 0.895f, 0.375f), 0.068f, 0.020f, 0.014f, 0.005f, chrome, VertexMaterial.CHROME)
 
         // Iconic WIDE HORIZONTAL twin chrome BMV 507 kidney grilles!
         for (sign in listOf(-1f, 1f)) {
