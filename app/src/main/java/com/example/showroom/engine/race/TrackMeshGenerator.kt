@@ -659,6 +659,35 @@ object TrackMeshGenerator {
             )
         }
 
+        // Iconic Interlagos blue lake just outside Descida do Lago / Arquibancada Porto!
+        if (biome == TrackBiome.INTERLAGOS_SP && samples.isNotEmpty()) {
+            var minX = Float.MAX_VALUE
+            var lakeZ = cz
+            for (s in samples) {
+                if (s.position.x < minX) {
+                    minX = s.position.x
+                    lakeZ = s.position.z
+                }
+            }
+            val lakeCenter = Vec3(minX - 110f, VALLEY_Y + 0.35f, lakeZ - 75f)
+            val lakeRx = 72f
+            val lakeRz = 115f
+            val lakeRimCol = Color4.fromHex(0x2E7D32)
+            val lakeWaterCol = Color4.fromHex(0x0EA5E9)
+            val lakeMat = VertexMaterial(metallic = 0.22f, roughness = 0.16f, emissive = 0f, clearCoat = 0.72f)
+            val lakeSegs = 20
+            for (i in 0 until lakeSegs) {
+                val a0 = (i.toFloat() / lakeSegs) * (PI * 2.0).toFloat()
+                val a1 = ((i + 1).toFloat() / lakeSegs) * (PI * 2.0).toFloat()
+                val p0 = Vec3(lakeCenter.x + cos(a0) * lakeRx, lakeCenter.y, lakeCenter.z + sin(a0) * lakeRz)
+                val p1 = Vec3(lakeCenter.x + cos(a1) * lakeRx, lakeCenter.y, lakeCenter.z + sin(a1) * lakeRz)
+                val o0 = Vec3(lakeCenter.x + cos(a0) * (lakeRx + 12f), lakeCenter.y - 0.10f, lakeCenter.z + sin(a0) * (lakeRz + 12f))
+                val o1 = Vec3(lakeCenter.x + cos(a1) * (lakeRx + 12f), lakeCenter.y - 0.10f, lakeCenter.z + sin(a1) * (lakeRz + 12f))
+                mb.addTri(lakeCenter, p1, p0, lakeWaterCol, lakeMat)
+                mb.addQuad(p0, p1, o1, o0, lakeRimCol, VertexMaterial(0f, 0.94f, 0f, 0f))
+            }
+        }
+
         // Outer skyline ring: hills for natural circuits, giant silhouette towers for Silverstone Metropolis!
         val hillMat = VertexMaterial(0f, 0.94f, 0f, 0f)
         val numHills = 28

@@ -357,47 +357,55 @@ internal object TrackDefinitionsB {
             isNightOrDusk = false,
             gripMultiplier = 1.03f
         ),
-        horizontalScale = 2.35f,
+        horizontalScale = 1.95f,
         elevationScale = 1.45f,
-        widthScale = 1.20f,
-        subdivisionsPerSpan = 30,
-        terrainBankStrength = 1.15f,
+        widthScale = 1.15f,
+        subdivisionsPerSpan = 28,
+        terrainBankStrength = 1.10f,
         controlPoints = listOf(
-            // Reta dos Boxes (heading North along Start/Finish straight)
-            cp(0f, 11.5f, -155f, 12.6f, "RETA DOS BOXES"),
-            cp(0f, 12.0f, -35f, 12.6f, "LARGADA / CHEGADA"),
-            cp(0f, 12.5f, 95f, 12.4f, "RETA DOS BOXES"),
-            // Iconic plunging S do Senna (left downhill -> sweeping right)
-            cp(-26f, 9.5f, 182f, 12.0f, "S DO SENNA"),
-            cp(-68f, 5.5f, 204f, 11.8f, "S DO SENNA"),
-            cp(-112f, 3.0f, 256f, 11.8f, "CURVA DO SOL"),
-            // Curva do Sol sweeping left onto Reta Oposta
-            cp(-195f, 2.5f, 282f, 12.0f, "CURVA DO SOL"),
-            cp(-278f, 2.5f, 228f, 12.2f, "RETA OPOSTA"),
-            // Long fast Reta Oposta descending toward the lake
-            cp(-292f, 2.0f, 95f, 12.4f, "RETA OPOSTA"),
-            cp(-290f, 1.5f, -60f, 12.4f, "RETA OPOSTA"),
-            // Descida do Lago (wide double-apex left)
-            cp(-280f, 1.5f, -195f, 12.0f, "DESCIDA DO LAGO"),
-            cp(-215f, 2.5f, -262f, 11.8f, "DESCIDA DO LAGO"),
-            // Ferradura sweeping downhill right into infield (cleanly clear of Mergulho)
-            cp(-148f, 4.0f, -232f, 11.6f, "FERRADURA"),
-            cp(-138f, 5.5f, -138f, 11.6f, "FERRADURA"),
-            // Laranjinha fast infield right -> wide Pinheirinho left
-            cp(-165f, 6.0f, -42f, 11.6f, "LARANJINHA"),
-            cp(-218f, 5.5f, 25f, 11.6f, "PINHEIRINHO"),
-            cp(-220f, 4.5f, 112f, 11.6f, "PINHEIRINHO"),
-            // Bico de Pato (wide sweeping hairpin climbing back south)
-            cp(-160f, 4.0f, 162f, 11.6f, "BICO DE PATO"),
-            cp(-98f, 3.5f, 118f, 11.6f, "BICO DE PATO"),
-            // Mergulho fast dip south -> Junção climbing sharply onto main hill
-            cp(-76f, 2.5f, 22f, 11.8f, "MERGULHO"),
-            cp(-68f, 3.5f, -100f, 12.0f, "MERGULHO"),
-            cp(-60f, 5.5f, -225f, 12.0f, "JUNÇÃO"),
-            // Iconic flat-out uphill Subida dos Boxes curving past grandstands to Finish!
-            cp(-20f, 7.5f, -298f, 12.2f, "JUNÇÃO"),
-            cp(38f, 9.0f, -272f, 12.4f, "SUBIDA DOS BOXES"),
-            cp(26f, 10.5f, -208f, 12.6f, "SUBIDA DOS BOXES")
+            // Subida dos Boxes & Reta dos Boxes (SW -> NE uphill past Arquibancada A, B, Pit Stop Club, M)
+            cp(-18f, 9.6f, -210f, 12.6f, "SUBIDA DOS BOXES"),
+            cp(86f, 11.2f, -162f, 12.6f, "SUBIDA DOS BOXES"),
+            cp(185f, 12.4f, -108f, 12.8f, "LARGADA / CHEGADA"),
+            cp(265f, 12.8f, -42f, 12.6f, "RETA DOS BOXES"),
+            // Iconic plunging S do Senna (T1 hard left downhill -> T2 quick right at Bortoleto)
+            cp(292f, 10.6f, 16f, 12.2f, "S DO SENNA"),
+            cp(252f, 7.2f, 62f, 12.0f, "S DO SENNA"),
+            cp(218f, 5.2f, 96f, 12.0f, "S DO SENNA"),
+            // Curva do Sol (T3 wide sweeping left at Arquibancada R)
+            cp(194f, 4.0f, 150f, 12.2f, "CURVA DO SOL"),
+            cp(132f, 3.2f, 182f, 12.2f, "CURVA DO SOL"),
+            // Long fast Reta Oposta (W/SW past Arquibancada G)
+            cp(40f, 2.8f, 166f, 12.4f, "RETA OPOSTA"),
+            cp(-80f, 2.4f, 146f, 12.4f, "RETA OPOSTA"),
+            cp(-200f, 2.0f, 126f, 12.4f, "RETA OPOSTA"),
+            // Descida do Lago (T4–T5 at Arquibancada Porto beside the iconic blue lake!)
+            cp(-262f, 1.6f, 92f, 12.0f, "DESCIDA DO LAGO"),
+            cp(-250f, 1.5f, 38f, 12.0f, "DESCIDA DO LAGO"),
+            cp(-192f, 2.2f, 8f, 12.0f, "DESCIDA DO LAGO"),
+            // Fast infield straight past Heineken Village Gramado & Grand Prix Club
+            cp(-95f, 3.4f, -8f, 12.0f, "RETA DO LAGO"),
+            cp(20f, 4.4f, -22f, 12.0f, "GRAND PRIX CLUB"),
+            cp(118f, 5.4f, -32f, 11.8f, "FERRADURA"),
+            // Ferradura (T6–T7 fast right around Orange Tree Club)
+            cp(136f, 6.2f, -68f, 11.8f, "FERRADURA"),
+            cp(92f, 6.6f, -96f, 11.8f, "FERRADURA"),
+            // Laranjinha (T8) -> Pinheirinho (T9) technical infield crest
+            cp(52f, 6.4f, -90f, 11.8f, "LARANJINHA"),
+            cp(20f, 5.8f, -62f, 11.6f, "LARANJINHA"),
+            cp(-16f, 5.4f, -64f, 11.6f, "PINHEIRINHO"),
+            cp(-28f, 4.6f, -112f, 11.6f, "PINHEIRINHO"),
+            // Bico de Pato (T10) tight right hairpin around Heineken Village Estrela
+            cp(-56f, 3.8f, -152f, 11.6f, "BICO DE PATO"),
+            cp(-98f, 3.4f, -138f, 11.6f, "BICO DE PATO"),
+            cp(-106f, 3.2f, -90f, 11.6f, "BICO DE PATO"),
+            // Mergulho (T11) fast sweeping descent looping left outside the green star
+            cp(-146f, 2.8f, -66f, 11.8f, "MERGULHO"),
+            cp(-206f, 2.4f, -92f, 11.8f, "MERGULHO"),
+            cp(-218f, 2.8f, -148f, 12.0f, "MERGULHO"),
+            // Junção (T12 at red Arquibancada T) accelerating steeply onto Subida dos Boxes!
+            cp(-168f, 4.4f, -198f, 12.2f, "JUNÇÃO"),
+            cp(-96f, 7.2f, -218f, 12.4f, "JUNÇÃO")
         )
     )
 }

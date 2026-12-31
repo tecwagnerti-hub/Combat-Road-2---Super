@@ -154,8 +154,8 @@ fun ShowroomScreen(
     LaunchedEffect(uiState.isOptionsOpen, gameHostView) {
         gameHostView.isOptionsModalOpen = uiState.isOptionsOpen
     }
-    LaunchedEffect(uiState.graphicsSettings, isRacing, isTransitionLoading) {
-        if (isRacing && !isTransitionLoading) {
+    LaunchedEffect(uiState.graphicsSettings, gameHostView, isTransitionLoading) {
+        if (!isTransitionLoading) {
             gameHostView.applyGraphicsSettings(uiState.graphicsSettings)
         }
     }
@@ -557,6 +557,7 @@ fun ShowroomScreen(
                 cameraPreset = uiState.cameraPreset,
                 autoOrbit = uiState.autoOrbit,
                 turntableSpin = uiState.turntableSpin,
+                graphicsSettings = uiState.graphicsSettings,
                 onProgress = { progress, stage ->
                     loadProgress = progress
                     loadStage = stage

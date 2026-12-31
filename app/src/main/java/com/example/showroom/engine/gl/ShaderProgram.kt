@@ -857,18 +857,21 @@ class ShaderProgram {
                     float lowSheen = pow(stretch, mix(22.0, 9.0, roadRough)) * (1.0 - roadRough * 0.76);
                     vec3 specLow = mix(uRimColor.rgb, uKeyColor.rgb, 0.55) * lowSheen * (0.12 + 0.30 * NdotLlow);
 
-                    // Restrained Fresnel sky bounce at grazing horizon angles
-                    vec3 R = reflect(-V, N);
-                    vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
-                    vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
-                    float grazingLift = 0.12 + 0.38 * pow(max(1.0 - NdotV, 0.0001), 3.6);
-                    vec3 fresnelBounce = envRoad * Fenv * (1.0 - roadRough * 0.80) * grazingLift;
+                    // Restrained Fresnel sky bounce at grazing horizon angles (only needed within ~155m)
+                    vec3 fresnelBounce = vec3(0.0);
+                    if (distToCam < 155.0) {
+                        vec3 R = reflect(-V, N);
+                        vec3 Fenv = F_SchlickRough(NdotV, F0, roadRough);
+                        vec3 envRoad = sampleSkyAndLightsEnv(R, roadRough, 1.0);
+                        float grazingLift = 0.12 + 0.38 * pow(max(1.0 - NdotV, 0.0001), 3.6);
+                        fresnelBounce = envRoad * Fenv * (1.0 - roadRough * 0.80) * grazingLift;
+                    }
 
-                    vec3 brakeSpill =
-                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos0, uBrakeFwd0) +
-                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos1, uBrakeFwd1) +
-                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2) +
-                        evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos3, uBrakeFwd3);
+                    vec3 brakeSpill = vec3(0.0);
+                    if (uBrakePos0.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos0, uBrakeFwd0);
+                    if (uBrakePos1.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos1, uBrakeFwd1);
+                    if (uBrakePos2.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos2, uBrakeFwd2);
+                    if (uBrakePos3.w > 0.01) brakeSpill += evalBrakeSpillForCar(vWorldPos, N, V, roadRough, uBrakePos3, uBrakeFwd3);
 
                     vec3 headlightBeam = vec3(0.0);
                     if (uHeadlightStrength > 0.01) {
@@ -1028,56 +1031,73 @@ class ShaderProgram {
                     + uFillColor.rgb * uFillColor.a * diffFill * 0.46
                     + uRimColor.rgb * uRimColor.a * diffRim * 0.34;
 
-                // Cook-Torrance GGX specular with metallic-tinted Schlick Fresnel
-                vec3 F0 = mix(vec3(0.04), effAlbedo, metallic);
-                vec3 Hkey = normalize(Lkey + V);
-                vec3 Hfill = normalize(Lfill + V);
-                vec3 Hrim = normalize(Lrim + V);
+                // Fast path for matte dielectrics (concrete, grass, trees, buildings, grandstands, barriers)
+                vec3 color;
+                if (metallic < 0.05 && clearCoat < 0.02 && effRough > 0.78) {
+                    color = effAlbedo * diffuseFactor;
+                } else {
+                    // Cook-Torrance GGX specular with metallic-tinted Schlick Fresnel
+                    vec3 F0 = mix(vec3(0.04), effAlbedo, metallic);
+                    vec3 Hkey = normalize(Lkey + V);
+                    float NdotLkey = max(dot(N, Lkey), 0.001);
+                    float Dk = D_GGX(max(dot(N, Hkey), 0.0), effRough);
+                    float Gk = G_SmithSchlick(NdotV, NdotLkey, effRough);
+                    vec3 Fk = F_Schlick(max(dot(Hkey, V), 0.0), F0);
+                    vec3 specKey = (Dk * Gk * Fk) / max(4.0 * NdotV * NdotLkey, 0.001) * diffKey;
 
-                float NdotLkey = max(dot(N, Lkey), 0.001);
-                float NdotLfill = max(dot(N, Lfill), 0.001);
-                float NdotLrim = max(dot(N, Lrim), 0.001);
+                    vec3 specular = uKeyColor.rgb * uKeyColor.a * specKey;
+                    if (effRough <= 0.60 || metallic >= 0.08) {
+                        vec3 Hfill = normalize(Lfill + V);
+                        vec3 Hrim = normalize(Lrim + V);
+                        float NdotLfill = max(dot(N, Lfill), 0.001);
+                        float NdotLrim = max(dot(N, Lrim), 0.001);
 
-                float Dk = D_GGX(max(dot(N, Hkey), 0.0), effRough);
-                float Gk = G_SmithSchlick(NdotV, NdotLkey, effRough);
-                vec3 Fk = F_Schlick(max(dot(Hkey, V), 0.0), F0);
-                vec3 specKey = (Dk * Gk * Fk) / max(4.0 * NdotV * NdotLkey, 0.001) * diffKey;
+                        float Df = D_GGX(max(dot(N, Hfill), 0.0), effRough);
+                        float Gf = G_SmithSchlick(NdotV, NdotLfill, effRough);
+                        vec3 Ff = F_Schlick(max(dot(Hfill, V), 0.0), F0);
+                        vec3 specFill = (Df * Gf * Ff) / max(4.0 * NdotV * NdotLfill, 0.001) * diffFill * 0.55;
 
-                float Df = D_GGX(max(dot(N, Hfill), 0.0), effRough);
-                float Gf = G_SmithSchlick(NdotV, NdotLfill, effRough);
-                vec3 Ff = F_Schlick(max(dot(Hfill, V), 0.0), F0);
-                vec3 specFill = (Df * Gf * Ff) / max(4.0 * NdotV * NdotLfill, 0.001) * diffFill * 0.55;
+                        float Dr = D_GGX(max(dot(N, Hrim), 0.0), effRough);
+                        float Gr = G_SmithSchlick(NdotV, NdotLrim, effRough);
+                        vec3 Fr = F_Schlick(max(dot(Hrim, V), 0.0), F0);
+                        vec3 specRim = (Dr * Gr * Fr) / max(4.0 * NdotV * NdotLrim, 0.001) * diffRim * 0.85;
 
-                float Dr = D_GGX(max(dot(N, Hrim), 0.0), effRough);
-                float Gr = G_SmithSchlick(NdotV, NdotLrim, effRough);
-                vec3 Fr = F_Schlick(max(dot(Hrim, V), 0.0), F0);
-                vec3 specRim = (Dr * Gr * Fr) / max(4.0 * NdotV * NdotLrim, 0.001) * diffRim * 0.85;
+                        specular += uFillColor.rgb * uFillColor.a * specFill
+                            + uRimColor.rgb * uRimColor.a * specRim;
+                    }
 
-                vec3 specular = uKeyColor.rgb * uKeyColor.a * specKey
-                    + uFillColor.rgb * uFillColor.a * specFill
-                    + uRimColor.rgb * uRimColor.a * specRim;
+                    // Clean Fresnel studio/sky environment reflection (skipped on unreflective rough non-metals!)
+                    vec3 envMetal = vec3(0.0);
+                    vec3 clearCoatTerm = vec3(0.0);
+                    if (uReflectionPass < 0.5) {
+                        vec3 R = reflect(-V, N);
+                        if (metallic > 0.04 || effRough < 0.62) {
+                            vec3 FenvBase = F_SchlickRough(NdotV, F0, effRough);
+                            vec3 envBase = sampleSkyAndLightsEnv(R, effRough, 0.0);
+                            envMetal = envBase * FenvBase * (0.20 + 0.80 * metallic) * (1.0 - effRough * 0.65);
+                        }
+                        if (clearCoat > 0.02) {
+                            float Fcoat = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 5.0);
+                            vec3 envCoat = sampleSkyAndLightsEnv(R, 0.08, 0.0);
+                            clearCoatTerm = envCoat * (clearCoat * (0.14 + 0.92 * Fcoat));
+                        }
+                    } else if (clearCoat > 0.02 || metallic > 0.35) {
+                        vec3 R = reflect(-V, N);
+                        vec3 envFast = sampleSkyAndLightsEnv(R, max(effRough, 0.14), 0.0);
+                        envMetal = envFast * (0.14 + 0.42 * metallic + 0.25 * clearCoat);
+                    }
 
-                // Clean Fresnel studio/sky environment reflection
-                vec3 R = reflect(-V, N);
-                vec3 FenvBase = F_SchlickRough(NdotV, F0, effRough);
-                vec3 envBase = sampleSkyAndLightsEnv(R, effRough, 0.0);
-                vec3 envMetal = envBase * FenvBase * (0.20 + 0.80 * metallic) * (1.0 - effRough * 0.65);
+                    // Sharp grazing sunset/studio rim accent weighted by smoothness & clearcoat
+                    float rimMask = pow(max(1.0 - NdotV, 0.0001), 3.0);
+                    vec3 rimEdge = uRimColor.rgb * uRimColor.a * rimMask * (0.04 + 0.44 * (1.0 - effRough) + 0.56 * clearCoat);
 
-                // Dedicated smooth automotive Clearcoat outer layer (GRID 2 dual-lobe paint look)
-                float Fcoat = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 5.0);
-                vec3 envCoat = sampleSkyAndLightsEnv(R, 0.08, 0.0);
-                vec3 clearCoatTerm = envCoat * (clearCoat * (0.14 + 0.92 * Fcoat));
-
-                // Sharp grazing sunset/studio rim accent weighted by smoothness & clearcoat
-                float rimMask = pow(max(1.0 - NdotV, 0.0001), 3.0);
-                vec3 rimEdge = uRimColor.rgb * uRimColor.a * rimMask * (0.04 + 0.44 * (1.0 - effRough) + 0.56 * clearCoat);
-
-                // Metallic conductors conserve energy by absorbing diffuse into tinted reflection
-                vec3 color = effAlbedo * diffuseFactor * (1.0 - metallic * 0.62)
-                    + specular
-                    + envMetal
-                    + clearCoatTerm
-                    + rimEdge;
+                    // Metallic conductors conserve energy by absorbing diffuse into tinted reflection
+                    color = effAlbedo * diffuseFactor * (1.0 - metallic * 0.62)
+                        + specular
+                        + envMetal
+                        + clearCoatTerm
+                        + rimEdge;
+                }
 
                 // Filmic tone compression
                 color = color / (color + vec3(0.76)) * 1.48;

@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -219,6 +222,22 @@ fun RaceHudOverlay(
         // 1c. Pulsing crimson rear-threat arc (incoming Energy Bolt alert)
         if (hud.isCombatMode && hud.incomingBoltWarning && !hud.isCrashing) {
             RearThreatArc(modifier = Modifier.fillMaxSize())
+        }
+
+        // 1d. Full-screen multi-touch steering + combat-swipe layer INSIDE Compose!
+        // Because buttons below (Pause, Camera, AUTO, Brake/Drift, Nitro, Power-Up bag)
+        // sit ABOVE this layer and consume their own down events, Android dispatches ALL
+        // simultaneous fingers through this single Compose pointer tree so steering works
+        // cleanly while holding Nitro, Brake, or Drift!
+        if (!isPaused && !hud.isFinished && !hud.isCrashing) {
+            SteeringTouchLayer(
+                isCombatMode = hud.isCombatMode,
+                onSteerLeftChanged = onSteerLeftChanged,
+                onSteerRightChanged = onSteerRightChanged,
+                onCycleBagSlot = onCycleBagSlot,
+                onFirePowerUp = onFirePowerUp,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // 2. TOP-LEFT: Floating Italic Speedometer + Curved Segmented RPM Bar + Square Gear Box
@@ -1349,20 +1368,38 @@ private fun CircularNitroButton(
         label = "nitro_btn_glow"
     )
     val latestOnHeld = rememberUpdatedState(onHeldChanged)
-    val gestureMod = if (onHeldChanged != null) {
-        Modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                latestOnHeld.value?.invoke(true)
-                try {
-                    waitForUpOrCancellation()
-                } finally {
+    val latestOnClick = rememberUpdatedState(onClick)
+    val gestureMod = Modifier.pointerInput(onHeldChanged != null) {
+        awaitPointerEventScope {
+            var trackedId: PointerId? = null
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    if (trackedId == null) {
+                        val down = event.changes.firstOrNull { !it.previousPressed && it.pressed && !it.isConsumed }
+                        if (down != null) {
+                            down.consume()
+                            trackedId = down.id
+                            val heldCb = latestOnHeld.value
+                            if (heldCb != null) heldCb(true) else latestOnClick.value()
+                        }
+                    } else {
+                        val tracked = event.changes.firstOrNull { it.id == trackedId }
+                        if (tracked == null || !tracked.pressed) {
+                            tracked?.consume()
+                            trackedId = null
+                            latestOnHeld.value?.invoke(false)
+                        } else {
+                            tracked.consume()
+                        }
+                    }
+                }
+            } finally {
+                if (trackedId != null) {
                     latestOnHeld.value?.invoke(false)
                 }
             }
         }
-    } else {
-        Modifier.clickable(onClick = onClick)
     }
     Box(
         modifier = modifier
@@ -1549,27 +1586,49 @@ private fun CenterBrakeDriftButton(
                 contentDescription = "Freio e Drift. Segure para frear ou toque duas vezes para fazer drift."
             }
             .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    val now = SystemClock.uptimeMillis()
-                    val isDoubleTap = lastDownMs > 0L && (now - lastDownMs) <= 320L
-                    if (isDoubleTap) {
-                        lastDownMs = 0L
-                        activeMode = 2
-                        currentOnBrake(false)
-                        currentOnDrift(true)
-                    } else {
-                        lastDownMs = now
-                        activeMode = 1
-                        currentOnDrift(false)
-                        currentOnBrake(true)
-                    }
+                awaitPointerEventScope {
+                    var trackedId: PointerId? = null
                     try {
-                        waitForUpOrCancellation()
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (trackedId == null) {
+                                val down = event.changes.firstOrNull { !it.previousPressed && it.pressed && !it.isConsumed }
+                                if (down != null) {
+                                    down.consume()
+                                    trackedId = down.id
+                                    val now = SystemClock.uptimeMillis()
+                                    val isDoubleTap = lastDownMs > 0L && (now - lastDownMs) <= 320L
+                                    if (isDoubleTap) {
+                                        lastDownMs = 0L
+                                        activeMode = 2
+                                        currentOnBrake(false)
+                                        currentOnDrift(true)
+                                    } else {
+                                        lastDownMs = now
+                                        activeMode = 1
+                                        currentOnDrift(false)
+                                        currentOnBrake(true)
+                                    }
+                                }
+                            } else {
+                                val tracked = event.changes.firstOrNull { it.id == trackedId }
+                                if (tracked == null || !tracked.pressed) {
+                                    tracked?.consume()
+                                    trackedId = null
+                                    activeMode = 0
+                                    currentOnBrake(false)
+                                    currentOnDrift(false)
+                                } else {
+                                    tracked.consume()
+                                }
+                            }
+                        }
                     } finally {
-                        activeMode = 0
-                        currentOnBrake(false)
-                        currentOnDrift(false)
+                        if (trackedId != null) {
+                            activeMode = 0
+                            currentOnBrake(false)
+                            currentOnDrift(false)
+                        }
                     }
                 }
             },
@@ -1600,3 +1659,116 @@ private fun CenterBrakeDriftButton(
         }
     }
 }
+
+@Composable
+private fun SteeringTouchLayer(
+    isCombatMode: Boolean,
+    onSteerLeftChanged: (Boolean) -> Unit,
+    onSteerRightChanged: (Boolean) -> Unit,
+    onCycleBagSlot: (Int) -> Unit,
+    onFirePowerUp: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val curLeft by rememberUpdatedState(onSteerLeftChanged)
+    val curRight by rememberUpdatedState(onSteerRightChanged)
+    val curCycle by rememberUpdatedState(onCycleBagSlot)
+    val curFire by rememberUpdatedState(onFirePowerUp)
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 34.dp.toPx() }.coerceAtLeast(36f)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            curLeft(false)
+            curRight(false)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .pointerInput(isCombatMode) {
+                awaitPointerEventScope {
+                    val steeringSideById = HashMap<PointerId, Boolean>() // true=left, false=right
+                    val ignoredIds = HashSet<PointerId>()
+                    var lastLeft = false
+                    var lastRight = false
+                    var swipeId: PointerId? = null
+                    var swipeStart = Offset.Zero
+                    var swipeFired = false
+
+                    fun emitSteer() {
+                        var l = false
+                        var r = false
+                        for (isLeft in steeringSideById.values) {
+                            if (isLeft) l = true else r = true
+                        }
+                        if (l != lastLeft) {
+                            lastLeft = l
+                            curLeft(l)
+                        }
+                        if (r != lastRight) {
+                            lastRight = r
+                            curRight(r)
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val halfW = size.width.coerceAtLeast(1) * 0.5f
+
+                            for (change in event.changes) {
+                                val id = change.id
+                                if (!change.pressed) {
+                                    ignoredIds.remove(id)
+                                    steeringSideById.remove(id)
+                                    if (id == swipeId) {
+                                        swipeId = null
+                                        swipeFired = false
+                                    }
+                                    continue
+                                }
+
+                                if (id in ignoredIds) continue
+
+                                if (!change.previousPressed && change.pressed) {
+                                    if (change.isConsumed) {
+                                        // Button above this layer claimed this finger (Nitro/Brake/Pause/etc.)
+                                        ignoredIds.add(id)
+                                        continue
+                                    }
+                                    steeringSideById[id] = change.position.x < halfW
+                                    if (isCombatMode && swipeId == null) {
+                                        swipeId = id
+                                        swipeStart = change.position
+                                        swipeFired = false
+                                    }
+                                    change.consume()
+                                } else if (id in steeringSideById) {
+                                    steeringSideById[id] = change.position.x < halfW
+                                    if (isCombatMode && !swipeFired && id == swipeId) {
+                                        val dx = change.position.x - swipeStart.x
+                                        val dy = change.position.y - swipeStart.y
+                                        val adx = kotlin.math.abs(dx)
+                                        val ady = kotlin.math.abs(dy)
+                                        if (maxOf(adx, ady) >= swipeThresholdPx) {
+                                            swipeFired = true
+                                            if (ady >= adx) {
+                                                curFire(dy < 0f)
+                                            } else {
+                                                curCycle(if (dx > 0f) 1 else -1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            emitSteer()
+                        }
+                    } finally {
+                        if (lastLeft) curLeft(false)
+                        if (lastRight) curRight(false)
+                    }
+                }
+            }
+    )
+}
+

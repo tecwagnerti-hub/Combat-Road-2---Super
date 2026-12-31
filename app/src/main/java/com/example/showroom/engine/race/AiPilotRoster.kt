@@ -161,7 +161,7 @@ object AiPilotRoster {
                 baseSpeedFactor = p.paceOffset,
                 difficulty = p.paceOffset,
                 pilotProfile = p,
-                nitroCharge = p.initialNitroCharge
+                nitroCharge = 0f
             )
         }
     }

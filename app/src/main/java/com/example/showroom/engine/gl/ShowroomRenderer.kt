@@ -11,6 +11,9 @@ import com.example.showroom.engine.geometry.GeneratedGarageMeshes
 import com.example.showroom.engine.model.CameraPreset
 import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.GarageLightingPreset
+import com.example.showroom.engine.model.GraphicsPreset
+import com.example.showroom.engine.model.GraphicsSettings
+import com.example.showroom.engine.model.ReflectionQuality
 import com.example.showroom.engine.scene.GameScene
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
@@ -32,8 +35,13 @@ import kotlin.math.sin
  */
 class ShowroomRenderer(
     initialConfig: CarBuildConfig = CarBuildConfig(),
-    private val autoWarmup: Boolean = true
+    private val autoWarmup: Boolean = true,
+    @Volatile var graphicsSettings: GraphicsSettings = GraphicsSettings()
 ) : GLSurfaceView.Renderer, GameScene {
+
+    fun applyGraphicsSettings(settings: GraphicsSettings) {
+        graphicsSettings = settings
+    }
 
     private val shader = ShaderProgram()
 
@@ -355,33 +363,51 @@ class ShowroomRenderer(
         val revLift = if (revIntensity > 0f) sin(elapsedTime * 54f) * 0.008f * revIntensity else 0f
         val revRoll = if (revIntensity > 0f) sin(elapsedTime * 38f) * 0.65f * revIntensity else 0f
 
-        // 1. Render stencil mask for concrete floor & turntable
-        GLES20.glEnable(GLES20.GL_STENCIL_TEST)
-        GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
-        GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
-        GLES20.glColorMask(false, false, false, false)
-        GLES20.glDepthMask(false)
+        val gs = graphicsSettings
+        val drawFloorReflection = gs.preset != GraphicsPreset.BAIXO && gs.reflectionQuality != ReflectionQuality.LOW
+        val drawProjectedShadow = gs.shadowQuality.level >= 2
+
+        // 1 & 2. Render floor reflection strictly inside floor stencil mask (skipped on BAIXO preset for 2x+ FPS)
+        if (drawFloorReflection) {
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
+            GLES20.glColorMask(false, false, false, false)
+            GLES20.glDepthMask(false)
+            setIdentityAndUpload()
+            garageFloorBuffer?.draw(shader)
+
+            GLES20.glColorMask(true, true, true, true)
+            GLES20.glDepthMask(true)
+            GLES20.glStencilFunc(GLES20.GL_EQUAL, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_KEEP)
+            GLES20.glUniform1f(shader.uReflectionPass, 1f)
+
+            Matrix.setIdentityM(reflMatrix, 0)
+            Matrix.scaleM(reflMatrix, 0, 1f, -1f, 1f)
+            drawVehicleAssembly(reflMatrix, revLift, revRoll)
+
+            GLES20.glUniform1f(shader.uReflectionPass, 0f)
+            if (!drawProjectedShadow) {
+                GLES20.glDisable(GLES20.GL_STENCIL_TEST)
+            }
+        } else if (drawProjectedShadow) {
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilFunc(GLES20.GL_ALWAYS, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
+            GLES20.glColorMask(false, false, false, false)
+            GLES20.glDepthMask(false)
+            setIdentityAndUpload()
+            garageFloorBuffer?.draw(shader)
+            GLES20.glColorMask(true, true, true, true)
+            GLES20.glDepthMask(true)
+        }
+
+        // 3. Draw semi-transparent polished concrete floor
         setIdentityAndUpload()
         garageFloorBuffer?.draw(shader)
 
-        // 2. Draw mirrored car reflection strictly inside floor stencil mask
-        GLES20.glColorMask(true, true, true, true)
-        GLES20.glDepthMask(true)
-        GLES20.glStencilFunc(GLES20.GL_EQUAL, 1, 0xFF)
-        GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_KEEP)
-        GLES20.glUniform1f(shader.uReflectionPass, 1f)
-
-        Matrix.setIdentityM(reflMatrix, 0)
-        Matrix.scaleM(reflMatrix, 0, 1f, -1f, 1f)
-        drawVehicleAssembly(reflMatrix, revLift, revRoll)
-
-        // 3. Draw semi-transparent polished concrete floor over the reflection
-        GLES20.glUniform1f(shader.uReflectionPass, 0f)
-        GLES20.glDisable(GLES20.GL_STENCIL_TEST)
-        setIdentityAndUpload()
-        garageFloorBuffer?.draw(shader)
-
-        // 4. Draw tight 4-tire contact AO + REAL stencil-masked projected car-silhouette shadow!
+        // 4. Draw tight 4-tire contact AO + optional stencil-masked projected car-silhouette shadow!
         GLES20.glDepthMask(false)
         GLES20.glUniform1f(shader.uShadowPass, 1f)
         Matrix.setIdentityM(modelMatrix, 0)
@@ -389,52 +415,51 @@ class ShowroomRenderer(
         uploadMatrices(modelMatrix)
         carShadowBuffer?.draw(shader)
 
-        // Build planar shadow projection matching the overhead studio key light (0.46, 0.80, 0.39)
-        val carYawRad = Math.toRadians(carYawAngle.toDouble()).toFloat()
-        val cy = cos(carYawRad); val sy = sin(carYawRad)
-        val localSunX = 0.46f * cy - 0.39f * sy
-        val localSunZ = 0.46f * sy + 0.39f * cy
-        val sx = localSunX / 1.15f
-        val sz = localSunZ / 1.15f
-        Matrix.setIdentityM(shadowProjMatrix, 0)
-        shadowProjMatrix[4] = -sx
-        shadowProjMatrix[5] = 0.0f
-        shadowProjMatrix[6] = -sz
-        shadowProjMatrix[13] = 0.014f
+        if (drawProjectedShadow) {
+            // Build planar shadow projection matching the overhead studio key light (0.46, 0.80, 0.39)
+            val carYawRad = Math.toRadians(carYawAngle.toDouble()).toFloat()
+            val cy = cos(carYawRad); val sy = sin(carYawRad)
+            val localSunX = 0.46f * cy - 0.39f * sy
+            val localSunZ = 0.46f * sy + 0.39f * cy
+            val sx = localSunX / 1.15f
+            val sz = localSunZ / 1.15f
+            Matrix.setIdentityM(shadowProjMatrix, 0)
+            shadowProjMatrix[4] = -sx
+            shadowProjMatrix[5] = 0.0f
+            shadowProjMatrix[6] = -sz
+            shadowProjMatrix[13] = 0.014f
 
-        Matrix.setIdentityM(shadowRootMatrix, 0)
-        Matrix.rotateM(shadowRootMatrix, 0, carYawAngle, 0f, 1f, 0f)
-        Matrix.multiplyMM(baseCarMatrix, 0, shadowRootMatrix, 0, shadowProjMatrix, 0)
+            Matrix.setIdentityM(shadowRootMatrix, 0)
+            Matrix.rotateM(shadowRootMatrix, 0, carYawAngle, 0f, 1f, 0f)
+            Matrix.multiplyMM(baseCarMatrix, 0, shadowRootMatrix, 0, shadowProjMatrix, 0)
 
-        // Stencil mask = 1 (floor); GL_INCR promotes first drawn shadow pixel to 2 so overlaps NEVER double-darken!
-        GLES20.glEnable(GLES20.GL_STENCIL_TEST)
-        GLES20.glStencilMask(0xFF)
-        GLES20.glStencilFunc(GLES20.GL_EQUAL, 1, 0xFF)
-        GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_INCR)
-        // Re-project body + 4 steering wheels
-        val car = activeConfig.carId
-        val zFront = car.wheelBase * 0.5f
-        val zRear = -car.wheelBase * 0.5f
-        val trackX = car.trackHalfWidth
-        val wheelY = car.wheelRadius
-        uploadMatrices(baseCarMatrix)
-        carBodyBuffer?.draw(shader)
-        val wheelSpecs = listOf(
-            Triple(trackX, zFront, 14f),
-            Triple(-trackX, zFront, 14f),
-            Triple(trackX, zRear, 0f),
-            Triple(-trackX, zRear, 0f)
-        )
-        for ((wx, wz, sDeg) in wheelSpecs) {
-            val isLeft = wx < 0f
-            System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
-            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
-            if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
-            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
-            uploadMatrices(modelMatrix)
-            carWheelBuffer?.draw(shader)
+            // Stencil mask = 1 (floor); GL_INCR promotes first drawn shadow pixel to 2 so overlaps NEVER double-darken!
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilMask(0xFF)
+            GLES20.glStencilFunc(GLES20.GL_EQUAL, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_INCR)
+            val car = activeConfig.carId
+            val zFront = car.wheelBase * 0.5f
+            val zRear = -car.wheelBase * 0.5f
+            val trackX = car.trackHalfWidth
+            val wheelY = car.wheelRadius
+            uploadMatrices(baseCarMatrix)
+            carBodyBuffer?.draw(shader)
+            for (wIdx in 0 until 4) {
+                val isFront = wIdx < 2
+                val isLeft = wIdx == 1 || wIdx == 3
+                val wx = if (isLeft) -trackX else trackX
+                val wz = if (isFront) zFront else zRear
+                val sDeg = if (isFront) 14f else 0f
+                System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+                if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
+                if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+                uploadMatrices(modelMatrix)
+                carWheelBuffer?.draw(shader)
+            }
+            GLES20.glDisable(GLES20.GL_STENCIL_TEST)
         }
-        GLES20.glDisable(GLES20.GL_STENCIL_TEST)
         GLES20.glUniform1f(shader.uShadowPass, 0f)
         GLES20.glDepthMask(true)
 
@@ -511,16 +536,13 @@ class ShowroomRenderer(
         uploadMatrices(modelMatrix)
         carBodyBuffer?.draw(shader)
 
-        // 4 Wheels (slight aggressive showroom front steering angle = 14°)
-        val wheelSpecs = listOf(
-            Triple(trackX, zFront, 14f),   // Front Right
-            Triple(-trackX, zFront, 14f),  // Front Left
-            Triple(trackX, zRear, 0f),     // Rear Right
-            Triple(-trackX, zRear, 0f)     // Rear Left
-        )
-
-        for ((wx, wz, steerDeg) in wheelSpecs) {
-            val isLeft = wx < 0f
+        // 4 Wheels (slight aggressive showroom front steering angle = 14°, zero heap allocation!)
+        for (wIdx in 0 until 4) {
+            val isFront = wIdx < 2
+            val isLeft = wIdx == 1 || wIdx == 3
+            val wx = if (isLeft) -trackX else trackX
+            val wz = if (isFront) zFront else zRear
+            val steerDeg = if (isFront) 14f else 0f
             // Rotating tire + rim + slotted brake disc
             System.arraycopy(baseCarMatrix, 0, modelMatrix, 0, 16)
             Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)

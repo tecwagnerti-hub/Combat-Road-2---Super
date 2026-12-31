@@ -741,7 +741,8 @@ class RaceRenderer(
             val dx = rPos.x - pPos.x
             val dz = rPos.z - pPos.z
             val shadowDist = if (shadowLevel >= 3) 64f else 44f
-            val nearCamera = dx * dx + dz * dz <= shadowDist * shadowDist
+            val distSq = dx * dx + dz * dz
+            val nearCamera = distSq <= shadowDist * shadowDist
             drawCar(
                 bundle = bundle,
                 carId = rival.carId,
@@ -759,6 +760,7 @@ class RaceRenderer(
                 useStencilShadow = !rival.isOnLoop && shadowLevel >= 2 && nearCamera && rival.airY < 3.5f,
                 drawContactShadow = !rival.isOnLoop && shadowLevel >= 1,
                 tumbleWheelsWithBody = rival.isOnLoop || rival.airY > 0.08f || abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f,
+                drawCalipers = distSq <= 38f * 38f,
                 useLoopBasis = rival.isOnLoop,
                 loopFwdX = rival.trackFwdX, loopFwdY = rival.trackFwdY, loopFwdZ = rival.trackFwdZ,
                 loopRightX = rival.trackRightX, loopRightY = rival.trackRightY, loopRightZ = rival.trackRightZ,
@@ -1292,6 +1294,7 @@ class RaceRenderer(
         useStencilShadow: Boolean = true,
         drawContactShadow: Boolean = true,
         tumbleWheelsWithBody: Boolean = false,
+        drawCalipers: Boolean = true,
         useLoopBasis: Boolean = false,
         loopFwdX: Float = 0f, loopFwdY: Float = 0f, loopFwdZ: Float = 1f,
         loopRightX: Float = 1f, loopRightY: Float = 0f, loopRightZ: Float = 0f,
@@ -1432,12 +1435,14 @@ class RaceRenderer(
             uploadMatrices(modelMatrix)
             bundle.wheel.draw(shader)
 
-            System.arraycopy(wheelRootMatrix, 0, modelMatrix, 0, 16)
-            Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
-            if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
-            if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
-            uploadMatrices(modelMatrix)
-            bundle.caliper.draw(shader)
+            if (drawCalipers) {
+                System.arraycopy(wheelRootMatrix, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, wx, wheelY, wz)
+                if (sDeg != 0f) Matrix.rotateM(modelMatrix, 0, sDeg, 0f, 1f, 0f)
+                if (isLeft) Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+                uploadMatrices(modelMatrix)
+                bundle.caliper.draw(shader)
+            }
         }
     }
 
@@ -1752,17 +1757,17 @@ class RaceRenderer(
             tireSmokeCursor = (tireSmokeCursor + 1) % tireSmokePool.size
             val lat = side * trackHalfWidth * 0.96f
             p.active = true
-            p.x = pos.x + fwdX * rearZ + rightX * lat + (nextRand01() - 0.5f) * 0.24f
-            p.y = groundY + 0.34f + nextRand01() * 0.16f
-            p.z = pos.z + fwdZ * rearZ + rightZ * lat + (nextRand01() - 0.5f) * 0.24f
-            p.vx = velX * 0.12f - fwdX * (1.2f + nextRand01() * 1.4f) + (nextRand01() - 0.5f) * 1.4f
-            p.vy = 0.75f + nextRand01() * 1.05f
-            p.vz = velZ * 0.12f - fwdZ * (1.2f + nextRand01() * 1.4f) + (nextRand01() - 0.5f) * 1.4f
-            p.size = 0.72f + intensity * 0.58f + nextRand01() * 0.28f
+            p.x = pos.x + fwdX * rearZ + rightX * lat + (nextRand01() - 0.5f) * 0.16f
+            p.y = groundY + 0.24f + nextRand01() * 0.08f
+            p.z = pos.z + fwdZ * rearZ + rightZ * lat + (nextRand01() - 0.5f) * 0.16f
+            p.vx = velX * 0.08f - fwdX * (0.8f + nextRand01() * 0.9f) + (nextRand01() - 0.5f) * 0.7f
+            p.vy = 0.28f + nextRand01() * 0.42f
+            p.vz = velZ * 0.08f - fwdZ * (0.8f + nextRand01() * 0.9f) + (nextRand01() - 0.5f) * 0.7f
+            p.size = 0.34f + intensity * 0.28f + nextRand01() * 0.10f
             tireSmokeSeed = (tireSmokeSeed + 1.731f) % 10f
             p.seed = tireSmokeSeed
-            p.opacity = (0.34f + intensity * 0.32f).coerceIn(0.24f, 0.68f)
-            p.maxLife = 0.62f + intensity * 0.48f + nextRand01() * 0.25f
+            p.opacity = (0.10f + intensity * 0.16f).coerceIn(0.08f, 0.26f)
+            p.maxLife = 0.26f + intensity * 0.22f + nextRand01() * 0.10f
             p.life = p.maxLife
         }
     }
@@ -1770,12 +1775,13 @@ class RaceRenderer(
     private fun updateTireSmoke(dt: Float) {
         if (!physics.isCrashing) {
             val slipAbs = abs(physics.slipAngleDeg)
-            val driftSmoke = if (physics.speedMs > 10f) ((slipAbs - 5.5f) / 20f).coerceIn(0f, 1f) else 0f
-            val brakeSmoke = if (physics.isBraking && physics.speedMs > 14f) ((physics.speedMs - 14f) / 26f).coerceIn(0f, 0.72f) else 0f
-            val oilSmoke = if (physics.oilSlipTimer > 0f && physics.speedMs > 5f) 0.78f else 0f
+            // Subtle asphalt wisps only on genuine deep drifts, heavy lock-up braking, or oil spin
+            val driftSmoke = if (physics.speedMs > 16f && slipAbs > 13.5f) ((slipAbs - 13.5f) / 22f).coerceIn(0f, 0.85f) else 0f
+            val brakeSmoke = if (physics.isBraking && physics.speedMs > 28f && slipAbs > 4.5f) ((physics.speedMs - 28f) / 36f).coerceIn(0f, 0.42f) else 0f
+            val oilSmoke = if (physics.oilSlipTimer > 0f && physics.speedMs > 6f) 0.52f else 0f
             val playerIntensity = maxOf(driftSmoke, maxOf(brakeSmoke, oilSmoke))
-            if (playerIntensity > 0.08f) {
-                tireSmokeAccum += dt * (11f + playerIntensity * 24f)
+            if (playerIntensity > 0.10f) {
+                tireSmokeAccum += dt * (4f + playerIntensity * 8f)
                 while (tireSmokeAccum >= 1f) {
                     tireSmokeAccum -= 1f
                     emitRearTireSmoke(
@@ -1793,20 +1799,19 @@ class RaceRenderer(
                 tireSmokeAccum = 0f
             }
 
-            // Nearby AI rivals also kick up white tire smoke when hard braking or sliding on oil/spin!
+            // Nearby AI rivals only emit subtle smoke on oil/spin or extreme slide (not casual braking)
             for (i in physics.rivals.indices) {
                 val r = physics.rivals[i]
-                if (r.respawnTimer > 0f || r.speedMs < 10f) continue
+                if (r.respawnTimer > 0f || r.speedMs < 16f) continue
                 val dx = r.position.x - physics.position.x
                 val dz = r.position.z - physics.position.z
-                if (dx * dx + dz * dz > 110f * 110f) continue
+                if (dx * dx + dz * dz > 75f * 75f) continue
                 val rInt = when {
-                    r.oilSlipTimer > 0f || r.spinTimer > 0f -> 0.72f
-                    r.isBraking -> 0.42f
-                    abs(r.steerVisualDeg) > 13f && r.speedMs > 28f -> 0.36f
+                    r.oilSlipTimer > 0f || r.spinTimer > 0f -> 0.48f
+                    abs(r.steerVisualDeg) > 19f && r.speedMs > 32f -> 0.26f
                     else -> 0f
                 }
-                if (rInt > 0.1f && nextRand01() < dt * (7f + rInt * 14f)) {
+                if (rInt > 0.12f && nextRand01() < dt * (2.5f + rInt * 4f)) {
                     emitRearTireSmoke(
                         pos = r.position,
                         groundY = r.groundY,

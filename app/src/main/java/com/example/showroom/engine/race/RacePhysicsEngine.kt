@@ -95,7 +95,7 @@ data class AiRivalState(
     var committedPassSide: Int = 0,
     var defenseTimer: Float = 0f,
     var defenseLane: Float = 0f,
-    var nitroCharge: Float = 45f,
+    var nitroCharge: Float = 0f,
     var nitroActiveTimer: Float = 0f,
     var boostPadCooldown: Float = 0f,
     // Full 3D orthonormal track basis for Suzuka bridge & Silverstone 360° vertical loop
@@ -480,6 +480,7 @@ class RacePhysicsEngine(
     private var currentInputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
     private var currentAutoThrottle: Boolean = true
     private var nitroCooldown: Float = 0f
+    private var raceElapsedSec: Float = 0f
 
     private var loopExitGraceTimer: Float = 0f
 
@@ -527,9 +528,10 @@ class RacePhysicsEngine(
         scratchRL = 0f
         scratchRR = 0f
         wheelSpinDeg = 0f
-        nitro = if (isCombatMode) 0.20f else 0.65f
+        nitro = 0f
         nitroActive = false
         nitroCooldown = 0f
+        raceElapsedSec = 0f
         boostPadCooldown = 0f
         boostPadBurstTimer = 0f
         isPlayerOnLoop = false
@@ -653,7 +655,7 @@ class RacePhysicsEngine(
             rival.committedPassSide = 0
             rival.defenseTimer = 0f
             rival.defenseLane = 0f
-            rival.nitroCharge = rival.pilotProfile?.initialNitroCharge ?: 42f
+            rival.nitroCharge = 0f
             rival.nitroActiveTimer = 0f
             rival.nitroCooldownTimer = idx * 0.35f
             rival.boostPadCooldown = 0f
@@ -819,7 +821,10 @@ class RacePhysicsEngine(
             return
         }
 
-        if (!isFinished) currentLapTimeMs += (dt * 1000f).toLong()
+        if (!isFinished) {
+            currentLapTimeMs += (dt * 1000f).toLong()
+            raceElapsedSec += dt
+        }
 
         // --- 1. INPUT CONDITIONING (crisp NFS / Blur response!) ---
         val brakeInput = input.brake.coerceIn(0f, 1f)
@@ -855,7 +860,7 @@ class RacePhysicsEngine(
                 nitroActive = false
                 nitroCooldown = 0.65f
             }
-        } else if (!isFinished) {
+        } else if (!isFinished && raceElapsedSec >= 15f) {
             val speedCharge = (abs(forwardSpeedMs) / 78f).coerceIn(0f, 1f)
             val chargeRate = if (isCombatMode) 0.0045f else 0.025f
             nitro = (nitro + dt * speedCharge * chargeRate).coerceAtMost(1f)
@@ -892,8 +897,10 @@ class RacePhysicsEngine(
                 if (dp > 0.5f) dp -= 1f
                 if (dp < -0.5f) dp += 1f
                 if (abs(dp) * track.totalLength <= pad.halfLength + 1.8f && abs(playerProj.lateralOffset - pad.lateralOffset) <= pad.halfWidth + 1.8f) {
-                    nitro = (nitro + 0.50f).coerceAtMost(1f)
-                    nitroActive = true
+                    if (raceElapsedSec >= 15f) {
+                        nitro = (nitro + 0.50f).coerceAtMost(1f)
+                        nitroActive = true
+                    }
                     boostPadBurstTimer = 1.65f
                     boostPadCooldown = 0.85f
                     collisionCameraShake = maxOf(collisionCameraShake, 0.22f)
@@ -1618,8 +1625,10 @@ class RacePhysicsEngine(
         isDrifting = abs(slipAngleDeg) > 7.5f && speedMs > 14f && !isOffTrack && !onOil
         if (isDrifting && !isFinished) {
             activeDriftPoints += abs(slipAngleDeg) * (speedMs / 34f).coerceIn(0.45f, 1.85f) * 15f * dt
-            val driftNitroRate = if (isCombatMode) 0.025f else 0.16f
-            nitro = (nitro + dt * driftNitroRate).coerceAtMost(1f)
+            if (raceElapsedSec >= 15f) {
+                val driftNitroRate = if (isCombatMode) 0.025f else 0.16f
+                nitro = (nitro + dt * driftNitroRate).coerceAtMost(1f)
+            }
         } else if (activeDriftPoints > 0f) {
             if (activeDriftPoints >= 45f) totalDriftScore += activeDriftPoints.toInt()
             activeDriftPoints = 0f
@@ -1647,8 +1656,10 @@ class RacePhysicsEngine(
             } else {
                 lap += 1
                 currentLapTimeMs = 0L
-                val lapNitroBonus = if (isCombatMode) 0.08f else 0.30f
-                nitro = (nitro + lapNitroBonus).coerceAtMost(1f)
+                if (raceElapsedSec >= 15f) {
+                    val lapNitroBonus = if (isCombatMode) 0.08f else 0.30f
+                    nitro = (nitro + lapNitroBonus).coerceAtMost(1f)
+                }
             }
         }
         lastProgress = currProg
@@ -1939,8 +1950,10 @@ class RacePhysicsEngine(
             playerIntangible = isRespawnGhost || isCrashing,
             rivals = rivals,
             onPlayerFullNitro = {
-                nitro = 1.0f
-                nitroCooldown = 0f
+                if (raceElapsedSec >= 15f) {
+                    nitro = 1.0f
+                    nitroCooldown = 0f
+                }
             },
             onPlayerMineHit = { impactPos, spd ->
                 playerHealth = (playerHealth - 38f).coerceAtLeast(0f)
@@ -2081,6 +2094,7 @@ class RacePhysicsEngine(
             playerTotalProgress = playerTotalProgress,
             isPlayerCrashing = isCrashing,
             totalLaps = totalLaps,
+            nitroChargeUnlocked = raceElapsedSec >= 15f,
             onRivalCrossedFinish = { rival ->
                 if (!rival.hasFinished) {
                     finishSequenceCounter += 1

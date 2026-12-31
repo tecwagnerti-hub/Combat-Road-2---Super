@@ -171,6 +171,7 @@ class RaceAiController(
         playerTotalProgress: Float,
         isPlayerCrashing: Boolean,
         totalLaps: Int = 3,
+        nitroChargeUnlocked: Boolean = true,
         onRivalCrossedFinish: (AiRivalState) -> Unit = {}
     ) {
         val suspDamp = (1f - exp(-dt * 10.0)).toFloat()
@@ -289,8 +290,10 @@ class RaceAiController(
                 for (pad in track.boostPads) {
                     val dp = abs(wrapProgressDelta(rival.progress - pad.progress)) * track.totalLength
                     if (dp <= pad.halfLength + 1.5f && abs(rival.lateralOffset - pad.lateralOffset) <= pad.halfWidth + 1.6f) {
-                        rival.nitroCharge = (rival.nitroCharge + 48f).coerceAtMost(100f)
-                        rival.nitroActiveTimer = 1.65f
+                        if (nitroChargeUnlocked) {
+                            rival.nitroCharge = (rival.nitroCharge + 48f).coerceAtMost(100f)
+                            rival.nitroActiveTimer = 1.65f
+                        }
                         rival.boostPadCooldown = 1.0f
                         break
                     }
@@ -609,7 +612,7 @@ class RaceAiController(
             }
             if (rival.nitroActiveTimer > 0f) {
                 rival.nitroActiveTimer = (rival.nitroActiveTimer - dt).coerceAtLeast(0f)
-            } else {
+            } else if (nitroChargeUnlocked) {
                 val regenRate = if (eagerStraight) 5.2f else (1.8f + aiDifficulty.nitroUsage * 2.2f)
                 rival.nitroCharge = (rival.nitroCharge + dt * regenRate).coerceAtMost(100f)
             }

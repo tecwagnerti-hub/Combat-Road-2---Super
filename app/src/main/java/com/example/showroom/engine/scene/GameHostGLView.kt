@@ -135,6 +135,10 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
     private var gamepadHatUpHeld = false
     private var gamepadHatDownHeld = false
     private var activeSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
+    private var nativeLayoutWidth: Int = 0
+    private var nativeLayoutHeight: Int = 0
+    private var appliedResolutionScale: Float = -1f
+    private var latestGraphicsSettings: GraphicsSettings = GraphicsSettings()
 
     @Volatile var isRaceSceneActive: Boolean = false
         private set
@@ -263,9 +267,12 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
         cameraPreset: CameraPreset,
         autoOrbit: Boolean,
         turntableSpin: Boolean,
+        graphicsSettings: GraphicsSettings = latestGraphicsSettings,
         onProgress: (Float, String) -> Unit,
         onReady: () -> Unit
     ) {
+        latestGraphicsSettings = graphicsSettings
+        applyResolutionScaleIfNeeded(graphicsSettings.resolutionScale)
         isRaceSceneActive = false
         isCombatMode = false
         releaseRacePeripherals()
@@ -278,7 +285,11 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
             disposeLabel = disposeText,
             loadLabel = "CARREGANDO SHOWROOM 3D...",
             nextFactory = {
-                ShowroomRenderer(initialConfig = config, autoWarmup = false).apply {
+                ShowroomRenderer(
+                    initialConfig = config,
+                    autoWarmup = false,
+                    graphicsSettings = graphicsSettings
+                ).apply {
                     applyCameraPreset(cameraPreset)
                     this.autoOrbit = autoOrbit
                     this.turntableSpin = turntableSpin
@@ -453,8 +464,35 @@ class GameHostGLView(context: Context) : GLSurfaceView(context) {
 
     // --- Race controls ---
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            nativeLayoutWidth = w
+            nativeLayoutHeight = h
+            appliedResolutionScale = -1f
+            applyResolutionScaleIfNeeded(latestGraphicsSettings.resolutionScale)
+        }
+    }
+
+    private fun applyResolutionScaleIfNeeded(rawScale: Float) {
+        val scale = rawScale.coerceIn(0.60f, 1.25f)
+        if (nativeLayoutWidth <= 0 || nativeLayoutHeight <= 0) return
+        if (kotlin.math.abs(scale - appliedResolutionScale) < 0.01f) return
+        appliedResolutionScale = scale
+        if (scale in 0.98f..1.02f) {
+            holder.setSizeFromLayout()
+        } else {
+            val targetW = (nativeLayoutWidth * scale).toInt().coerceAtLeast(320)
+            val targetH = (nativeLayoutHeight * scale).toInt().coerceAtLeast(240)
+            holder.setFixedSize(targetW, targetH)
+        }
+    }
+
     fun applyGraphicsSettings(settings: GraphicsSettings) {
+        latestGraphicsSettings = settings
+        applyResolutionScaleIfNeeded(settings.resolutionScale)
         activeRace()?.applyGraphicsSettings(settings)
+        activeShowroom()?.applyGraphicsSettings(settings)
     }
 
     fun isRacePausedOrFinished(): Boolean {
