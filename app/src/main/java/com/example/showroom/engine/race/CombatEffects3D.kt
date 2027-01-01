@@ -265,11 +265,11 @@ class CombatEffects3D(playerPaintHex: Long) {
                         if (p.respawnTimer > 0f) continue
                         if (!isVisibleRange(p.position.x, p.position.z, camPos, 180f, 5f)) continue
                         val col = cachedPickupColors[p.type] ?: continue
-                        setVfxParams(vfxShader, 0f, (p.id * 0.43f) % 10f, 0.85f, 1f)
-                        setVfxColors(vfxShader, col.r, col.g, col.b, 0.95f, 0f, 0f, 0f, 0f)
+                        setVfxParams(vfxShader, 0f, (p.id * 0.43f) % 10f, 0.28f, 1f)
+                        setVfxColors(vfxShader, col.r, col.g, col.b, 0.58f, 0f, 0f, 0f, 0f)
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.99f, p.position.z)
-                        Matrix.scaleM(modelMatrix, 0, 3.1f, 1f, 3.1f)
+                        Matrix.scaleM(modelMatrix, 0, 2.05f, 1f, 2.05f)
                         upload(vfxShader, vpMatrix)
                         gndQuad.draw(vfxShader)
                     }
@@ -311,13 +311,14 @@ class CombatEffects3D(playerPaintHex: Long) {
                 }
             }
 
-            // 3b. Exact pixel-faithful neon Power-Up icons straight from the reference sheet (appear at 16s)
+            // 3b. Exact pixel-faithful Power-Up icons matching the Bag (premultiplied alpha, single crisp pass!)
             if (combat.pickupsVisible) {
                 if (vfxShader.uVfxTex >= 0) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glUniform1i(vfxShader.uVfxTex, 0)
                 }
                 var usedVfxAfterFallback = false
+                var usingPremultBlend = false
                 for (p in combat.pickups) {
                     if (p.respawnTimer > 0f) continue
                     val dx = p.position.x - camPos.x
@@ -326,9 +327,9 @@ class CombatEffects3D(playerPaintHex: Long) {
                     if (distSq > maxPickupDist * maxPickupDist) continue
                     if (dx * fwdX + dz * fwdZ < -4f) continue
                     val col = cachedPickupColors[p.type] ?: continue
-                    val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.14f
-                    val py = p.position.y + 0.34f + bob
-                    val pulse = 0.94f + 0.08f * sin(elapsedTime * 5.2f + p.id * 0.67f)
+                    val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.12f
+                    val py = p.position.y + 0.36f + bob
+                    val pulse = 0.96f + 0.04f * sin(elapsedTime * 4.4f + p.id * 0.67f)
                     val texId = pickupTextures[p.type]
 
                     if (texId != null && texId != 0) {
@@ -336,25 +337,28 @@ class CombatEffects3D(playerPaintHex: Long) {
                             GLES20.glUseProgram(vfxShader.programId)
                             usedVfxAfterFallback = false
                         }
+                        if (!usingPremultBlend) {
+                            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                            usingPremultBlend = true
+                        }
                         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
                         setVfxMode(vfxShader, 11f)
                         setVfxColors(vfxShader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
-                        // Outer soft halo only when close on main view (saves 50% billboard fill rate!)
-                        if (!isMirror && distSq <= 60f * 60f) {
-                            setVfxParams(vfxShader, 0f, 0f, 0.52f * pulse, 0f)
-                            drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
-                        }
-                        setVfxParams(vfxShader, 0f, 0f, 1.24f * pulse, 0f)
-                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.32f, 1.32f)
+                        setVfxParams(vfxShader, 0f, 0f, pulse, 0f)
+                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.30f, 1.30f)
                     } else {
                         if (usedVfxAfterFallback) {
                             GLES20.glUseProgram(vfxShader.programId)
                             usedVfxAfterFallback = false
                         }
+                        if (usingPremultBlend) {
+                            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                            usingPremultBlend = false
+                        }
                         setVfxMode(vfxShader, 9f)
-                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 1.42f, 0f)
+                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 1.0f, 0f)
                         setVfxColors(vfxShader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
-                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f, 1.56f)
+                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.44f, 1.44f)
 
                         val glyph = pickupGlyphBuffers[p.type]
                         if (glyph != null) {
@@ -373,6 +377,9 @@ class CombatEffects3D(playerPaintHex: Long) {
                 }
                 if (usedVfxAfterFallback) {
                     GLES20.glUseProgram(vfxShader.programId)
+                }
+                if (usingPremultBlend) {
+                    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
                 }
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
             }

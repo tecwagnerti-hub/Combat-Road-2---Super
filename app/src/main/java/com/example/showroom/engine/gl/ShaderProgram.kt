@@ -1180,13 +1180,19 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
                 float r = length(uv);
                 float ang = atan(uv.y, uv.x + 0.00001);
 
-                // Fast-path Mode 11: Exact textured neon Power-Up badge
+                // Fast-path Mode 11: Exact pixel-faithful Power-Up badge (premultiplied alpha, exact Bag match)
                 if (mode > 10.5) {
                     vec2 texUv = vec2(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5);
                     vec4 tex = texture(uVfxTex, clamp(texUv, 0.0, 1.0));
-                    float aT = clamp(tex.a * intensity, 0.0, 1.0);
-                    if (aT < 0.01) discard;
-                    return vec4(tex.rgb * (1.28 * intensity), aT);
+                    if (tex.a < 0.01) discard;
+                    // Deepen only dim interior halo so crisp neon lines pop clearly over sunlit tarmac/sky
+                    // without shifting or washing out the exact icon color from the Bag.
+                    vec3 rgb = tex.rgb * intensity;
+                    float lum = max(rgb.r, max(rgb.g, rgb.b));
+                    float lineMask = smoothstep(0.28, 0.68, lum);
+                    vec3 crispRgb = mix(rgb * 0.58, rgb, lineMask);
+                    float aOut = clamp(tex.a * intensity, 0.0, 1.0);
+                    return vec4(clamp(crispRgb, 0.0, 1.0), aOut);
                 }
 
                 // Mode 1: Volumetric Drift Tire Smoke / Crash Smoke Puff
