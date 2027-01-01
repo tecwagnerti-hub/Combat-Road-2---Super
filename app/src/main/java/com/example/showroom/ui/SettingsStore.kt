@@ -168,12 +168,17 @@ object SettingsStore {
 
     fun loadControlSettings(context: Context): com.example.showroom.engine.model.ControlSettings {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawMode = p.getString("ctrl_steering_mode", null)
+        val steerMode = com.example.showroom.engine.model.SteeringControlMode.entries
+            .firstOrNull { it.name == rawMode }
+            ?: com.example.showroom.engine.model.SteeringControlMode.JOYSTICK
         return com.example.showroom.engine.model.ControlSettings(
             vibrationEnabled = p.getBoolean("ctrl_vib_enabled", true),
             vibrationStrength = p.getFloat("ctrl_vib_strength", 0.80f).coerceIn(0.2f, 1f),
             autoThrottleDefault = p.getBoolean("ctrl_auto_throttle", true),
             steerSensitivity = p.getFloat("ctrl_steer_sens", 1.0f).coerceIn(0.6f, 1.4f),
-            semiAutoAssist = p.getBoolean("ctrl_semi_auto", true)
+            semiAutoAssist = p.getBoolean("ctrl_semi_auto", true),
+            steeringMode = steerMode
         )
     }
 
@@ -185,6 +190,7 @@ object SettingsStore {
             .putBoolean("ctrl_auto_throttle", s.autoThrottleDefault)
             .putFloat("ctrl_steer_sens", s.steerSensitivity)
             .putBoolean("ctrl_semi_auto", s.semiAutoAssist)
+            .putString("ctrl_steering_mode", s.steeringMode.name)
             .apply()
     }
 

@@ -299,12 +299,18 @@ data class AudioSettings(
     val musicVolume: Float = 0.85f
 )
 
+enum class SteeringControlMode(val label: String) {
+    JOYSTICK("JOYSTICK ANALÓGICO"),
+    TOUCH_SIDES("TOQUE NAS LATERAIS")
+}
+
 data class ControlSettings(
     val vibrationEnabled: Boolean = true,
     val vibrationStrength: Float = 0.80f,
     val autoThrottleDefault: Boolean = true,
     val steerSensitivity: Float = 1.0f,
-    val semiAutoAssist: Boolean = true
+    val semiAutoAssist: Boolean = true,
+    val steeringMode: SteeringControlMode = SteeringControlMode.JOYSTICK
 )
 
 data class PowerUpSettings(

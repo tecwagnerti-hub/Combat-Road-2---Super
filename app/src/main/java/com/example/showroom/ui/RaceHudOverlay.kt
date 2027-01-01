@@ -82,12 +82,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.showroom.engine.model.SteeringControlMode
 import com.example.showroom.engine.race.LeaderboardEntry
 import com.example.showroom.engine.race.MinimapCarDot
 import com.example.showroom.engine.race.RaceHudSnapshot
@@ -164,6 +166,7 @@ fun RaceHudOverlay(
     motionBlurEnabled: Boolean = true,
     motionBlurStrength: Float = 0.75f,
     rearViewMirrorEnabled: Boolean = true,
+    steeringMode: SteeringControlMode = SteeringControlMode.JOYSTICK,
     showFpsCounter: Boolean = false,
     fpsValue: Int = 60,
     pauseFocusedIndex: Int = 0, // 0=resume, 1=options, 2=restart, 3=garage
@@ -236,12 +239,8 @@ fun RaceHudOverlay(
             RearThreatArc(modifier = Modifier.fillMaxSize())
         }
 
-        // 1d. Full-screen multi-touch steering + combat-swipe layer INSIDE Compose!
-        // Because buttons below (Pause, Camera, AUTO, Brake/Drift, Nitro, Power-Up bag)
-        // sit ABOVE this layer and consume their own down events, Android dispatches ALL
-        // simultaneous fingers through this single Compose pointer tree so steering works
-        // cleanly while holding Nitro, Brake, or Drift!
-        if (!isPaused && !hud.isFinished && !hud.isCrashing) {
+        // 1d. Full-screen multi-touch steering + combat-swipe layer (active when user selects TOUCH_SIDES)
+        if (!isPaused && !hud.isFinished && !hud.isCrashing && steeringMode == SteeringControlMode.TOUCH_SIDES) {
             SteeringTouchLayer(
                 isCombatMode = hud.isCombatMode,
                 onSteerLeftChanged = onSteerLeftChanged,
@@ -286,42 +285,57 @@ fun RaceHudOverlay(
                     .size(width = 166.dp, height = 118.dp)
             )
 
-            // Speed readout nestled inside the arc + skewed white-outlined Gear box on right
+            // Speed readout right-aligned inside the curved arc so digits grow right-to-left without shifting,
+            // tucked slightly lower & clearer of the RPM ticks with a compact skewed Gear box
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 34.dp, top = 10.dp)
+                    .padding(start = 24.dp, top = 26.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.width(96.dp)
+                ) {
                     Text(
                         text = "${hud.speedKmh}",
                         fontFamily = JetBrainsMonoFont,
-                        fontSize = 40.sp,
-                        lineHeight = 36.sp,
+                        fontSize = 38.sp,
+                        lineHeight = 34.sp,
                         fontWeight = FontWeight.Black,
                         fontStyle = FontStyle.Italic,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        softWrap = false,
                         color = Color.White,
-                        style = MaterialTheme.typography.displayLarge.copy(shadow = HudStrokeShadow)
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            shadow = HudStrokeShadow,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Text(
                         text = "KM/H",
+                        textAlign = TextAlign.End,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontStyle = FontStyle.Italic,
                             letterSpacing = 0.8.sp,
                             shadow = HudStrokeShadow
                         ),
-                        color = Color.White.copy(alpha = 0.94f)
+                        color = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier.padding(end = 2.dp)
                     )
                 }
 
                 SkewedGearBox(
                     gear = hud.gear,
                     nitroActive = hud.nitroActive,
-                    modifier = Modifier.size(width = 40.dp, height = 42.dp)
+                    modifier = Modifier
+                        .padding(bottom = 10.dp)
+                        .size(width = 30.dp, height = 34.dp)
                 )
             }
         }
@@ -664,14 +678,16 @@ fun RaceHudOverlay(
                     .padding(start = 12.dp, bottom = 8.dp)
                     .size(width = 188.dp, height = 148.dp)
             ) {
-                VirtualSteeringJoystick(
-                    onSteerChanged = onAnalogSteerChanged,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(start = 24.dp)
-                        .size(116.dp)
-                        .testTag("race_steering_joystick")
-                )
+                if (steeringMode == SteeringControlMode.JOYSTICK) {
+                    VirtualSteeringJoystick(
+                        onSteerChanged = onAnalogSteerChanged,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(start = 24.dp)
+                            .size(116.dp)
+                            .testTag("race_steering_joystick")
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -739,24 +755,24 @@ fun RaceHudOverlay(
             }
         }
 
-        // 6. BOTTOM-RIGHT: Combat Power-Up Diamond Cluster + Brake Pedal + Handbrake Lever + Circular Nitro Button
+        // 6. BOTTOM-RIGHT: Symmetrical Combat Power-Up Diamond Cluster + Aligned Pedals & Nitro
         if (!isPaused && !hud.isFinished && !hud.isCrashing) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 12.dp, bottom = 10.dp)
-                    .size(width = 248.dp, height = 190.dp)
+                    .padding(end = 14.dp, bottom = 10.dp)
+                    .size(width = 240.dp, height = 216.dp)
             ) {
                 if (hud.isCombatMode) {
-                    // UP / Fire Forward (cyan)
+                    // UP / Fire Forward (cyan) — top vertex of diamond
                     GlowingCircleActionButton(
                         tint = Color(0xFF38E8F8),
                         onClick = { onFirePowerUp(true) },
                         contentDescription = "Disparar à frente",
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(end = 72.dp, top = 4.dp)
+                            .padding(end = 74.dp, top = 0.dp)
                             .size(56.dp)
                             .testTag("combat_fire_forward_btn")
                     ) {
@@ -768,52 +784,33 @@ fun RaceHudOverlay(
                         )
                     }
 
-                    // DOWN / Fire Backward (orange)
+                    // DOWN / Fire Backward (orange) — left vertex of diamond
                     GlowingCircleActionButton(
                         tint = Color(0xFFF59E0B),
                         onClick = { onFirePowerUp(false) },
                         contentDescription = "Disparar atrás",
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 18.dp, top = 56.dp)
-                            .size(56.dp)
+                            .align(Alignment.TopEnd)
+                            .padding(end = 132.dp, top = 52.dp)
+                            .size(54.dp)
                             .testTag("combat_fire_back_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.KeyboardDoubleArrowDown,
                             contentDescription = null,
                             tint = Color(0xFFFDE68A),
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
 
-                    // CYCLE / Swap Power-Up Slot (blue-cyan)
-                    GlowingCircleActionButton(
-                        tint = Color(0xFF60A5FA),
-                        onClick = { onCycleBagSlot(1) },
-                        contentDescription = "Trocar power-up",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 90.dp, top = 74.dp)
-                            .size(50.dp)
-                            .testTag("combat_cycle_slot_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwapHoriz,
-                            contentDescription = null,
-                            tint = Color(0xFFE0F2FE),
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-
-                    // DISCARD / Drop selected Power-Up (red)
+                    // DISCARD / Drop selected Power-Up (red) — right vertex of diamond
                     GlowingCircleActionButton(
                         tint = Color(0xFFFF4D5A),
                         onClick = onDiscardPowerUp,
                         contentDescription = "Descartar power-up",
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(end = 14.dp, top = 46.dp)
+                            .padding(end = 22.dp, top = 55.dp)
                             .size(48.dp)
                             .testTag("combat_discard_slot_btn")
                     ) {
@@ -824,13 +821,32 @@ fun RaceHudOverlay(
                             modifier = Modifier.size(22.dp)
                         )
                     }
+
+                    // CYCLE / Swap Power-Up Slot (blue-cyan) — bottom vertex of diamond
+                    GlowingCircleActionButton(
+                        tint = Color(0xFF60A5FA),
+                        onClick = { onCycleBagSlot(1) },
+                        contentDescription = "Trocar power-up",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 77.dp, top = 91.dp)
+                            .size(50.dp)
+                            .testTag("combat_cycle_slot_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SwapHoriz,
+                            contentDescription = null,
+                            tint = Color(0xFFE0F2FE),
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
                 }
 
-                // Bottom row: Brake Pedal + Handbrake Lever + Circular Nitro Button
+                // Bottom baseline row: Brake Pedal + Handbrake Lever + Circular Nitro Button
                 Row(
                     modifier = Modifier.align(Alignment.BottomEnd),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HoldControlSquareButton(
                         contentDescription = "Freio",
@@ -1348,7 +1364,7 @@ private fun SkewedGearBox(
         Text(
             text = gear,
             fontFamily = JetBrainsMonoFont,
-            fontSize = 22.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Black,
             fontStyle = FontStyle.Italic,
             color = if (nitroActive) SignalCyan else Color.White

@@ -464,15 +464,14 @@ internal object TrackDefinitionsB {
             cp(182f, 3.6f, 88f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
             cp(95f, 3.4f, 132f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true),
             cp(-5f, 3.2f, 142f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true),
-            cp(-105f, 3.2f, 136f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
-            // Sunlit harbor exit into fast Seaside Wharf sweeper
-            cp(-195f, 3.0f, 118f, 12.8f, "SAÍDA DO CAIS"),
-            cp(-252f, 3.2f, 52f, 12.4f, "ESQUINA DOS GUINDASTES"),
-            // Technical Pine Ave container chicane
-            cp(-232f, 3.2f, -22f, 12.0f, "CHICANE DAS DOCAS"),
-            cp(-176f, 3.0f, -44f, 12.0f, "CHICANE DAS DOCAS"),
-            cp(-216f, 3.0f, -108f, 12.2f, "HAIRPIN DO PORTO"),
-            cp(-196f, 3.0f, -148f, 12.6f, "HAIRPIN DO PORTO")
+            cp(-108f, 3.2f, 138f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
+            // Sunlit harbor exit into wide fast Seaside Wharf sweeper
+            cp(-205f, 3.0f, 114f, 13.0f, "SAÍDA DO CAIS"),
+            cp(-260f, 3.2f, 44f, 12.8f, "ESQUINA DOS GUINDASTES"),
+            // Flowing wide container chicane & rounded harbor hairpin (no pinched corners!)
+            cp(-256f, 3.2f, -34f, 12.6f, "CHICANE DAS DOCAS"),
+            cp(-232f, 3.0f, -92f, 12.8f, "CURVA DO PORTO"),
+            cp(-198f, 3.0f, -138f, 13.0f, "CURVA DO PORTO")
         )
     )
 }

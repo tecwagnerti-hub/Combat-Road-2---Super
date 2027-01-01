@@ -791,6 +791,7 @@ fun ShowroomScreen(
                 motionBlurEnabled = uiState.graphicsSettings.motionBlurEnabled,
                 motionBlurStrength = uiState.graphicsSettings.motionBlurStrength,
                 rearViewMirrorEnabled = uiState.graphicsSettings.rearViewMirrorEnabled,
+                steeringMode = uiState.controlSettings.steeringMode,
                 showFpsCounter = uiState.graphicsSettings.showFpsCounter,
                 fpsValue = uiState.currentFps,
                 pauseFocusedIndex = pauseFocusedIndex,

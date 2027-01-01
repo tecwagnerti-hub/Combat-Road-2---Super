@@ -732,6 +732,56 @@ fun OptionsOverlay(
 
                     OptionsTab.CONTROLS -> {
                         item {
+                            val shape = chamferShape(12f)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(CarbonPanel)
+                                    .border(1.dp, SteelBorder, shape)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "MODO DE DIREÇÃO",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
+                                    color = TelemetryWhite
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    com.example.showroom.engine.model.SteeringControlMode.entries.forEach { mode ->
+                                        val selected = controlSettings.steeringMode == mode
+                                        val chipShape = chamferShape(8f)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .clip(chipShape)
+                                                .background(if (selected) SignalCyan.copy(alpha = 0.22f) else Color(0xFF141B24))
+                                                .border(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) SignalCyan else SteelBorder,
+                                                    shape = chipShape
+                                                )
+                                                .clickable {
+                                                    onUpdateControlSettings(controlSettings.copy(steeringMode = mode))
+                                                }
+                                                .testTag("ctrl_steering_mode_${mode.name.lowercase()}"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (mode == com.example.showroom.engine.model.SteeringControlMode.JOYSTICK) "JOYSTICK" else "LATERAIS",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                                                color = if (selected) SignalCyan else TelemetrySubtle
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
                             OptionToggleRow(
                                 label = "VIBRAÇÃO (CELULAR & JOYSTICK)",
                                 enabled = controlSettings.vibrationEnabled,

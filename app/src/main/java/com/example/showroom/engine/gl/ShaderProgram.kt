@@ -1180,26 +1180,34 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
                 float r = length(uv);
                 float ang = atan(uv.y, uv.x + 0.00001);
 
-                // Fast-path Mode 11: Blur-style glowing Power-Up face (strong neon color aura + crisp white-hot glyph lines)
+                // Fast-path Mode 11: Exact Blur-style upright translucent glowing rounded-square Power-Up card
                 if (mode > 10.5) {
+                    // Rounded square SDF for the glowing frosted glass tile matching Blur
+                    float boxDist = sdRoundedBox(uv, vec2(0.76, 0.76), 0.18);
+                    float cardMask = smoothstep(0.035, -0.025, boxDist);
+                    float innerRim = exp(-abs(boxDist + 0.015) * 32.0);
+                    float outerHalo = exp(-max(boxDist, 0.0) * 6.5) * 0.65;
+
                     vec2 texUv = vec2(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5);
                     vec4 tex = texture(uVfxTex, clamp(texUv, 0.0, 1.0));
-                    if (tex.a < 0.01) discard;
-                    // Lift saturated icon color halo and push bright glyph strokes toward crisp white (Blur look!)
-                    vec3 rawRgb = tex.rgb;
-                    float lum = max(rawRgb.r, max(rawRgb.g, rawRgb.b));
-                    float coreWhite = smoothstep(0.42, 0.88, lum);
-                    vec3 neonTint = uVfxColor.rgb * (0.85 + 0.55 * tex.a);
-                    vec3 colored = mix(neonTint * max(tex.a, 0.28), rawRgb * 1.38, 0.62);
-                    // Crisp bright white/esbranquiçado core inside the icon strokes & frame
-                    vec3 blurFace = mix(colored, vec3(0.98, 0.99, 1.0), coreWhite * 0.78) * intensity;
-                    // Soft inner colored radiance plate so the 3D floating cube glows strongly in daylight
-                    float edgeBox = sdRoundedBox(uv, vec2(0.84, 0.84), 0.24);
-                    float backPlate = smoothstep(0.14, -0.06, edgeBox) * 0.30;
-                    vec3 plateCol = uVfxColor.rgb * backPlate * intensity;
-                    vec3 outRgb = clamp(blurFace + plateCol * (1.0 - tex.a * 0.65), 0.0, 1.45);
-                    float outA = clamp(max(tex.a, backPlate * 1.45) * intensity, 0.0, 1.0);
-                    return vec4(outRgb, outA);
+                    float lum = max(tex.r, max(tex.g, tex.b));
+                    // Extract crisp icon glyph strokes (strip baked outer square border from texture so only our clean Blur card border shows)
+                    float innerArea = smoothstep(0.09, -0.04, sdRoundedBox(uv, vec2(0.64, 0.64), 0.10));
+                    float glyphAlpha = clamp(tex.a * smoothstep(0.24, 0.62, lum) * innerArea, 0.0, 1.0);
+
+                    // Soft frosted luminous sheen inside the Blur translucent colored card
+                    float sheen = clamp(0.68 + uv.y * 0.24 + (1.0 - r) * 0.16, 0.42, 1.08);
+                    vec3 cardCol = mix(uVfxColor.rgb, vec3(1.0), 0.16) * (0.82 + 0.30 * sheen) * cardMask;
+                    vec3 rimCol = mix(uVfxColor.rgb, vec3(1.0), 0.80) * innerRim * 0.96;
+                    vec3 haloCol = uVfxColor.rgb * outerHalo;
+
+                    // Crisp white/esbranquiçado luminous icon strokes inside the colored holographic card
+                    vec3 glyphCol = mix(mix(uVfxColor.rgb, vec3(1.0), 0.72), vec3(1.0), smoothstep(0.42, 0.82, lum)) * glyphAlpha * 1.18;
+
+                    vec3 rgb = (cardCol + rimCol + haloCol + glyphCol) * intensity;
+                    float alpha = clamp(max(max(cardMask * 0.64, innerRim * 0.96), max(glyphAlpha * 1.0, outerHalo * 0.58)) * intensity, 0.0, 1.0);
+                    if (alpha < 0.01) discard;
+                    return vec4(clamp(rgb, 0.0, 1.25), alpha);
                 }
 
                 // Mode 1: Volumetric Drift Tire Smoke / Crash Smoke Puff

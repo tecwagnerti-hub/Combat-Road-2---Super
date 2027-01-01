@@ -606,6 +606,10 @@ object TrackMeshGenerator {
         isPitStraight: Boolean,
         slopeFrac: Float
     ): Float {
+        if (track.theme.biome == TrackBiome.INDUSTRIAL_DOCKS) {
+            // Flat open concrete harbor apron — never hide containers or gantry cranes behind a raised embankment!
+            return if (offsetFromEdge >= 42f) (VALLEY_Y + 0.05f) else (s.position.y - 0.16f)
+        }
         val d = s.distance
         val vx = s.position.x + s.right.x * (side * (s.halfWidth + offsetFromEdge))
         val vz = s.position.z + s.right.z * (side * (s.halfWidth + offsetFromEdge))
