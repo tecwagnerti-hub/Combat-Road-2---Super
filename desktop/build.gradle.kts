@@ -49,6 +49,7 @@ sourceSets {
             "com/example/showroom/engine/race/TrackDefinitionsA.kt",
             "com/example/showroom/engine/race/TrackDefinitionsB.kt",
             "com/example/showroom/engine/race/TrackCatalog.kt",
+            "com/example/showroom/engine/race/Trees9Catalog.kt",
             "com/example/showroom/engine/race/TrackPropsBuilder.kt",
             "com/example/showroom/engine/race/TrackBiomeStructures.kt",
             "com/example/showroom/engine/race/InterlagosTrack.kt",
