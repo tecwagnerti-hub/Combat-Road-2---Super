@@ -21,7 +21,9 @@ import com.example.showroom.engine.model.CarBuildConfig
 import com.example.showroom.engine.model.GraphicsSettings
 import com.example.showroom.engine.model.RaceMode
 import com.example.showroom.engine.race.ActiveInputSource
+import com.example.showroom.engine.race.CombatEffects3D
 import com.example.showroom.engine.race.HapticFeedbackEngine
+import com.example.showroom.engine.race.PowerUpType
 import com.example.showroom.engine.race.RaceAudioEngine
 import com.example.showroom.engine.race.RaceCameraMode
 import com.example.showroom.engine.race.RaceHudSnapshot
@@ -355,6 +357,18 @@ class GameHostGLView(
         backCallback = onBack
 
         val appCtx = context.applicationContext
+        CombatEffects3D.iconRgbaLoader = { type ->
+            val resId = when (type) {
+                PowerUpType.MINE -> com.example.R.raw.pu_mine
+                PowerUpType.ENERGY_BOLT -> com.example.R.raw.pu_shunt
+                PowerUpType.NITRO -> com.example.R.raw.pu_nitro
+                PowerUpType.SHELLSHOCK -> com.example.R.raw.pu_shock
+                PowerUpType.MACHINE_GUN -> com.example.R.raw.pu_bolt
+                PowerUpType.REPAIR -> com.example.R.raw.pu_repair
+                PowerUpType.OIL_SLICK -> com.example.R.raw.pu_oil
+            }
+            appCtx.resources.openRawResource(resId).use { it.readBytes() }
+        }
         val audio = RaceAudioEngine(appCtx).apply {
             configureVehicle(playerBuild.carId)
             applyAudioSettings(latestAudioSettings)
