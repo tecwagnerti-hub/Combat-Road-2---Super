@@ -57,7 +57,8 @@ internal object TrackBiomeStructures {
         origin: Vec3,
         rotY: Float,
         accent: Color4,
-        biome: TrackBiome
+        biome: TrackBiome,
+        mbShadows: MeshBuilder = mb
     ) {
         fun p(local: Vec3): Vec3 = local.rotateY(rotY) + origin
         val baseBottomY = minOf(origin.y, VALLEY_Y) - 6.0f
@@ -71,7 +72,7 @@ internal object TrackBiomeStructures {
         val shCol = Color4(0.02f, 0.03f, 0.05f, 0.58f)
         val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
         val shY = 0.14f
-        mb.addQuad(
+        mbShadows.addQuad(
             p(Vec3(-14.5f, shY, -25.0f)),
             p(Vec3(7.5f, shY, -25.0f)),
             p(Vec3(7.5f, shY, 25.0f)),
@@ -209,7 +210,8 @@ internal object TrackBiomeStructures {
         origin: Vec3,
         rotY: Float,
         accent: Color4,
-        biome: TrackBiome
+        biome: TrackBiome,
+        mbShadows: MeshBuilder = mb
     ) {
         fun p(local: Vec3): Vec3 = local.rotateY(rotY) + origin
         val baseBottomY = minOf(origin.y, VALLEY_Y) - 6.0f
@@ -234,7 +236,7 @@ internal object TrackBiomeStructures {
         val glass = if (biome == TrackBiome.SILVERSTONE_METRO) Color4.fromHex(0x0D3554) else Color4.fromHex(0x1E3A54)
         val shCol = Color4(0.02f, 0.03f, 0.05f, 0.56f)
         val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
-        mb.addQuad(
+        mbShadows.addQuad(
             p(Vec3(-3.2f, 0.12f, -22.5f)),
             p(Vec3(12.2f, 0.12f, -22.5f)),
             p(Vec3(12.2f, 0.12f, 22.5f)),
@@ -253,7 +255,8 @@ internal object TrackBiomeStructures {
         mbEmissives: MeshBuilder,
         gs: TrackSample,
         accentCol: Color4,
-        biome: TrackBiome
+        biome: TrackBiome,
+        mbShadows: MeshBuilder = mbProps
     ) {
         val span = gs.halfWidth + 6.4f
         val leftBase = gs.position - gs.right * span
@@ -298,7 +301,7 @@ internal object TrackBiomeStructures {
         val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
         val shOff = Vec3(1.6f, 0.060f, -1.2f)
         val shBandW = 2.6f
-        mbProps.addDoubleSidedQuad(
+        mbShadows.addQuad(
             gs.position - gs.right * span - gs.forward * shBandW + shOff,
             gs.position + gs.right * span - gs.forward * shBandW + shOff,
             gs.position + gs.right * span + gs.forward * shBandW + shOff,
@@ -312,7 +315,8 @@ internal object TrackBiomeStructures {
         mbEmissives: MeshBuilder,
         base: Vec3,
         glowLamp: Color4,
-        biome: TrackBiome
+        biome: TrackBiome,
+        mbShadows: MeshBuilder = mbProps
     ) {
         val steel = when (biome) {
             TrackBiome.MONZA_ROYAL_PARK -> Color4.fromHex(0x3E464D)
@@ -340,7 +344,7 @@ internal object TrackBiomeStructures {
         val shCol = Color4(0.02f, 0.03f, 0.05f, 0.46f)
         val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
         val sy = base.y + 0.14f
-        mbProps.addDoubleSidedQuad(
+        mbShadows.addQuad(
             Vec3(base.x - 0.42f, sy, base.z - 0.34f),
             Vec3(base.x + 0.42f, sy, base.z + 0.34f),
             Vec3(base.x + 6.4f, sy, base.z - 4.8f),
@@ -357,7 +361,8 @@ internal object TrackBiomeStructures {
         mbEmissives: MeshBuilder,
         track: InterlagosTrack,
         chunkStart: Int,
-        chunkEnd: Int
+        chunkEnd: Int,
+        mbShadows: MeshBuilder = mbProps
     ) {
         val samples = track.samples
         val n = samples.size
@@ -384,7 +389,7 @@ internal object TrackBiomeStructures {
                         val shCol = Color4(0.02f, 0.03f, 0.05f, 0.56f)
                         val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
                         val shOff = Vec3(2.2f, 0.062f, -1.6f)
-                        mbProps.addDoubleSidedQuad(
+                        mbShadows.addQuad(
                             s.position - s.right * span - s.forward * 5.6f + shOff,
                             s.position + s.right * span - s.forward * 5.6f + shOff,
                             s.position + s.right * span + s.forward * 5.6f + shOff,
@@ -417,7 +422,7 @@ internal object TrackBiomeStructures {
                     val shCol = Color4(0.02f, 0.03f, 0.05f, 0.54f)
                     val shMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
                     val shOff = Vec3(3.0f, 0.062f, -2.2f)
-                    mbProps.addDoubleSidedQuad(
+                    mbShadows.addQuad(
                         s.position - s.right * span - s.forward * 9.0f + shOff,
                         s.position + s.right * span - s.forward * 9.0f + shOff,
                         s.position + s.right * span + s.forward * 9.0f + shOff,

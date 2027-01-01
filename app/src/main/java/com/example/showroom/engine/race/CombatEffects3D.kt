@@ -50,6 +50,8 @@ class CombatEffects3D(playerPaintHex: Long) {
     }
 
     private val paintColor = Color4.fromHex(playerPaintHex)
+    private val cachedPickupColors: Map<PowerUpType, Color4> =
+        PowerUpType.entries.associateWith { Color4.fromHex(it.colorHex) }
 
     // Precomputed billboard basis vectors (zero per-frame allocations)
     private var rightX = 1f
@@ -144,12 +146,14 @@ class CombatEffects3D(playerPaintHex: Long) {
     }
 
     fun draw(
-        shader: ShaderProgram,
+        sceneShader: ShaderProgram,
+        vfxShader: ShaderProgram,
         vpMatrix: FloatArray,
         physics: RacePhysicsEngine,
         camPos: Vec3,
         camLook: Vec3,
-        elapsedTime: Float
+        elapsedTime: Float,
+        isMirror: Boolean = false
     ) {
         val combat = physics.combat
         val isCombat = physics.isCombatMode
@@ -158,201 +162,239 @@ class CombatEffects3D(playerPaintHex: Long) {
 
         computeCameraBasis(camPos, camLook)
 
-        // 1. Solid tumbling crash debris shards (standard PBR lighting)
-        setVfxMode(shader, 0f)
+        // 1. Solid tumbling crash debris shards (standard PBR lighting on SCENE shader)
+        var hasDebris = false
         for (d in combat.debris) {
-            if (!d.active) continue
-            val buf = debrisBuffers.getOrNull(d.colorKind) ?: continue
-            val lifeFrac = (d.life / d.maxLife).coerceIn(0.2f, 1f)
-            val s = d.scale * (0.4f + 0.6f * lifeFrac)
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, d.x, d.y, d.z)
-            Matrix.rotateM(modelMatrix, 0, d.rx, 1f, 0f, 0f)
-            Matrix.rotateM(modelMatrix, 0, d.ry, 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, d.rz, 0f, 0f, 1f)
-            Matrix.scaleM(modelMatrix, 0, s, s, s)
-            upload(shader, vpMatrix)
-            buf.draw(shader)
+            if (d.active) {
+                hasDebris = true
+                break
+            }
+        }
+        if (hasDebris && !isMirror) {
+            GLES20.glUseProgram(sceneShader.programId)
+            for (d in combat.debris) {
+                if (!d.active) continue
+                val buf = debrisBuffers.getOrNull(d.colorKind) ?: continue
+                if (!isVisibleRange(d.x, d.z, camPos, 180f, 12f)) continue
+                val lifeFrac = (d.life / d.maxLife).coerceIn(0.2f, 1f)
+                val s = d.scale * (0.4f + 0.6f * lifeFrac)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, d.x, d.y, d.z)
+                Matrix.rotateM(modelMatrix, 0, d.rx, 1f, 0f, 0f)
+                Matrix.rotateM(modelMatrix, 0, d.ry, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, d.rz, 0f, 0f, 1f)
+                Matrix.scaleM(modelMatrix, 0, s, s, s)
+                upload(sceneShader, vpMatrix)
+                buf.draw(sceneShader)
+            }
         }
 
         // Disable depth writes for ALL translucent & volumetric VFX layers
+        GLES20.glUseProgram(vfxShader.programId)
+        GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glDepthMask(false)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        val maxPickupDist = if (isMirror) 120f else 280f
+        val maxHazardDist = if (isMirror) 110f else 240f
 
         // 2. Alpha-blended ground & core pass (Oil slicks, dark mine core, dark bolt core, dark crash smoke)
         if (isCombat) {
             // 2a. Organic iridescent oil slick puddles melting smoothly into tarmac
-            setVfxMode(shader, 8f)
+            setVfxMode(vfxShader, 8f)
             for (h in combat.hazards) {
                 if (!h.active || h.kind != HazardKind.OIL_SLICK) continue
-                if (!isWithinRange(h.position, camPos, 240f)) continue
+                if (!isVisibleRange(h.position.x, h.position.z, camPos, maxHazardDist, 6f)) continue
                 val dryFrac = (h.lifeTimer / h.maxLife).coerceIn(0f, 1f)
                 val sc = 3.75f * (0.56f + 0.56f * sqrt(dryFrac))
-                setVfxParams(shader, 1f - dryFrac, (h.id * 0.37f) % 10f, 0.98f * dryFrac.coerceIn(0.42f, 1f), 0f)
+                setVfxParams(vfxShader, 1f - dryFrac, (h.id * 0.37f) % 10f, 0.98f * dryFrac.coerceIn(0.42f, 1f), 0f)
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.082f, h.position.z)
                 Matrix.rotateM(modelMatrix, 0, (h.id * 53f) % 360f, 0f, 1f, 0f)
                 Matrix.scaleM(modelMatrix, 0, sc, 1f, sc * 1.24f)
-                upload(shader, vpMatrix)
-                gndQuad.draw(shader)
+                upload(vfxShader, vpMatrix)
+                gndQuad.draw(vfxShader)
             }
 
-            // 2b. Dark volatile smoky core of Blur Solar Mines (image_d3678894.png)
-            setVfxMode(shader, 2f)
+            // 2b. Dark volatile smoky core of Blur Solar Mines
+            setVfxMode(vfxShader, 2f)
             for (h in combat.hazards) {
                 if (!h.active || h.kind != HazardKind.MINE) continue
-                if (!isWithinRange(h.position, camPos, 260f)) continue
+                if (!isVisibleRange(h.position.x, h.position.z, camPos, maxHazardDist, 4f)) continue
                 val pulse = 0.94f + 0.12f * sin(elapsedTime * 15f + h.id)
-                setVfxParams(shader, 0f, (h.id * 0.61f) % 10f, 1.0f, 0f)
-                drawBillboard(shader, vpMatrix, bbQuad, h.position.x, h.position.y + 0.25f, h.position.z, 1.65f * pulse, 1.65f * pulse)
+                setVfxParams(vfxShader, 0f, (h.id * 0.61f) % 10f, 1.0f, 0f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, h.position.x, h.position.y + 0.25f, h.position.z, 1.65f * pulse, 1.65f * pulse)
             }
 
-            // 2c. Dense dark radioactive singularity core of Blur Energy Bolts (Descarga)
-            setVfxMode(shader, 3f)
+            // 2c. Dense dark radioactive singularity core of Blur Energy Bolts
+            setVfxMode(vfxShader, 3f)
             for (pr in combat.projectiles) {
                 if (!pr.active || pr.kind != ProjectileKind.ENERGY_BOLT) continue
+                if (!isVisibleRange(pr.position.x, pr.position.z, camPos, maxHazardDist, 5f)) continue
                 val spdBoost = (pr.speedMs / 155.56f).coerceIn(0.55f, 1.25f)
                 val pulse = 0.92f + 0.16f * sin(elapsedTime * 28f + pr.id)
-                setVfxParams(shader, 0f, (pr.id * 0.73f) % 10f, 1.0f, 0f)
-                drawBillboard(shader, vpMatrix, bbQuad, pr.position.x, pr.position.y, pr.position.z, 2.25f * pulse * spdBoost, 2.25f * pulse * spdBoost)
+                setVfxParams(vfxShader, 0f, (pr.id * 0.73f) % 10f, 1.0f, 0f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, pr.position.x, pr.position.y, pr.position.z, 2.25f * pulse * spdBoost, 2.25f * pulse * spdBoost)
             }
         }
 
-        // 2d. Dark rising crash smoke clouds (multi-octave FBM, sunlit rim)
-        setVfxMode(shader, 1f)
-        for (s in combat.smokePuffs) {
-            if (!s.active || s.isFire) continue
-            val t = (s.life / s.maxLife).coerceIn(0f, 1f)
-            val age = 1f - t
-            val sc = s.radius * (1.25f + age * 1.95f)
-            setVfxParams(shader, age, (s.radius * 7.3f) % 10f, t * 0.92f, 0f)
-            setVfxColors(shader, 0.42f, 0.40f, 0.39f, 0.78f, 0.12f, 0.13f, 0.16f, 0.85f)
-            drawBillboard(shader, vpMatrix, bbQuad, s.x, s.y, s.z, sc, sc)
+        // 2d. Dark rising crash smoke clouds (skip in mirror for peak FPS)
+        if (!isMirror) {
+            setVfxMode(vfxShader, 1f)
+            for (s in combat.smokePuffs) {
+                if (!s.active || s.isFire) continue
+                if (!isVisibleRange(s.x, s.z, camPos, 200f, 6f)) continue
+                val t = (s.life / s.maxLife).coerceIn(0f, 1f)
+                val age = 1f - t
+                val sc = s.radius * (1.25f + age * 1.95f)
+                setVfxParams(vfxShader, age, (s.radius * 7.3f) % 10f, t * 0.92f, 0f)
+                setVfxColors(vfxShader, 0.42f, 0.40f, 0.39f, 0.78f, 0.12f, 0.13f, 0.16f, 0.85f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, s.x, s.y, s.z, sc, sc)
+            }
         }
 
-        // 3. Additive luminous volumetric VFX pass (glows, plasmas, shockwaves, pickups, tracers, explosions)
+        // 3. Additive luminous volumetric VFX pass
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
         if (isCombat) {
-            // 3a. Soft Gaussian neon light reflection pools on tarmac beneath pickups, mines, bolts & repair
-            setVfxMode(shader, 8f)
-            if (combat.pickupsVisible) {
-                for (p in combat.pickups) {
-                    if (p.respawnTimer > 0f) continue
-                    if (!isWithinRange(p.position, camPos, 300f)) continue
-                    val col = Color4.fromHex(p.type.colorHex)
-                    setVfxParams(shader, 0f, (p.id * 0.43f) % 10f, 0.85f, 1f)
-                    setVfxColors(shader, col.r, col.g, col.b, 0.95f, 0f, 0f, 0f, 0f)
-                    Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.99f, p.position.z)
-                    Matrix.scaleM(modelMatrix, 0, 3.1f, 1f, 3.1f)
-                    upload(shader, vpMatrix)
-                    gndQuad.draw(shader)
+            // 3a. Soft Gaussian neon light reflection pools on tarmac (main pass only)
+            if (!isMirror) {
+                setVfxMode(vfxShader, 8f)
+                if (combat.pickupsVisible) {
+                    for (p in combat.pickups) {
+                        if (p.respawnTimer > 0f) continue
+                        if (!isVisibleRange(p.position.x, p.position.z, camPos, 180f, 5f)) continue
+                        val col = cachedPickupColors[p.type] ?: continue
+                        setVfxParams(vfxShader, 0f, (p.id * 0.43f) % 10f, 0.85f, 1f)
+                        setVfxColors(vfxShader, col.r, col.g, col.b, 0.95f, 0f, 0f, 0f, 0f)
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.99f, p.position.z)
+                        Matrix.scaleM(modelMatrix, 0, 3.1f, 1f, 3.1f)
+                        upload(vfxShader, vpMatrix)
+                        gndQuad.draw(vfxShader)
+                    }
                 }
-            }
-            for (h in combat.hazards) {
-                if (!h.active || h.kind != HazardKind.MINE) continue
-                if (!isWithinRange(h.position, camPos, 260f)) continue
-                val pulse = 0.92f + 0.18f * sin(elapsedTime * 16f + h.id)
-                setVfxParams(shader, 0f, (h.id * 0.29f) % 10f, 0.92f * pulse, 1f)
-                setVfxColors(shader, 1.0f, 0.40f, 0.06f, 0.90f, 0f, 0f, 0f, 0f)
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.055f, h.position.z)
-                val sc = 3.1f * pulse
-                Matrix.scaleM(modelMatrix, 0, sc, 1f, sc)
-                upload(shader, vpMatrix)
-                gndQuad.draw(shader)
-            }
-            for (pr in combat.projectiles) {
-                if (!pr.active || pr.kind != ProjectileKind.ENERGY_BOLT) continue
-                if (!isWithinRange(pr.position, camPos, 280f)) continue
-                setVfxParams(shader, 0f, (pr.id * 0.51f) % 10f, 0.95f, 1f)
-                setVfxColors(shader, 1.0f, 0.20f, 0.45f, 0.85f, 0f, 0f, 0f, 0f)
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, pr.position.x, pr.position.y - 1.12f, pr.position.z)
-                Matrix.scaleM(modelMatrix, 0, 3.6f, 1f, 3.6f)
-                upload(shader, vpMatrix)
-                gndQuad.draw(shader)
-            }
-            if (physics.repairAuraTimer > 0f && !physics.isCrashing) {
-                val p = physics.renderPosition
-                val fade = sin(((physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)) * PI.toFloat())
-                setVfxParams(shader, 0f, 1.3f, 0.72f * fade, 1f)
-                setVfxColors(shader, 0.25f, 0.95f, 0.85f, 0.75f, 0f, 0f, 0f, 0f)
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, p.x, physics.renderGroundY + 0.06f, p.z)
-                Matrix.scaleM(modelMatrix, 0, 3.2f, 1f, 4.4f)
-                upload(shader, vpMatrix)
-                gndQuad.draw(shader)
+                for (h in combat.hazards) {
+                    if (!h.active || h.kind != HazardKind.MINE) continue
+                    if (!isVisibleRange(h.position.x, h.position.z, camPos, 180f, 5f)) continue
+                    val pulse = 0.92f + 0.18f * sin(elapsedTime * 16f + h.id)
+                    setVfxParams(vfxShader, 0f, (h.id * 0.29f) % 10f, 0.92f * pulse, 1f)
+                    setVfxColors(vfxShader, 1.0f, 0.40f, 0.06f, 0.90f, 0f, 0f, 0f, 0f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, h.position.x, h.groundY + 0.055f, h.position.z)
+                    val sc = 3.1f * pulse
+                    Matrix.scaleM(modelMatrix, 0, sc, 1f, sc)
+                    upload(vfxShader, vpMatrix)
+                    gndQuad.draw(vfxShader)
+                }
+                for (pr in combat.projectiles) {
+                    if (!pr.active || pr.kind != ProjectileKind.ENERGY_BOLT) continue
+                    if (!isVisibleRange(pr.position.x, pr.position.z, camPos, 200f, 5f)) continue
+                    setVfxParams(vfxShader, 0f, (pr.id * 0.51f) % 10f, 0.95f, 1f)
+                    setVfxColors(vfxShader, 1.0f, 0.20f, 0.45f, 0.85f, 0f, 0f, 0f, 0f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, pr.position.x, pr.position.y - 1.12f, pr.position.z)
+                    Matrix.scaleM(modelMatrix, 0, 3.6f, 1f, 3.6f)
+                    upload(vfxShader, vpMatrix)
+                    gndQuad.draw(vfxShader)
+                }
+                if (physics.repairAuraTimer > 0f && !physics.isCrashing) {
+                    val p = physics.renderPosition
+                    val fade = sin(((physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)) * PI.toFloat())
+                    setVfxParams(vfxShader, 0f, 1.3f, 0.72f * fade, 1f)
+                    setVfxColors(vfxShader, 0.25f, 0.95f, 0.85f, 0.75f, 0f, 0f, 0f, 0f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.x, physics.renderGroundY + 0.06f, p.z)
+                    Matrix.scaleM(modelMatrix, 0, 3.2f, 1f, 4.4f)
+                    upload(vfxShader, vpMatrix)
+                    gndQuad.draw(vfxShader)
+                }
             }
 
             // 3b. Exact pixel-faithful neon Power-Up icons straight from the reference sheet (appear at 16s)
             if (combat.pickupsVisible) {
-                if (shader.uVfxTex >= 0) {
+                if (vfxShader.uVfxTex >= 0) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                    GLES20.glUniform1i(shader.uVfxTex, 0)
+                    GLES20.glUniform1i(vfxShader.uVfxTex, 0)
                 }
+                var usedVfxAfterFallback = false
                 for (p in combat.pickups) {
                     if (p.respawnTimer > 0f) continue
-                    if (!isWithinRange(p.position, camPos, 320f)) continue
-                    val col = Color4.fromHex(p.type.colorHex)
+                    val dx = p.position.x - camPos.x
+                    val dz = p.position.z - camPos.z
+                    val distSq = dx * dx + dz * dz
+                    if (distSq > maxPickupDist * maxPickupDist) continue
+                    if (dx * fwdX + dz * fwdZ < -4f) continue
+                    val col = cachedPickupColors[p.type] ?: continue
                     val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.14f
                     val py = p.position.y + 0.34f + bob
                     val pulse = 0.94f + 0.08f * sin(elapsedTime * 5.2f + p.id * 0.67f)
                     val texId = pickupTextures[p.type]
 
                     if (texId != null && texId != 0) {
-                        // Subtle outer radial neon halo behind the exact neon icon billboard
+                        if (usedVfxAfterFallback) {
+                            GLES20.glUseProgram(vfxShader.programId)
+                            usedVfxAfterFallback = false
+                        }
                         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-                        setVfxMode(shader, 11f)
-                        setVfxParams(shader, 0f, 0f, 0.52f * pulse, 0f)
-                        setVfxColors(shader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
-                        drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
-                        // Sharp foreground neon icon pass
-                        setVfxParams(shader, 0f, 0f, 1.24f * pulse, 0f)
-                        drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.32f, 1.32f)
+                        setVfxMode(vfxShader, 11f)
+                        setVfxColors(vfxShader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
+                        // Outer soft halo only when close on main view (saves 50% billboard fill rate!)
+                        if (!isMirror && distSq <= 60f * 60f) {
+                            setVfxParams(vfxShader, 0f, 0f, 0.52f * pulse, 0f)
+                            drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
+                        }
+                        setVfxParams(vfxShader, 0f, 0f, 1.24f * pulse, 0f)
+                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.32f, 1.32f)
                     } else {
-                        setVfxMode(shader, 9f)
-                        setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.42f, 0f)
-                        setVfxColors(shader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
-                        drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f, 1.56f)
+                        if (usedVfxAfterFallback) {
+                            GLES20.glUseProgram(vfxShader.programId)
+                            usedVfxAfterFallback = false
+                        }
+                        setVfxMode(vfxShader, 9f)
+                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 1.42f, 0f)
+                        setVfxColors(vfxShader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
+                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f, 1.56f)
 
                         val glyph = pickupGlyphBuffers[p.type]
                         if (glyph != null) {
-                            setVfxMode(shader, 0f)
+                            GLES20.glUseProgram(sceneShader.programId)
+                            usedVfxAfterFallback = true
                             val faceYawDeg = Math.toDegrees(
                                 atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
                             ).toFloat()
                             Matrix.setIdentityM(modelMatrix, 0)
                             Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
                             Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
-                            upload(shader, vpMatrix)
-                            glyph.draw(shader)
+                            upload(sceneShader, vpMatrix)
+                            glyph.draw(sceneShader)
                         }
                     }
+                }
+                if (usedVfxAfterFallback) {
+                    GLES20.glUseProgram(vfxShader.programId)
                 }
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
             }
 
             // 3c. Blur Solar Mines — incandescent turbulent orange-white plasma corona + flares + embers!
-            setVfxMode(shader, 2f)
+            setVfxMode(vfxShader, 2f)
             for (h in combat.hazards) {
                 if (!h.active || h.kind != HazardKind.MINE) continue
-                if (!isWithinRange(h.position, camPos, 280f)) continue
+                if (!isVisibleRange(h.position.x, h.position.z, camPos, maxHazardDist, 4f)) continue
                 val pulse = 0.94f + 0.18f * sin(elapsedTime * 16f + h.id * 1.7f)
-                setVfxParams(shader, 0f, (h.id * 0.61f) % 10f, 1.25f, 1f)
-                drawBillboard(shader, vpMatrix, bbQuad, h.position.x, h.position.y + 0.25f, h.position.z, 2.05f * pulse, 2.05f * pulse)
+                setVfxParams(vfxShader, 0f, (h.id * 0.61f) % 10f, 1.25f, 1f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, h.position.x, h.position.y + 0.25f, h.position.z, 2.05f * pulse, 2.05f * pulse)
 
-                // Forward-shot glowing ember wake behind moving mines
-                if (h.isForwardShot) {
+                if (h.isForwardShot && !isMirror) {
                     val spd = sqrt(h.velX * h.velX + h.velZ * h.velZ).coerceAtLeast(1f)
                     val fx = h.velX / spd
                     val fz = h.velZ / spd
                     for (tIdx in 1..2) {
                         val trailDist = tIdx * 1.35f
-                        setVfxParams(shader, 0.3f * tIdx, (h.id * 0.61f + tIdx * 1.9f) % 10f, 0.62f / tIdx, 1f)
+                        setVfxParams(vfxShader, 0.3f * tIdx, (h.id * 0.61f + tIdx * 1.9f) % 10f, 0.62f / tIdx, 1f)
                         drawBillboard(
-                            shader,
+                            vfxShader,
                             vpMatrix,
                             bbQuad,
                             h.position.x - fx * trailDist,
@@ -366,123 +408,134 @@ class CombatEffects3D(playerPaintHex: Long) {
             }
 
             // 3d. Blur Energy Bolts (Descarga) — blazing radioactive plasma + whipping arcs + Mach sonic shockwaves!
-            setVfxMode(shader, 3f)
+            setVfxMode(vfxShader, 3f)
             for (pr in combat.projectiles) {
                 if (!pr.active || pr.kind != ProjectileKind.ENERGY_BOLT) continue
+                if (!isVisibleRange(pr.position.x, pr.position.z, camPos, maxHazardDist, 6f)) continue
                 val spdFrac = ((pr.speedMs - 27f) / 128f).coerceIn(0f, 1f)
                 val pulse = 0.94f + 0.18f * sin(elapsedTime * 32f + pr.id)
                 val scale = (2.65f + spdFrac * 0.55f) * pulse
-                // Blazing radioactive orange-magenta plasma mantle + arcs
-                setVfxParams(shader, spdFrac, (pr.id * 0.73f) % 10f, 1.28f + spdFrac * 0.28f, 1f)
-                setVfxColors(shader, 1.0f, 0.16f, 0.42f, 1.0f, 1.0f, 0.66f, 0.18f, 1.0f)
-                drawBillboard(shader, vpMatrix, bbQuad, pr.position.x, pr.position.y, pr.position.z, scale, scale)
+                setVfxParams(vfxShader, spdFrac, (pr.id * 0.73f) % 10f, 1.28f + spdFrac * 0.28f, 1f)
+                setVfxColors(vfxShader, 1.0f, 0.16f, 0.42f, 1.0f, 1.0f, 0.66f, 0.18f, 1.0f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, pr.position.x, pr.position.y, pr.position.z, scale, scale)
 
-                // Three staggered supersonic Mach shockwave ripples breaking the sound barrier behind the mass
-                val spd = sqrt(pr.velX * pr.velX + pr.velZ * pr.velZ).coerceAtLeast(1f)
-                val dirX = pr.velX / spd
-                val dirZ = pr.velZ / spd
-                val dirYawDeg = Math.toDegrees(atan2(dirX.toDouble(), dirZ.toDouble())).toFloat()
-                for (mIdx in 0..2) {
-                    val phase = ((elapsedTime * 4.5f + mIdx * 0.33f) % 1.0f)
-                    val trail = 0.45f + phase * (3.2f + spdFrac * 2.2f)
-                    val machRad = 1.25f + phase * (1.85f + spdFrac * 0.9f)
-                    setVfxParams(shader, phase, (pr.id * 0.41f + mIdx * 2.1f) % 10f, (1.15f + spdFrac * 0.4f) * (1f - phase * 0.35f), 2f)
-                    setVfxColors(shader, 1.0f, 0.26f, 0.56f, 0.95f, 1.0f, 0.95f, 0.80f, 1.0f)
-                    Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, pr.position.x - dirX * trail, pr.position.y, pr.position.z - dirZ * trail)
-                    Matrix.rotateM(modelMatrix, 0, dirYawDeg, 0f, 1f, 0f)
-                    Matrix.scaleM(modelMatrix, 0, machRad, machRad, 1f)
-                    upload(shader, vpMatrix)
-                    bbQuad.draw(shader)
+                if (!isMirror) {
+                    val spd = sqrt(pr.velX * pr.velX + pr.velZ * pr.velZ).coerceAtLeast(1f)
+                    val dirX = pr.velX / spd
+                    val dirZ = pr.velZ / spd
+                    val dirYawDeg = Math.toDegrees(atan2(dirX.toDouble(), dirZ.toDouble())).toFloat()
+                    for (mIdx in 0..2) {
+                        val phase = ((elapsedTime * 4.5f + mIdx * 0.33f) % 1.0f)
+                        val trail = 0.45f + phase * (3.2f + spdFrac * 2.2f)
+                        val machRad = 1.25f + phase * (1.85f + spdFrac * 0.9f)
+                        setVfxParams(vfxShader, phase, (pr.id * 0.41f + mIdx * 2.1f) % 10f, (1.15f + spdFrac * 0.4f) * (1f - phase * 0.35f), 2f)
+                        setVfxColors(vfxShader, 1.0f, 0.26f, 0.56f, 0.95f, 1.0f, 0.95f, 0.80f, 1.0f)
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, pr.position.x - dirX * trail, pr.position.y, pr.position.z - dirZ * trail)
+                        Matrix.rotateM(modelMatrix, 0, dirYawDeg, 0f, 1f, 0f)
+                        Matrix.scaleM(modelMatrix, 0, machRad, machRad, 1f)
+                        upload(vfxShader, vpMatrix)
+                        bbQuad.draw(vfxShader)
+                    }
                 }
             }
 
-            // 3e. Machine Gun feathered plasma tracer streaks (zero boxy rods!)
-            setVfxMode(shader, 7f)
+            // 3e. Machine Gun feathered plasma tracer streaks
+            setVfxMode(vfxShader, 7f)
             for (pr in combat.projectiles) {
                 if (!pr.active || pr.kind != ProjectileKind.BULLET) continue
-                setVfxParams(shader, 0f, (pr.id * 0.31f) % 10f, 1.35f, 0f)
-                setVfxColors(shader, 1.0f, 0.78f, 0.16f, 1.0f, 1.0f, 0.96f, 0.80f, 1.0f)
-                drawOrientedStreak(shader, vpMatrix, bbQuad, pr.position, pr.velX, pr.velY, pr.velZ, width = 0.28f, halfLen = 2.4f)
+                if (!isVisibleRange(pr.position.x, pr.position.z, camPos, maxHazardDist, 4f)) continue
+                setVfxParams(vfxShader, 0f, (pr.id * 0.31f) % 10f, 1.35f, 0f)
+                setVfxColors(vfxShader, 1.0f, 0.78f, 0.16f, 1.0f, 1.0f, 0.96f, 0.80f, 1.0f)
+                drawOrientedStreak(vfxShader, vpMatrix, bbQuad, pr.position, pr.velX, pr.velY, pr.velZ, width = 0.28f, halfLen = 2.4f)
             }
 
             // 3f. Compact fast Blur Shellshock electromagnetic wave around the car
-            setVfxMode(shader, 4f)
+            setVfxMode(vfxShader, 4f)
             for (sw in combat.shockwaves) {
                 if (!sw.active) continue
+                if (!isVisibleRange(sw.center.x, sw.center.z, camPos, maxHazardDist, sw.radius)) continue
                 val age = (1f - (sw.lifeTimer / sw.maxLife)).coerceIn(0f, 1f)
                 val rad = sw.radius * 1.18f
-                setVfxParams(shader, age, (sw.id * 0.53f) % 10f, 1.30f, 0f)
-                setVfxColors(shader, 0.66f, 0.25f, 1.0f, 1.0f, 0.96f, 0.62f, 1.0f, 1.0f)
-                // Flat road-plane shock ring bursting outward around car
+                setVfxParams(vfxShader, age, (sw.id * 0.53f) % 10f, 1.30f, 0f)
+                setVfxColors(vfxShader, 0.66f, 0.25f, 1.0f, 1.0f, 0.96f, 0.62f, 1.0f, 1.0f)
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, sw.center.x, sw.center.y - 0.15f, sw.center.z)
                 Matrix.rotateM(modelMatrix, 0, elapsedTime * 110f, 0f, 1f, 0f)
                 Matrix.scaleM(modelMatrix, 0, rad, 1f, rad)
-                upload(shader, vpMatrix)
-                gndQuad.draw(shader)
-                // Camera-facing vertical plasma ripple for unmistakable 3D presence
-                drawBillboard(shader, vpMatrix, bbQuad, sw.center.x, sw.center.y, sw.center.z, rad * 0.86f, rad * 0.58f)
+                upload(vfxShader, vpMatrix)
+                gndQuad.draw(vfxShader)
+                if (!isMirror) {
+                    drawBillboard(vfxShader, vpMatrix, bbQuad, sw.center.x, sw.center.y, sw.center.z, rad * 0.86f, rad * 0.58f)
+                }
             }
 
             // 3g. Refreshing translucent mint-cyan Blur Repair wisps & sparkling motes
-            if (physics.repairAuraTimer > 0f && !physics.isCrashing) {
+            if (!isMirror && physics.repairAuraTimer > 0f && !physics.isCrashing) {
                 val p = physics.renderPosition
                 val age = 1f - (physics.repairAuraTimer / 1.6f).coerceIn(0f, 1f)
-                setVfxMode(shader, 5f)
-                setVfxColors(shader, 0.18f, 0.92f, 0.78f, 0.90f, 0.56f, 0.96f, 1.0f, 0.95f)
+                setVfxMode(vfxShader, 5f)
+                setVfxColors(vfxShader, 0.18f, 0.92f, 0.78f, 0.90f, 0.56f, 0.96f, 1.0f, 0.95f)
                 for (w in 0..2) {
                     val ang = elapsedTime * 2.1f + w * 2.094f
                     val ox = cos(ang) * 1.15f
                     val oz = sin(ang) * 1.55f
-                    setVfxParams(shader, age, w * 2.7f, 0.92f, 0f)
-                    drawBillboard(shader, vpMatrix, bbQuad, p.x + ox, p.y + 0.85f + age * 0.55f, p.z + oz, 1.55f, 1.85f)
+                    setVfxParams(vfxShader, age, w * 2.7f, 0.92f, 0f)
+                    drawBillboard(vfxShader, vpMatrix, bbQuad, p.x + ox, p.y + 0.85f + age * 0.55f, p.z + oz, 1.55f, 1.85f)
                 }
             }
 
             // 3h. Soft glowing diamond lock-on reticle above locked rival
-            val lockIdx = combat.events.lockedRivalIndex
-            if (lockIdx in physics.rivals.indices && !physics.isCrashing) {
-                val r = physics.rivals[lockIdx]
-                setVfxMode(shader, 10f)
-                setVfxParams(shader, 0f, 0.5f, 1.18f, 0f)
-                setVfxColors(shader, 1.0f, 0.84f, 0.12f, 0.95f, 1f, 1f, 1f, 1f)
-                drawBillboard(shader, vpMatrix, bbQuad, r.position.x, r.position.y + 2.45f, r.position.z, 1.35f, 1.35f)
+            if (!isMirror) {
+                val lockIdx = combat.events.lockedRivalIndex
+                if (lockIdx in physics.rivals.indices && !physics.isCrashing) {
+                    val r = physics.rivals[lockIdx]
+                    if (isVisibleRange(r.position.x, r.position.z, camPos, 200f, 4f)) {
+                        setVfxMode(vfxShader, 10f)
+                        setVfxParams(vfxShader, 0f, 0.5f, 1.18f, 0f)
+                        setVfxColors(vfxShader, 1.0f, 0.84f, 0.12f, 0.95f, 1f, 1f, 1f, 1f)
+                        drawBillboard(vfxShader, vpMatrix, bbQuad, r.position.x, r.position.y + 2.45f, r.position.z, 1.35f, 1.35f)
+                    }
+                }
             }
         }
 
-        // 3i. Turbulent volumetric explosions (Fireball, Energy Blast, Purple Disarm, Repair, Impact Flash)
-        setVfxMode(shader, 6f)
+        // 3i. Turbulent volumetric explosions
+        setVfxMode(vfxShader, 6f)
         for (e in combat.explosions) {
             if (!e.active) continue
+            if (!isVisibleRange(e.position.x, e.position.z, camPos, maxHazardDist, e.radius + 4f)) continue
             val age = (1f - (e.life / e.maxLife)).coerceIn(0f, 1f)
-            setVfxParams(shader, age, (e.maxRadius * 1.9f) % 10f, 1.25f, 0f)
+            setVfxParams(vfxShader, age, (e.maxRadius * 1.9f) % 10f, 1.25f, 0f)
             when (e.kind) {
-                ExplosionKind.FIREBALL -> setVfxColors(shader, 1.0f, 0.42f, 0.06f, 0.98f, 0.18f, 0.06f, 0.04f, 0.9f)
-                ExplosionKind.CYAN_ENERGY -> setVfxColors(shader, 1.0f, 0.24f, 0.52f, 0.95f, 0.18f, 0.84f, 1.0f, 0.9f)
-                ExplosionKind.PURPLE_DISARM -> setVfxColors(shader, 0.82f, 0.42f, 1.0f, 0.92f, 0.28f, 0.05f, 0.52f, 0.9f)
-                ExplosionKind.REPAIR_GREEN -> setVfxColors(shader, 0.36f, 0.95f, 0.86f, 0.82f, 0.08f, 0.52f, 0.65f, 0.8f)
-                ExplosionKind.IMPACT_FLASH -> setVfxColors(shader, 1.0f, 0.86f, 0.35f, 0.95f, 1.0f, 0.45f, 0.08f, 0.8f)
+                ExplosionKind.FIREBALL -> setVfxColors(vfxShader, 1.0f, 0.42f, 0.06f, 0.98f, 0.18f, 0.06f, 0.04f, 0.9f)
+                ExplosionKind.CYAN_ENERGY -> setVfxColors(vfxShader, 1.0f, 0.24f, 0.52f, 0.95f, 0.18f, 0.84f, 1.0f, 0.9f)
+                ExplosionKind.PURPLE_DISARM -> setVfxColors(vfxShader, 0.82f, 0.42f, 1.0f, 0.92f, 0.28f, 0.05f, 0.52f, 0.9f)
+                ExplosionKind.REPAIR_GREEN -> setVfxColors(vfxShader, 0.36f, 0.95f, 0.86f, 0.82f, 0.08f, 0.52f, 0.65f, 0.8f)
+                ExplosionKind.IMPACT_FLASH -> setVfxColors(vfxShader, 1.0f, 0.86f, 0.35f, 0.95f, 1.0f, 0.45f, 0.08f, 0.8f)
             }
             val sc = e.radius * 1.32f
-            drawBillboard(shader, vpMatrix, bbQuad, e.position.x, e.position.y, e.position.z, sc, sc)
+            drawBillboard(vfxShader, vpMatrix, bbQuad, e.position.x, e.position.y, e.position.z, sc, sc)
         }
 
         // 3j. Billowing fire puffs from explosions / crashes
-        for (s in combat.smokePuffs) {
-            if (!s.active || !s.isFire) continue
-            val t = (s.life / s.maxLife).coerceIn(0f, 1f)
-            val age = 1f - t
-            val sc = s.radius * (1.2f + age * 1.45f)
-            setVfxParams(shader, age, (s.radius * 9.7f) % 10f, t * 1.15f, 0f)
-            setVfxColors(shader, 1.0f, 0.46f, 0.06f, 0.95f, 0.32f, 0.04f, 0.01f, 0.8f)
-            drawBillboard(shader, vpMatrix, bbQuad, s.x, s.y, s.z, sc, sc)
+        if (!isMirror) {
+            for (s in combat.smokePuffs) {
+                if (!s.active || !s.isFire) continue
+                if (!isVisibleRange(s.x, s.z, camPos, 200f, 5f)) continue
+                val t = (s.life / s.maxLife).coerceIn(0f, 1f)
+                val age = 1f - t
+                val sc = s.radius * (1.2f + age * 1.45f)
+                setVfxParams(vfxShader, age, (s.radius * 9.7f) % 10f, t * 1.15f, 0f)
+                setVfxColors(vfxShader, 1.0f, 0.46f, 0.06f, 0.95f, 0.32f, 0.04f, 0.01f, 0.8f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, s.x, s.y, s.z, sc, sc)
+            }
         }
 
-        // Reset VFX shader state cleanly for subsequent passes
-        setVfxMode(shader, 0f)
+        // Reset blend & restore SCENE shader cleanly for subsequent passes
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(true)
+        GLES20.glUseProgram(sceneShader.programId)
     }
 
     private fun computeCameraBasis(camPos: Vec3, camLook: Vec3) {
@@ -579,20 +632,23 @@ class CombatEffects3D(playerPaintHex: Long) {
         if (shader.uVfxColor2 >= 0) GLES20.glUniform4f(shader.uVfxColor2, r2, g2, b2, a2)
     }
 
-    private fun isWithinRange(pos: Vec3, camPos: Vec3, maxDist: Float): Boolean {
-        val dx = pos.x - camPos.x
-        val dz = pos.z - camPos.z
-        return dx * dx + dz * dz <= maxDist * maxDist
+    private fun isVisibleRange(x: Float, z: Float, camPos: Vec3, maxDist: Float, padBehind: Float): Boolean {
+        val dx = x - camPos.x
+        val dz = z - camPos.z
+        if (dx * dx + dz * dz > maxDist * maxDist) return false
+        return (dx * fwdX + dz * fwdZ) >= -padBehind
     }
 
     private fun upload(shader: ShaderProgram, vpMatrix: FloatArray) {
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES20.glUniformMatrix4fv(shader.uMvpMatrix, 1, false, mvpMatrix, 0)
         GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0)
-        normalMatrix[0] = modelMatrix[0]; normalMatrix[1] = modelMatrix[1]; normalMatrix[2] = modelMatrix[2]
-        normalMatrix[3] = modelMatrix[4]; normalMatrix[4] = modelMatrix[5]; normalMatrix[5] = modelMatrix[6]
-        normalMatrix[6] = modelMatrix[8]; normalMatrix[7] = modelMatrix[9]; normalMatrix[8] = modelMatrix[10]
-        GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        if (shader.uNormalMatrix >= 0) {
+            normalMatrix[0] = modelMatrix[0]; normalMatrix[1] = modelMatrix[1]; normalMatrix[2] = modelMatrix[2]
+            normalMatrix[3] = modelMatrix[4]; normalMatrix[4] = modelMatrix[5]; normalMatrix[5] = modelMatrix[6]
+            normalMatrix[6] = modelMatrix[8]; normalMatrix[7] = modelMatrix[9]; normalMatrix[8] = modelMatrix[10]
+            GLES20.glUniformMatrix3fv(shader.uNormalMatrix, 1, false, normalMatrix, 0)
+        }
     }
 
     // --- Minimal UV-mapped Quad & Debris Builders ---

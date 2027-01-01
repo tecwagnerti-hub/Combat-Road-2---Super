@@ -34,7 +34,7 @@ internal object TrackPropsBuilder {
     }
 
     /** Lightweight baked directional ground shadow disc (6 tris, unlit emissive=-1.0f, zero runtime cost!). */
-    private fun addGroundShadowDisc(mb: MeshBuilder, base: Vec3, radiusX: Float, radiusZ: Float) {
+    private fun addGroundShadowDisc(mbShadows: MeshBuilder, base: Vec3, radiusX: Float, radiusZ: Float) {
         val shadowCol = Color4(0.02f, 0.03f, 0.05f, 0.58f)
         val shadowMat = VertexMaterial(0f, 1.0f, emissive = -1.0f, clearCoat = 0f)
         // Offset along sun shadow direction (+X/-Z) so trees look unmistakably grounded by sunlight
@@ -49,8 +49,7 @@ internal object TrackPropsBuilder {
             val a1 = ((i + 1) * 2.0 * PI / segs).toFloat()
             val p0 = Vec3(cx + cos(a0) * radiusX, cy, cz + sin(a0) * radiusZ)
             val p1 = Vec3(cx + cos(a1) * radiusX, cy, cz + sin(a1) * radiusZ)
-            mb.addTri(center, p1, p0, shadowCol, shadowMat, customNormal = up)
-            mb.addTri(center, p0, p1, shadowCol, shadowMat, customNormal = up)
+            mbShadows.addTri(center, p1, p0, shadowCol, shadowMat, customNormal = up)
         }
     }
 
@@ -159,7 +158,7 @@ internal object TrackPropsBuilder {
         }
     }
 
-    /** Organic 12-triangle faceted foliage cluster with sunlit crown & shaded underside AO. */
+    /** Organic 10-triangle faceted foliage cluster with sunlit crown & shaded underside AO. */
     private fun addFoliagePuff(
         mb: MeshBuilder,
         center: Vec3,
@@ -170,7 +169,7 @@ internal object TrackPropsBuilder {
         mat: VertexMaterial,
         phaseAngle: Float
     ) {
-        val segs = 6
+        val segs = 5
         val topPos = Vec3(center.x, center.y + ry, center.z)
         val botPos = Vec3(center.x, center.y - ry * 0.86f, center.z)
         val topCol = tintColor(color, 1.13f, 1.12f, 1.06f)
@@ -204,7 +203,14 @@ internal object TrackPropsBuilder {
         }
     }
 
-    fun buildBiomeTree(mb: MeshBuilder, base: Vec3, biome: TrackBiome, scale: Float, seed: Int) {
+    fun buildBiomeTree(
+        mb: MeshBuilder,
+        base: Vec3,
+        biome: TrackBiome,
+        scale: Float,
+        seed: Int,
+        mbShadows: MeshBuilder = mb
+    ) {
         if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.SILVERSTONE_METRO) {
             // Urban tracks use buildings/skyscrapers instead of forest trees
             return
@@ -219,7 +225,7 @@ internal object TrackPropsBuilder {
         val sy = sin(rotY)
         val instScale = scale * (0.90f + ((seed * 7 and 0x7FFFFFFF) % 5) * 0.055f)
         val sr = (model.canopyRadius * instScale).coerceAtLeast(2.4f)
-        addGroundShadowDisc(mb, base, sr * 1.18f, sr * 0.96f)
+        addGroundShadowDisc(mbShadows, base, sr * 1.18f, sr * 0.96f)
 
         val barkCol = Color4.fromHex(model.barkHex)
         val isSakura = biome == TrackBiome.SUZUKA_JAPAN && (seed and 0x7FFFFFFF) % 5 == 0
@@ -240,7 +246,7 @@ internal object TrackPropsBuilder {
             val br = model.branches[bi]
             val p0 = xf(br.x0, br.y0, br.z0)
             val p1 = xf(br.x1, br.y1, br.z1)
-            val sides = if (bi == 0) 6 else 4
+            val sides = if (bi == 0) 5 else 4
             addTaperedBranch(mb, p0, br.r0 * instScale, p1, br.r1 * instScale, sides, barkCol, matte)
         }
 
