@@ -941,6 +941,94 @@ class RaceAiController(
         rival.isOnLoop = lookSample.isLoop
     }
 
+    data class SemiAssistTarget(
+        var steer: Float = 0f,
+        var brake: Float = 0f,
+        var cornerFactor: Float = 0f
+    )
+
+    /**
+     * Pure-Kotlin "Semi-Condutor" (50% driver assist) for Easy difficulty.
+     * Computes a pro Out -> Apex -> Out steering cue and lookahead corner braking
+     * while capping authority strictly around 50% so the player remains in control.
+     */
+    fun computeSemiDriverAssist(
+        sampleIdx: Int,
+        progress: Float,
+        posX: Float,
+        posZ: Float,
+        headingYawDeg: Float,
+        speedMs: Float,
+        aLatMax: Float,
+        out: SemiAssistTarget
+    ) {
+        if (count < 4 || sampleIdx !in 0 until count) {
+            out.steer = 0f
+            out.brake = 0f
+            out.cornerFactor = 0f
+            return
+        }
+        val curSample = track.samples[sampleIdx]
+        if (curSample.isLoop) {
+            out.steer = 0f
+            out.brake = 0f
+            out.cornerFactor = 0f
+            return
+        }
+
+        // Dynamic lookahead distance: opens corner entries smoothly like a real driver
+        val lookDistM = (22f + speedMs * 0.42f).coerceIn(22f, 52f)
+        val lookProg = (progress + lookDistM * invTrackLen) % 1f
+        track.sampleInto(lookProg, lookSample)
+        val lookIdx = (lookProg * count).toInt().coerceIn(0, count - 1)
+        val targetLane = idealLane[lookIdx] * 0.92f
+        val tx = lookSample.posX + lookSample.rightX * targetLane
+        val tz = lookSample.posZ + lookSample.rightZ * targetLane
+
+        val dx = tx - posX
+        val dz = tz - posZ
+        val desiredYaw = atan2(dx, dz) * RAD_TO_DEG
+        val yawErr = wrapAngleDeg(desiredYaw - headingYawDeg)
+        // Map heading error into gentle ~50% max steering authority
+        val rawSteer = (-yawErr / 28f).coerceIn(-0.55f, 0.55f)
+
+        // Look ahead along curvature profile for early, smooth corner braking
+        var brakeCmd = 0f
+        var peakCurv = abs(kappa[sampleIdx])
+        if (speedMs > 18f) {
+            var distAccum = 0f
+            var idx = sampleIdx
+            val aBrakeComfort = 11.2f
+            val maxHorizon = 165f
+            var steps = 0
+            var bestSafeSpeed = 999f
+            while (distAccum < maxHorizon && steps < 42) {
+                val s = track.samples[idx]
+                if (!s.isLoop) {
+                    val k = baseProfileCurv[idx]
+                    if (k > peakCurv && distAccum < 85f) peakCurv = k
+                    if (k > 0.0022f) {
+                        val cornerV = sqrt((aLatMax * 0.86f) / k).coerceAtLeast(16f)
+                        val reachableV = sqrt(cornerV * cornerV + 2f * aBrakeComfort * distAccum)
+                        if (reachableV < bestSafeSpeed) bestSafeSpeed = reachableV
+                    }
+                }
+                distAccum += segDist[idx]
+                idx = (idx + 1) % count
+                steps++
+            }
+            val overspeed = speedMs - (bestSafeSpeed + 3.0f)
+            if (overspeed > 0f) {
+                // Capped at 50% braking force — smooth and non-intrusive
+                brakeCmd = (overspeed / 18f).coerceIn(0f, 0.50f)
+            }
+        }
+
+        out.steer = rawSteer
+        out.brake = brakeCmd
+        out.cornerFactor = (peakCurv / 0.012f).coerceIn(0f, 1f)
+    }
+
     private fun wrapProgressDelta(delta: Float): Float {
         var d = delta % 1f
         if (d > 0.5f) d -= 1f

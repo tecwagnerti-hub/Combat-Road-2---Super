@@ -677,6 +677,57 @@ fun OptionsOverlay(
                                 }
                             }
                         }
+                        if (aiDifficulty == AiDifficulty.FACIL) {
+                            item {
+                                val shape = chamferShape(12f)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(shape)
+                                        .background(if (controlSettings.semiAutoAssist) SignalCyan.copy(alpha = 0.14f) else CarbonPanel)
+                                        .border(
+                                            width = if (controlSettings.semiAutoAssist) 1.5.dp else 1.dp,
+                                            color = if (controlSettings.semiAutoAssist) SignalCyan else SteelBorder,
+                                            shape = shape
+                                        )
+                                        .clickable {
+                                            onUpdateControlSettings(
+                                                controlSettings.copy(semiAutoAssist = !controlSettings.semiAutoAssist)
+                                            )
+                                        }
+                                        .testTag("options_semi_condutor_toggle")
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "SEMI-CONDUTOR (50%)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
+                                            color = if (controlSettings.semiAutoAssist) SignalCyan else TelemetryWhite
+                                        )
+                                        Text(
+                                            text = "Abre e fecha curvas e freia antes delas. O seu controle sempre tem prioridade.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TelemetrySubtle
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(chamferShape(8f))
+                                            .background(if (controlSettings.semiAutoAssist) SignalCyan else Color(0xFF1F2A36))
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (controlSettings.semiAutoAssist) "ON" else "OFF",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                                            color = if (controlSettings.semiAutoAssist) AsphaltObsidian else TelemetrySubtle
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     OptionsTab.CONTROLS -> {

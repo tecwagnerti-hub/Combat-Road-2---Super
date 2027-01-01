@@ -781,6 +781,8 @@ fun ShowroomScreen(
                 onFirePowerUp = { forward ->
                     gameHostView.firePowerUp(isForward = forward, explicitBack = !forward)
                 },
+                onDiscardPowerUp = { gameHostView.discardSelectedPowerUp() },
+                onAnalogSteerChanged = { value -> gameHostView.setHudAnalogSteer(value) },
                 onNitroHeldChanged = null,
                 onOpenOptions = {
                     optionsFocusedRow = 0

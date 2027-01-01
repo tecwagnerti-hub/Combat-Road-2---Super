@@ -172,7 +172,8 @@ object SettingsStore {
             vibrationEnabled = p.getBoolean("ctrl_vib_enabled", true),
             vibrationStrength = p.getFloat("ctrl_vib_strength", 0.80f).coerceIn(0.2f, 1f),
             autoThrottleDefault = p.getBoolean("ctrl_auto_throttle", true),
-            steerSensitivity = p.getFloat("ctrl_steer_sens", 1.0f).coerceIn(0.6f, 1.4f)
+            steerSensitivity = p.getFloat("ctrl_steer_sens", 1.0f).coerceIn(0.6f, 1.4f),
+            semiAutoAssist = p.getBoolean("ctrl_semi_auto", true)
         )
     }
 
@@ -183,6 +184,7 @@ object SettingsStore {
             .putFloat("ctrl_vib_strength", s.vibrationStrength)
             .putBoolean("ctrl_auto_throttle", s.autoThrottleDefault)
             .putFloat("ctrl_steer_sens", s.steerSensitivity)
+            .putBoolean("ctrl_semi_auto", s.semiAutoAssist)
             .apply()
     }
 

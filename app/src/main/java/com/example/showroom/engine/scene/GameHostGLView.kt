@@ -120,6 +120,7 @@ class GameHostGLView(
     private var touchSteerRight = false
     private var hudSteerLeft = false
     private var hudSteerRight = false
+    private var hudAnalogSteer = 0f
     private var hudBrakeHeld = false
     private var hudHandbrakeHeld = false
     private var hudNitroHeld = false
@@ -248,6 +249,7 @@ class GameHostGLView(
         touchSteerRight = false
         hudSteerLeft = false
         hudSteerRight = false
+        hudAnalogSteer = 0f
         hudBrakeHeld = false
         hudHandbrakeHeld = false
         hudNitroHeld = false
@@ -631,6 +633,12 @@ class GameHostGLView(
     fun setHudSteerRightHeld(held: Boolean) {
         activeSource = ActiveInputSource.TOUCH_AUTO
         hudSteerRight = held
+        pushInput()
+    }
+
+    fun setHudAnalogSteer(value: Float) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudAnalogSteer = value.coerceIn(-1f, 1f)
         pushInput()
     }
 
@@ -1158,6 +1166,7 @@ class GameHostGLView(
         val steerRight = touchSteerRight || hudSteerRight || keyRight
         val rawSteer = when {
             abs(gamepadSteer) > 0.12f -> gamepadSteer
+            abs(hudAnalogSteer) > 0.02f -> hudAnalogSteer
             steerLeft && !steerRight -> -1f
             steerRight && !steerLeft -> 1f
             else -> 0f
@@ -1181,6 +1190,10 @@ class GameHostGLView(
             pressedKeys.contains(KeyEvent.KEYCODE_SHIFT_RIGHT) ||
             pressedKeys.contains(KeyEvent.KEYCODE_N)
 
+        val semiAutoEnabled =
+            rr.physics.aiDifficulty == com.example.showroom.engine.model.AiDifficulty.FACIL &&
+                latestControlSettings.semiAutoAssist
+
         rr.updateInput(
             RaceInput(
                 steer = steer,
@@ -1190,7 +1203,8 @@ class GameHostGLView(
                 autoThrottle = autoThrottleEnabled,
                 nitroHeld = false,
                 nitroHoldControl = false,
-                inputSource = activeSource
+                inputSource = activeSource,
+                semiAutoAssist = semiAutoEnabled
             )
         )
     }

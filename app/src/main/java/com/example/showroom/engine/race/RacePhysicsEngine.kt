@@ -39,7 +39,8 @@ data class RaceInput(
     val nitroRequested: Boolean = false,
     val nitroHeld: Boolean = false,
     val nitroHoldControl: Boolean = false,
-    val inputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO
+    val inputSource: ActiveInputSource = ActiveInputSource.TOUCH_AUTO,
+    val semiAutoAssist: Boolean = false
 )
 
 data class AiRivalState(
@@ -185,7 +186,8 @@ data class RaceHudSnapshot(
     val wallHitsCount: Int = 0,
     val powerUpsCollectedCount: Int = 0,
     val powerUpHitsDealtCount: Int = 0,
-    val powerUpHitsTakenCount: Int = 0
+    val powerUpHitsTakenCount: Int = 0,
+    val semiAutoActive: Boolean = false
 )
 
 /**
@@ -523,6 +525,9 @@ class RacePhysicsEngine(
     private var loopExitGraceTimer: Float = 0f
 
     private val aiController = RaceAiController(track, aiDifficulty)
+    private val semiAssistTarget = RaceAiController.SemiAssistTarget()
+    private var semiAssistSteerSmoothed: Float = 0f
+    private var semiAssistActive: Boolean = false
 
     // 11 unique AI rivals (excluding playerCarId) so all 12 racers drive 12 distinct cars from 12 countries!
     val rivals: List<AiRivalState> = AiPilotRoster.buildGridRivals(playerCarId)
@@ -897,14 +902,52 @@ class RacePhysicsEngine(
             handbrakeInput = 0f
             nitroActive = false
         } else {
-            brakeInput = input.brake.coerceIn(0f, 1f)
+            val humanBrake = input.brake.coerceIn(0f, 1f)
             handbrakeInput = input.handbrake.coerceIn(0f, 1f)
-            throttleInput = when {
-                input.throttle > 0.05f -> input.throttle.coerceIn(0f, 1f)
-                input.autoThrottle && brakeInput < 0.08f && handbrakeInput < 0.08f -> 1.0f
+            val humanSteer = input.steer.coerceIn(-1f, 1f)
+
+            val semiEnabled = aiDifficulty == AiDifficulty.FACIL && input.semiAutoAssist && !isPlayerOnLoop
+            semiAssistActive = semiEnabled
+            if (semiEnabled) {
+                aiController.computeSemiDriverAssist(
+                    sampleIdx = hintSampleIndex,
+                    progress = playerProj.progress,
+                    posX = position.x,
+                    posZ = position.z,
+                    headingYawDeg = headingYawDeg,
+                    speedMs = speedMs,
+                    aLatMax = baseMaxLatAccelMs2 * track.theme.gripMultiplier,
+                    out = semiAssistTarget
+                )
+                semiAssistSteerSmoothed += (semiAssistTarget.steer - semiAssistSteerSmoothed) * (1f - exp(-dt * 8.5).toFloat())
+            } else {
+                semiAssistTarget.steer = 0f
+                semiAssistTarget.brake = 0f
+                semiAssistSteerSmoothed = 0f
+            }
+
+            // STRICT HUMAN PRIORITY: steering/braking/nitro by player always overrides Semi-Condutor
+            val humanSteering = abs(humanSteer) > 0.08f
+            rawSteer = when {
+                humanSteering -> humanSteer
+                semiEnabled -> semiAssistSteerSmoothed.coerceIn(-0.55f, 0.55f)
                 else -> 0f
             }
-            rawSteer = input.steer.coerceIn(-1f, 1f)
+
+            val humanBraking = humanBrake > 0.08f || handbrakeInput > 0.08f
+            val suppressAutoBrake = humanBraking || input.nitroRequested || input.nitroHeld || nitroActive
+            brakeInput = when {
+                humanBraking -> humanBrake
+                semiEnabled && !suppressAutoBrake -> semiAssistTarget.brake.coerceIn(0f, 0.50f)
+                else -> 0f
+            }
+
+            throttleInput = when {
+                input.throttle > 0.05f -> input.throttle.coerceIn(0f, 1f)
+                input.autoThrottle && brakeInput < 0.14f && handbrakeInput < 0.08f -> 1.0f
+                semiEnabled && input.autoThrottle && handbrakeInput < 0.08f -> 0.25f
+                else -> 0f
+            }
         }
         isBraking = brakeInput > 0.12f || handbrakeInput > 0.12f
 
@@ -2371,7 +2414,8 @@ class RacePhysicsEngine(
             wallHitsCount = wallHitsCount,
             powerUpsCollectedCount = combat.powerUpsCollectedCount,
             powerUpHitsDealtCount = combat.powerUpHitsDealtCount,
-            powerUpHitsTakenCount = combat.powerUpHitsTakenCount
+            powerUpHitsTakenCount = combat.powerUpHitsTakenCount,
+            semiAutoActive = semiAssistActive
         )
     }
 

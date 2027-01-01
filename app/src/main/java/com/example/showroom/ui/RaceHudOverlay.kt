@@ -18,23 +18,31 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Garage
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
@@ -149,6 +157,8 @@ fun RaceHudOverlay(
     onSelectBagSlot: (Int) -> Unit = {},
     onCycleBagSlot: (Int) -> Unit = {},
     onFirePowerUp: (Boolean) -> Unit = {},
+    onDiscardPowerUp: () -> Unit = {},
+    onAnalogSteerChanged: (Float) -> Unit = {},
     onNitroHeldChanged: ((Boolean) -> Unit)? = null,
     onOpenOptions: () -> Unit = {},
     motionBlurEnabled: Boolean = true,
@@ -244,73 +254,75 @@ fun RaceHudOverlay(
             )
         }
 
-        // 2. TOP-LEFT: Floating Italic Speedometer + Curved Segmented RPM Bar + Square Gear Box
-        Column(
+        // 2. TOP-LEFT: FPS + Curved Arc Tachometer wrapping Speed, KM/H, and Skewed Gear Box
+        Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 22.dp, top = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(start = 10.dp, top = 6.dp)
+                .size(width = 216.dp, height = 132.dp)
         ) {
-            // Bold italic white outlined speed + KM/H floating cleanly over sky
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.padding(start = 18.dp)
-            ) {
+            if (showFpsCounter) {
                 Text(
-                    text = "${hud.speedKmh}",
+                    text = "$fpsValue FPS",
                     fontFamily = JetBrainsMonoFont,
-                    fontSize = 44.sp,
-                    lineHeight = 40.sp,
-                    fontWeight = FontWeight.Black,
-                    fontStyle = FontStyle.Italic,
-                    color = Color.White,
-                    style = MaterialTheme.typography.displayLarge.copy(shadow = HudStrokeShadow)
-                )
-                Text(
-                    text = "KM/H",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontStyle = FontStyle.Italic,
-                        shadow = HudStrokeShadow
-                    ),
-                    color = Color.White,
-                    modifier = Modifier.padding(bottom = 5.dp)
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (fpsValue >= 50) TrackGreen else if (fpsValue >= 30) RaceAmber else Color(0xFFFF5555),
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 4.dp, top = 2.dp)
+                        .testTag("hud_fps_counter")
                 )
             }
 
-            // Sweeping curved parallelogram segmented RPM gauge + small white-bordered Gear Box
+            CurvedArcTachometer(
+                rpmNormalized = hud.rpmNormalized,
+                nitroActive = hud.nitroActive,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 4.dp)
+                    .size(width = 166.dp, height = 118.dp)
+            )
+
+            // Speed readout nestled inside the arc + skewed white-outlined Gear box on right
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 34.dp, top = 10.dp)
             ) {
-                CurvedSegmentedRpmBar(
-                    rpmNormalized = hud.rpmNormalized,
-                    nitroNormalized = animNitro,
-                    nitroActive = hud.nitroActive,
-                    modifier = Modifier.size(width = 182.dp, height = 38.dp)
-                )
-
-                // Crisp dark rounded-square Gear box with white outline (exact reference match!)
-                Box(
-                    modifier = Modifier
-                        .offset(y = 2.dp)
-                        .size(width = 34.dp, height = 34.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xD8151921))
-                        .border(2.dp, Color.White.copy(alpha = 0.92f), RoundedCornerShape(6.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = hud.gear,
+                        text = "${hud.speedKmh}",
                         fontFamily = JetBrainsMonoFont,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 40.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Black,
                         fontStyle = FontStyle.Italic,
-                        color = if (hud.nitroActive) SignalCyan else Color.White
+                        color = Color.White,
+                        style = MaterialTheme.typography.displayLarge.copy(shadow = HudStrokeShadow)
+                    )
+                    Text(
+                        text = "KM/H",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontStyle = FontStyle.Italic,
+                            letterSpacing = 0.8.sp,
+                            shadow = HudStrokeShadow
+                        ),
+                        color = Color.White.copy(alpha = 0.94f)
                     )
                 }
+
+                SkewedGearBox(
+                    gear = hud.gear,
+                    nitroActive = hud.nitroActive,
+                    modifier = Modifier.size(width = 40.dp, height = 42.dp)
+                )
             }
         }
 
@@ -397,20 +409,46 @@ fun RaceHudOverlay(
             if (!hud.isRaceStarted) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AsphaltObsidian.copy(alpha = 0.85f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xEE181C24), Color(0xEE0D1015))
+                            )
+                        )
+                        .border(1.5.dp, Color(0xCC94A3B8), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     for (idx in 1..5) {
                         val lit = idx <= hud.countdownLights
                         Box(
                             modifier = Modifier
-                                .size(16.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
-                                .background(if (lit) CrimsonAlert else Color(0xFF2B2E36))
-                                .border(1.dp, if (lit) RaceAmber else SteelBorder, CircleShape)
+                                .background(
+                                    if (lit) {
+                                        Brush.radialGradient(
+                                            colors = listOf(
+                                                Color(0xFFFF7A66),
+                                                Color(0xFFFF2D20),
+                                                Color(0xFF991B1B)
+                                            )
+                                        )
+                                    } else {
+                                        Brush.radialGradient(
+                                            colors = listOf(
+                                                Color(0xFF232830),
+                                                Color(0xFF14181E)
+                                            )
+                                        )
+                                    }
+                                )
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (lit) Color(0xFFFF8F7D) else Color(0xFF333B47),
+                                    shape = CircleShape
+                                )
                         )
                     }
                 }
@@ -526,69 +564,47 @@ fun RaceHudOverlay(
             }
         }
 
-        // 4. TOP-RIGHT: Floating Position (1°/4) + Completion % + TIME + Live Vertical Leaderboard + Minimal Track Outline
+        // 4. TOP-RIGHT: Position (1/12) + TIME on same top line, clean floating minimap + 6-row leaderboard
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 18.dp, top = 8.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(end = 14.dp, top = 6.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Top telemetry line (Position + % on left, TIME + Clock on right — zero box!)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.Top
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Bottom
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            text = "${hud.position}",
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 36.sp,
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.Black,
-                            fontStyle = FontStyle.Italic,
-                            color = Color.White,
-                            style = MaterialTheme.typography.displayMedium.copy(shadow = HudStrokeShadow)
-                        )
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text(
-                                text = "°",
-                                fontSize = 14.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Black,
-                                fontStyle = FontStyle.Italic,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelLarge.copy(shadow = HudStrokeShadow)
-                            )
-                            Text(
-                                text = "/${hud.totalRacers}",
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = 13.sp,
-                                lineHeight = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontStyle = FontStyle.Italic,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelMedium.copy(shadow = HudStrokeShadow)
-                            )
-                        }
-                    }
+                Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = "${hud.raceCompletionPct}%",
+                        text = "${hud.position}",
                         fontFamily = JetBrainsMonoFont,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 36.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.Black,
                         fontStyle = FontStyle.Italic,
                         color = Color.White,
-                        style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow)
+                        style = MaterialTheme.typography.displayMedium.copy(shadow = HudStrokeShadow)
+                    )
+                    Text(
+                        text = "/${hud.totalRacers}",
+                        fontFamily = JetBrainsMonoFont,
+                        fontSize = 15.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = FontStyle.Italic,
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = MaterialTheme.typography.labelMedium.copy(shadow = HudStrokeShadow),
+                        modifier = Modifier.padding(bottom = 3.dp, start = 1.dp)
                     )
                 }
 
-                // Right: TIME label + live clock
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(top = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 5.dp)
                 ) {
                     Text(
                         text = "TIME",
@@ -596,7 +612,7 @@ fun RaceHudOverlay(
                         fontWeight = FontWeight.ExtraBold,
                         fontStyle = FontStyle.Italic,
                         letterSpacing = 0.8.sp,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = Color.White.copy(alpha = 0.92f),
                         style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow)
                     )
                     Text(
@@ -611,7 +627,6 @@ fun RaceHudOverlay(
                 }
             }
 
-            // Minimal floating track outline beside the live vertical leaderboard
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
@@ -621,10 +636,9 @@ fun RaceHudOverlay(
                     cars = hud.minimapCars,
                     modifier = Modifier
                         .padding(top = 2.dp)
-                        .size(width = 58.dp, height = 74.dp)
+                        .size(width = 58.dp, height = 84.dp)
                 )
 
-                // Exact vertical smoked-bar leaderboard (compact window for 12-racer grid!)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val board = hud.leaderboard
                     val visibleBoard = if (board.size <= 6) {
@@ -637,79 +651,226 @@ fun RaceHudOverlay(
                     visibleBoard.forEach { entry ->
                         LeaderboardStripRow(entry = entry)
                     }
-                    // Subtle compact lap indicator right under leaderboard
-                    Text(
-                        text = "${stringResource(R.string.label_lap)} ${hud.lap}/${hud.totalLaps}" +
-                            (if (hud.totalDriftScore > 0) " • ${hud.totalDriftScore} PTS" else ""),
-                        fontFamily = JetBrainsMonoFont,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontStyle = FontStyle.Italic,
-                        color = Color.White.copy(alpha = 0.86f),
-                        style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow),
+                }
+            }
+        }
+
+        // 5. BOTTOM-LEFT: Analog Virtual Steering Joystick + compact AUTO/MAN pill (plus SEMI badge when active)
+        if (!isPaused && !hud.isFinished && !hud.isCrashing) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 12.dp, bottom = 8.dp)
+                    .size(width = 188.dp, height = 148.dp)
+            ) {
+                VirtualSteeringJoystick(
+                    onSteerChanged = onAnalogSteerChanged,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(start = 24.dp)
+                        .size(116.dp)
+                        .testTag("race_steering_joystick")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.End)
-                            .padding(top = 2.dp, end = 2.dp)
-                    )
-                    if (showFpsCounter) {
-                        Text(
-                            text = "$fpsValue FPS",
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (fpsValue >= 50) TrackGreen else if (fpsValue >= 30) RaceAmber else CrimsonAlert,
-                            style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow),
+                            .height(48.dp)
+                            .widthIn(min = 56.dp)
+                            .clickable(onClick = onToggleAutoThrottle)
+                            .testTag("race_auto_throttle_toggle"),
+                        contentAlignment = Alignment.BottomStart
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.End)
-                                .padding(top = 2.dp, end = 2.dp)
-                                .testTag("hud_fps_counter")
-                        )
+                                .padding(bottom = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (hud.autoThrottle) Color(0x8814222B) else Color(0x88161920))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (hud.autoThrottle) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.28f),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (hud.autoThrottle) "AUTO" else "MAN",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontStyle = FontStyle.Italic,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = if (hud.autoThrottle) Color.White else Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
+
+                    if (hud.semiAutoActive) {
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SignalCyan.copy(alpha = 0.20f))
+                                .border(1.dp, SignalCyan.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                                .testTag("race_semi_auto_badge"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "SEMI 50%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontStyle = FontStyle.Italic
+                                ),
+                                color = SignalCyan
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 5. BOTTOM-LEFT: Clean discrete dark translucent MAN / AUTO pill (no arrow clutter!)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 18.dp, bottom = 16.dp)
-                .size(width = 54.dp, height = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (hud.autoThrottle) Color(0x66102A24) else Color(0x6612161C))
-                .border(
-                    width = 1.dp,
-                    color = if (hud.autoThrottle) SignalCyan.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.28f),
-                    shape = RoundedCornerShape(10.dp)
-                )
-                .clickable(onClick = onToggleAutoThrottle)
-                .testTag("race_auto_throttle_toggle"),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (hud.autoThrottle) "AUTO" else "MAN",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontStyle = FontStyle.Italic,
-                    letterSpacing = 0.8.sp
-                ),
-                color = if (hud.autoThrottle) SignalCyan else Color.White.copy(alpha = 0.82f)
-            )
-        }
+        // 6. BOTTOM-RIGHT: Combat Power-Up Diamond Cluster + Brake Pedal + Handbrake Lever + Circular Nitro Button
+        if (!isPaused && !hud.isFinished && !hud.isCrashing) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(end = 12.dp, bottom = 10.dp)
+                    .size(width = 248.dp, height = 190.dp)
+            ) {
+                if (hud.isCombatMode) {
+                    // UP / Fire Forward (cyan)
+                    GlowingCircleActionButton(
+                        tint = Color(0xFF38E8F8),
+                        onClick = { onFirePowerUp(true) },
+                        contentDescription = "Disparar à frente",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 72.dp, top = 4.dp)
+                            .size(56.dp)
+                            .testTag("combat_fire_forward_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardDoubleArrowUp,
+                            contentDescription = null,
+                            tint = Color(0xFF9DF6FF),
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
 
-        // 6. BOTTOM-RIGHT: Sleek Circular Radial Nitro Button with tick ring, cyan progress arc & glowing flame
-        CircularNitroButton(
-            nitroNormalized = animNitro,
-            nitroActive = hud.nitroActive,
-            nitroReady = nitroReady,
-            onClick = onNitroTap,
-            onHeldChanged = onNitroHeldChanged,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = 14.dp)
-                .testTag("race_nitro_button")
-        )
+                    // DOWN / Fire Backward (orange)
+                    GlowingCircleActionButton(
+                        tint = Color(0xFFF59E0B),
+                        onClick = { onFirePowerUp(false) },
+                        contentDescription = "Disparar atrás",
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 18.dp, top = 56.dp)
+                            .size(56.dp)
+                            .testTag("combat_fire_back_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardDoubleArrowDown,
+                            contentDescription = null,
+                            tint = Color(0xFFFDE68A),
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    // CYCLE / Swap Power-Up Slot (blue-cyan)
+                    GlowingCircleActionButton(
+                        tint = Color(0xFF60A5FA),
+                        onClick = { onCycleBagSlot(1) },
+                        contentDescription = "Trocar power-up",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 90.dp, top = 74.dp)
+                            .size(50.dp)
+                            .testTag("combat_cycle_slot_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SwapHoriz,
+                            contentDescription = null,
+                            tint = Color(0xFFE0F2FE),
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+
+                    // DISCARD / Drop selected Power-Up (red)
+                    GlowingCircleActionButton(
+                        tint = Color(0xFFFF4D5A),
+                        onClick = onDiscardPowerUp,
+                        contentDescription = "Descartar power-up",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 14.dp, top = 46.dp)
+                            .size(48.dp)
+                            .testTag("combat_discard_slot_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = Color(0xFFFFCDD2),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                // Bottom row: Brake Pedal + Handbrake Lever + Circular Nitro Button
+                Row(
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HoldControlSquareButton(
+                        contentDescription = "Freio",
+                        onHeldChanged = onBrakeChanged,
+                        modifier = Modifier
+                            .size(width = 52.dp, height = 50.dp)
+                            .testTag("race_brake_button")
+                    ) { active ->
+                        BrakePedalGlyph(
+                            color = if (active) Color(0xFFFFB4A2) else Color.White.copy(alpha = 0.95f),
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+
+                    HoldControlSquareButton(
+                        contentDescription = "Freio de mão",
+                        onHeldChanged = onDriftChanged,
+                        modifier = Modifier
+                            .size(width = 52.dp, height = 50.dp)
+                            .testTag("race_handbrake_button")
+                    ) { active ->
+                        HandbrakeLeverGlyph(
+                            color = if (active) SignalCyan else Color.White.copy(alpha = 0.95f),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+
+                    CircularNitroButton(
+                        nitroNormalized = animNitro,
+                        nitroActive = hud.nitroActive,
+                        nitroReady = nitroReady,
+                        onClick = onNitroTap,
+                        onHeldChanged = onNitroHeldChanged,
+                        modifier = Modifier
+                            .padding(start = 2.dp)
+                            .testTag("race_nitro_button")
+                    )
+                }
+            }
+        }
 
         // 6b. Floating Blur holographic 3-tile bag anchored beneath the rear bumper
         if (hud.isCombatMode && hud.isRaceStarted && !hud.isFinished && !hud.isCrashing && hud.bagAnchorVisible) {
@@ -850,7 +1011,7 @@ fun RaceHudOverlay(
             }
         }
 
-        // 8. Race Finish Podium & Technical Telemetry Overlay
+        // 8. Race Finish Podium & Technical Telemetry Overlay (Target Chamfered Metallic Glass)
         AnimatedVisibility(
             visible = hud.isFinished,
             enter = fadeIn(),
@@ -860,106 +1021,181 @@ fun RaceHudOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(AsphaltObsidian.copy(alpha = 0.72f)),
+                    .background(Color(0x8A06090F))
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
                 contentAlignment = Alignment.Center
             ) {
                 val totalHits = hud.carCollisionsCount + hud.wallHitsCount
+                val panelShape = chamferShape(26f)
+                val bevelBorderBrush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xDCE2E8F0),
+                        Color(0x6694A3B8),
+                        Color(0xBBF1F5F9),
+                        Color(0x6694A3B8),
+                        Color(0xDCE2E8F0)
+                    )
+                )
+                val panelBgBrush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xE8131922),
+                        Color(0xEC242D38),
+                        Color(0xE818202A),
+                        Color(0xEC212934),
+                        Color(0xE8121820)
+                    )
+                )
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 460.dp)
-                        .fillMaxWidth(0.92f)
-                        .clip(chamferShape(24f))
-                        .background(CarbonPanelGlass)
-                        .border(2.dp, TrackGreen, chamferShape(24f))
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                        .widthIn(max = 500.dp)
+                        .fillMaxWidth(0.88f)
+                        .clip(panelShape)
+                        .background(panelBgBrush)
+                        .border(1.8.dp, bevelBorderBrush, panelShape)
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.EmojiEvents,
                         contentDescription = null,
-                        tint = RaceAmber,
+                        tint = Color(0xFFFFB020),
                         modifier = Modifier.size(34.dp)
                     )
                     Text(
                         text = stringResource(R.string.label_finish_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TrackGreen
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Black,
+                            fontStyle = FontStyle.Italic,
+                            letterSpacing = 1.0.sp,
+                            shadow = HudStrokeShadow
+                        ),
+                        color = Color.White,
+                        maxLines = 1
                     )
-                    Text(
-                        text = "${hud.position}º / ${hud.totalRacers}",
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 38.sp),
-                        color = TelemetryWhite
-                    )
-                    // Technical telemetry grid
+
+                    // Skewed split hero rank badge: [ 1º ] [ / 12 ]
+                    val rankSkew = parallelogramShape(0.24f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .widthIn(min = 96.dp)
+                                .clip(rankSkew)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x6645260C), Color(0x88241408))
+                                    )
+                                )
+                                .border(2.2.dp, Color(0xFFFFAA22), rankSkew)
+                                .padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${hud.position}º",
+                                fontFamily = JetBrainsMonoFont,
+                                fontSize = 32.sp,
+                                lineHeight = 32.sp,
+                                fontWeight = FontWeight.Black,
+                                fontStyle = FontStyle.Italic,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(x = (-8).dp)
+                                .height(38.dp)
+                                .widthIn(min = 66.dp)
+                                .clip(rankSkew)
+                                .background(Color(0xBB18202B))
+                                .border(1.2.dp, Color(0x99CBD5E1), rankSkew)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "/ ${hud.totalRacers}",
+                                fontFamily = JetBrainsMonoFont,
+                                fontSize = 18.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontStyle = FontStyle.Italic,
+                                color = Color(0xFFE2E8F0),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Hairline-separated sleek gradient stats rows
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(chamferShape(12f))
-                            .background(Color(0x8810161F))
-                            .border(1.dp, Color(0x44FFFFFF), chamferShape(12f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(top = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("TEMPO TOTAL", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                            Text(
-                                if (hud.totalRaceTimeMs > 0L) formatLapTime(hud.totalRaceTimeMs) else "--:--",
-                                fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = TelemetryWhite
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("MELHOR VOLTA", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                            Text(
-                                hud.bestLapTimeMs?.let(::formatLapTime) ?: "--:--",
-                                fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = RaceAmber
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("DRIFT SCORE", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                            Text("${hud.totalDriftScore} PTS", fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = SignalCyan)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("BATIDAS SOFRIDAS", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                            Text(
-                                "$totalHits (${hud.carCollisionsCount} CARRO / ${hud.wallHitsCount} MURO)",
-                                fontFamily = JetBrainsMonoFont, fontSize = 11.sp,
-                                color = if (totalHits == 0) TrackGreen else Color(0xFFF97316)
-                            )
-                        }
+                        FinishStatRow(
+                            label = "TEMPO TOTAL",
+                            value = if (hud.totalRaceTimeMs > 0L) formatLapTime(hud.totalRaceTimeMs) else "--:--",
+                            valueColor = Color.White
+                        )
+                        FinishStatRow(
+                            label = "MELHOR VOLTA",
+                            value = hud.bestLapTimeMs?.let(::formatLapTime) ?: "--:--",
+                            valueColor = Color(0xFFFFBA3A)
+                        )
+                        FinishStatRow(
+                            label = "DRIFT SCORE",
+                            value = "${hud.totalDriftScore} PTS",
+                            valueColor = Color(0xFF38BDF8)
+                        )
+                        FinishStatRow(
+                            label = "BATIDAS SOFRIDAS",
+                            value = "$totalHits (${hud.carCollisionsCount} CARRO / ${hud.wallHitsCount} MURO)",
+                            valueColor = if (totalHits == 0) TrackGreen else Color(0xFFFB923C)
+                        )
                         if (hud.isCombatMode) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("POWER-UPS COLETADOS", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                                Text("${hud.powerUpsCollectedCount}", fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = Color(0xFF38BDF8))
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("ACERTOS POWER-UP", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                                Text(
-                                    "${hud.powerUpHitsDealtCount} FEITOS / ${hud.powerUpHitsTakenCount} RECEB.",
-                                    fontFamily = JetBrainsMonoFont, fontSize = 11.sp, color = RaceAmber
-                                )
-                            }
+                            FinishStatRow(
+                                label = "POWER-UPS COLETADOS",
+                                value = "${hud.powerUpsCollectedCount}",
+                                valueColor = Color(0xFF38BDF8)
+                            )
+                            FinishStatRow(
+                                label = "ACERTOS POWER-UP",
+                                value = "${hud.powerUpHitsDealtCount} FEITOS / ${hud.powerUpHitsTakenCount} RECEB.",
+                                valueColor = Color(0xFFFFBA3A)
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Two sleek unclipped skewed parallelogram buttons
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MotorsportPrimaryButton(
+                        SkewedFinishButton(
                             text = stringResource(R.string.action_restart),
                             icon = Icons.Filled.Replay,
+                            filled = true,
+                            isFocused = finishFocusedIndex == 0,
                             onClick = onRestart,
                             testTag = "finish_restart_button",
-                            isFocused = finishFocusedIndex == 0,
                             modifier = Modifier.weight(1f)
                         )
-                        MotorsportSecondaryButton(
+                        SkewedFinishButton(
                             text = "GARAGEM",
                             icon = Icons.Filled.Garage,
+                            filled = false,
+                            isFocused = finishFocusedIndex == 1,
                             onClick = onReturnGarage,
                             testTag = "finish_garage_button",
-                            isFocused = finishFocusedIndex == 1,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -969,68 +1205,534 @@ fun RaceHudOverlay(
     }
 }
 
+private fun parallelogramShape(skewFraction: Float = 0.18f) = GenericShape { size, _ ->
+    val dx = size.height * skewFraction
+    moveTo(dx, 0f)
+    lineTo(size.width, 0f)
+    lineTo(size.width - dx, size.height)
+    lineTo(0f, size.height)
+    close()
+}
+
 @Composable
-private fun CurvedSegmentedRpmBar(
+private fun FinishStatRow(
+    label: String,
+    value: String,
+    valueColor: Color
+) {
+    val rowSkew = parallelogramShape(0.16f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .clip(rowSkew)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0x88131A24),
+                        Color(0xAA25303E),
+                        Color(0x88161E29)
+                    )
+                )
+            )
+            .border(0.8.dp, Color.White.copy(alpha = 0.24f), rowSkew)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFont,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = Color(0xFFD6DEE8),
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                fontFamily = JetBrainsMonoFont,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = valueColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkewedFinishButton(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    filled: Boolean,
+    isFocused: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val shape = parallelogramShape(0.22f)
+    val bgBrush = if (filled) {
+        Brush.horizontalGradient(
+            listOf(Color(0xFFFF6E00), Color(0xFFFF4A00))
+        )
+    } else {
+        Brush.horizontalGradient(
+            listOf(Color(0xCC1B222C), Color(0xCC131820))
+        )
+    }
+    val borderColor = when {
+        filled && isFocused -> Color.White
+        filled -> Color(0xFFFFB26B)
+        isFocused -> SignalCyan
+        else -> Color.White.copy(alpha = 0.88f)
+    }
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(bgBrush)
+            .border(if (isFocused) 2.2.dp else 1.6.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Black,
+                    fontStyle = FontStyle.Italic,
+                    letterSpacing = 1.0.sp
+                ),
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkewedGearBox(
+    gear: String,
+    nitroActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val shape = parallelogramShape(0.16f)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xCC222933), Color(0xDD11161D))
+                )
+            )
+            .border(1.8.dp, if (nitroActive) SignalCyan else Color.White.copy(alpha = 0.90f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = gear,
+            fontFamily = JetBrainsMonoFont,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Black,
+            fontStyle = FontStyle.Italic,
+            color = if (nitroActive) SignalCyan else Color.White
+        )
+    }
+}
+
+@Composable
+private fun CurvedArcTachometer(
     rpmNormalized: Float,
-    nitroNormalized: Float,
     nitroActive: Boolean,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val segments = 10
-        val litCount = (rpmNormalized.coerceIn(0f, 1f) * segments).roundToInt().coerceIn(1, segments)
+        // Arc center shifted slightly right & down so segments sweep cleanly around the left and top of the speedometer
+        val cx = w * 0.56f
+        val cy = h * 0.78f
+        val outerR = minOf(w * 0.54f, h * 0.74f)
+        val innerR = outerR * 0.80f
 
-        // Outer swept parallelogram track matching the exact Combat Road curved tach silhouette
-        val trackPath = Path().apply {
-            moveTo(0f, h * 0.90f)
-            lineTo(w * 0.14f, h * 0.22f)
-            lineTo(w * 0.99f, h * 0.14f)
-            lineTo(w * 0.94f, h * 0.68f)
-            lineTo(w * 0.14f, h * 0.72f)
-            close()
-        }
-        drawPath(trackPath, color = Color(0x99181D24))
-        drawPath(trackPath, color = Color.White.copy(alpha = 0.85f), style = Stroke(width = 2.dp.toPx()))
+        val startDeg = 162f
+        val sweepTotal = 160f // Sweeps clockwise from bottom-left (162°) up over top to redline (322°)
+        val segments = 26
+        val litCount = (rpmNormalized.coerceIn(0f, 1f) * segments).roundToInt().coerceIn(2, segments)
 
-        // 10 slanted inner RPM segments (green -> yellow/amber -> red)
-        val startX = w * 0.15f
-        val endX = w * 0.94f
-        val segSpan = (endX - startX) / segments
-        val gap = segSpan * 0.15f
-        val skew = w * 0.036f
+        // Subtle curved dark glass backing arc
+        val backTopLeft = Offset(cx - (outerR + innerR) * 0.5f, cy - (outerR + innerR) * 0.5f)
+        val backSize = Size(outerR + innerR, outerR + innerR)
+        drawArc(
+            color = Color(0x4410161F),
+            startAngle = startDeg,
+            sweepAngle = sweepTotal,
+            useCenter = false,
+            topLeft = backTopLeft,
+            size = backSize,
+            style = Stroke(width = outerR - innerR + 4f)
+        )
+
+        // Outer & inner razor-sharp highlight arcs
+        val outerRectTL = Offset(cx - outerR, cy - outerR)
+        val outerRectSize = Size(outerR * 2f, outerR * 2f)
+        drawArc(
+            color = Color.White.copy(alpha = 0.58f),
+            startAngle = startDeg,
+            sweepAngle = sweepTotal * 0.72f,
+            useCenter = false,
+            topLeft = outerRectTL,
+            size = outerRectSize,
+            style = Stroke(width = 1.6f)
+        )
+        drawArc(
+            color = Color(0xFFFF4B3A).copy(alpha = 0.78f),
+            startAngle = startDeg + sweepTotal * 0.72f,
+            sweepAngle = sweepTotal * 0.28f,
+            useCenter = false,
+            topLeft = outerRectTL,
+            size = outerRectSize,
+            style = Stroke(width = 2.0f)
+        )
+
+        // 26 slanted radial tachometer segments
+        val segStep = sweepTotal / segments
+        val degToRad = (PI / 180.0).toFloat()
         for (i in 0 until segments) {
-            val x0 = startX + i * segSpan + gap * 0.5f
-            val x1 = x0 + segSpan - gap
-            val topY = h * (0.28f - (i.toFloat() / segments) * 0.06f)
-            val botY = h * (0.64f - (i.toFloat() / segments) * 0.04f)
-            val p = Path().apply {
-                moveTo(x0, botY)
-                lineTo(x0 + skew, topY)
-                lineTo(x1 + skew, topY)
-                lineTo(x1, botY)
+            val a0 = (startDeg + i * segStep + segStep * 0.16f) * degToRad
+            val a1 = (startDeg + (i + 1) * segStep - segStep * 0.16f) * degToRad
+            val frac = i.toFloat() / (segments - 1)
+            val slant = 0.04f // subtle forward lean
+            val path = Path().apply {
+                moveTo(cx + cos(a0) * innerR, cy + sin(a0) * innerR)
+                lineTo(cx + cos(a0 + slant) * (outerR - 2f), cy + sin(a0 + slant) * (outerR - 2f))
+                lineTo(cx + cos(a1 + slant) * (outerR - 2f), cy + sin(a1 + slant) * (outerR - 2f))
+                lineTo(cx + cos(a1) * innerR, cy + sin(a1) * innerR)
                 close()
             }
+            val isRedline = i >= 19
             val isLit = i < litCount
-            val segColor = when {
-                !isLit -> Color(0x66404952)
-                nitroActive -> SignalCyan
-                i >= 8 -> Color(0xFFFF3B30)
-                i >= 6 -> Color(0xFFFACC15)
-                else -> Color(0xFF22C55E)
+            val color = when {
+                !isLit && isRedline -> Color(0x88DC2626)
+                !isLit -> Color(0x44E2E8F0)
+                nitroActive -> Color(0xFF7BE8FF)
+                isRedline -> Color(0xFFFF3B30)
+                frac > 0.62f -> Color(0xFFF8FAFC)
+                else -> Color(0xFF38D9CC)
             }
-            drawPath(p, color = segColor)
+            drawPath(path, color = color)
         }
+    }
+}
 
-        // Sleek integrated cyan/teal nitro trim hugging the bottom lip (exact visual match!)
-        val nitroEndX = startX + (endX - startX) * nitroNormalized.coerceIn(0f, 1f)
+@Composable
+private fun VirtualSteeringJoystick(
+    onSteerChanged: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestOnSteer by rememberUpdatedState(onSteerChanged)
+    var knobOffsetX by remember { mutableStateOf(0f) }
+    var knobOffsetY by remember { mutableStateOf(0f) }
+    var isActive by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { latestOnSteer(0f) }
+    }
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var activeId: PointerId? = null
+                    val maxRadius = (minOf(size.width, size.height) * 0.34f).coerceAtLeast(22f)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.5f
+                            if (activeId == null) {
+                                val down = event.changes.firstOrNull { !it.previousPressed && it.pressed && !it.isConsumed }
+                                if (down != null) {
+                                    activeId = down.id
+                                    isActive = true
+                                    val dx = (down.position.x - cx)
+                                    val dy = (down.position.y - cy)
+                                    val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                                    val clamped = minOf(dist, maxRadius) / dist
+                                    knobOffsetX = dx * clamped
+                                    knobOffsetY = dy * clamped * 0.45f
+                                    latestOnSteer((knobOffsetX / maxRadius).coerceIn(-1f, 1f))
+                                    down.consume()
+                                }
+                            } else {
+                                val tracked = event.changes.firstOrNull { it.id == activeId }
+                                if (tracked == null || !tracked.pressed) {
+                                    tracked?.consume()
+                                    activeId = null
+                                    isActive = false
+                                    knobOffsetX = 0f
+                                    knobOffsetY = 0f
+                                    latestOnSteer(0f)
+                                } else {
+                                    val dx = (tracked.position.x - cx)
+                                    val dy = (tracked.position.y - cy)
+                                    val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                                    val clamped = minOf(dist, maxRadius) / dist
+                                    knobOffsetX = dx * clamped
+                                    knobOffsetY = dy * clamped * 0.45f
+                                    latestOnSteer((knobOffsetX / maxRadius).coerceIn(-1f, 1f))
+                                    tracked.consume()
+                                }
+                            }
+                        }
+                    } finally {
+                        if (activeId != null) latestOnSteer(0f)
+                    }
+                }
+            }
+            .semantics { contentDescription = "Direção" }
+    ) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val outerR = minOf(size.width, size.height) * 0.48f
+
+        // Outer translucent glass dome
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0x55E2E8F0),
+                    Color(0x3894A3B8),
+                    Color(0x28475569)
+                ),
+                center = Offset(cx, cy),
+                radius = outerR
+            ),
+            radius = outerR,
+            center = Offset(cx, cy)
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = if (isActive) 0.78f else 0.52f),
+            radius = outerR,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+        // Crosshair subtle ticks
+        val innerCross = outerR * 0.56f
+        val outerCross = outerR * 0.96f
+        drawLine(Color.White.copy(alpha = 0.28f), Offset(cx - outerCross, cy), Offset(cx - innerCross, cy), 1.4.dp.toPx())
+        drawLine(Color.White.copy(alpha = 0.28f), Offset(cx + innerCross, cy), Offset(cx + outerCross, cy), 1.4.dp.toPx())
+        drawLine(Color.White.copy(alpha = 0.28f), Offset(cx, cy - outerCross), Offset(cx, cy - innerCross), 1.4.dp.toPx())
+        drawLine(Color.White.copy(alpha = 0.28f), Offset(cx, cy + innerCross), Offset(cx, cy + outerCross), 1.4.dp.toPx())
+
+        // Glowing cyan ring halo centered on thumb knob
+        val kx = cx + knobOffsetX
+        val ky = cy + knobOffsetY
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xAA4BEFFF),
+                    Color(0x5500D4FF),
+                    Color.Transparent
+                ),
+                center = Offset(kx, ky),
+                radius = outerR * 0.58f
+            ),
+            radius = outerR * 0.58f,
+            center = Offset(kx, ky)
+        )
+
+        // Inner glossy thumb cap
+        val capR = outerR * 0.34f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFFFFFF), Color(0xFFDCE6EF), Color(0xFF9FB0C2)),
+                center = Offset(kx - capR * 0.18f, ky - capR * 0.22f),
+                radius = capR * 1.25f
+            ),
+            radius = capR,
+            center = Offset(kx, ky)
+        )
+        drawCircle(
+            color = Color.White,
+            radius = capR,
+            center = Offset(kx, ky),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+    }
+}
+
+@Composable
+private fun GlowingCircleActionButton(
+    tint: Color,
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(tint.copy(alpha = 0.26f), tint.copy(alpha = 0.12f), Color(0x550C1219))
+                )
+            )
+            .border(1.8.dp, tint.copy(alpha = 0.88f), CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun HoldControlSquareButton(
+    contentDescription: String,
+    onHeldChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Boolean) -> Unit
+) {
+    val latestOnHeld by rememberUpdatedState(onHeldChanged)
+    var pressed by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { latestOnHeld(false) }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (pressed) Color(0xAA2D3748) else Color(0x781A2029)
+            )
+            .border(
+                width = if (pressed) 1.6.dp else 1.2.dp,
+                color = Color.White.copy(alpha = if (pressed) 0.92f else 0.62f),
+                shape = RoundedCornerShape(10.dp)
+            )
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var trackedId: PointerId? = null
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (trackedId == null) {
+                                val down = event.changes.firstOrNull { !it.previousPressed && it.pressed && !it.isConsumed }
+                                if (down != null) {
+                                    trackedId = down.id
+                                    pressed = true
+                                    latestOnHeld(true)
+                                    down.consume()
+                                }
+                            } else {
+                                val tracked = event.changes.firstOrNull { it.id == trackedId }
+                                if (tracked == null || !tracked.pressed) {
+                                    tracked?.consume()
+                                    trackedId = null
+                                    pressed = false
+                                    latestOnHeld(false)
+                                } else {
+                                    tracked.consume()
+                                }
+                            }
+                        }
+                    } finally {
+                        if (trackedId != null) {
+                            pressed = false
+                            latestOnHeld(false)
+                        }
+                    }
+                }
+            }
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center
+    ) {
+        content(pressed)
+    }
+}
+
+@Composable
+private fun BrakePedalGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val padPath = Path().apply {
+            moveTo(w * 0.14f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.14f)
+            lineTo(w * 0.78f, h * 0.86f)
+            lineTo(w * 0.22f, h * 0.86f)
+            close()
+        }
+        drawPath(padPath, color = color)
+        val gripColor = Color(0xFF1F2630)
+        for (i in 0..2) {
+            val y = h * (0.31f + i * 0.19f)
+            drawLine(
+                color = gripColor,
+                start = Offset(w * 0.28f, y),
+                end = Offset(w * 0.72f, y),
+                strokeWidth = h * 0.085f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun HandbrakeLeverGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        // Angled lever arm
         drawLine(
-            color = if (nitroActive) Color.White else SignalCyan,
-            start = Offset(w * 0.04f, h * 0.88f),
-            end = Offset(nitroEndX.coerceAtLeast(w * 0.05f), h * 0.72f),
-            strokeWidth = 2.6.dp.toPx(),
+            color = color,
+            start = Offset(w * 0.20f, h * 0.68f),
+            end = Offset(w * 0.78f, h * 0.24f),
+            strokeWidth = h * 0.13f,
             cap = StrokeCap.Round
+        )
+        // Thick grip handle
+        drawLine(
+            color = color,
+            start = Offset(w * 0.56f, h * 0.40f),
+            end = Offset(w * 0.80f, h * 0.22f),
+            strokeWidth = h * 0.22f,
+            cap = StrokeCap.Round
+        )
+        // Pivot dome + base plate
+        drawCircle(
+            color = color,
+            radius = w * 0.13f,
+            center = Offset(w * 0.26f, h * 0.70f)
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.12f, h * 0.72f),
+            size = Size(w * 0.76f, h * 0.15f),
+            cornerRadius = CornerRadius(4f, 4f)
         )
     }
 }
@@ -1067,62 +1769,56 @@ private fun TrapezoidMirrorFrame(
             drawPath(trapPath, color = Color.White.copy(alpha = 0.58f), style = Stroke(width = 1.0.dp.toPx()))
         }
 
-        // Compact 5-segment slanted INTEGRITY bar centered cleanly below the trapezoid mirror
+        // Tapered 10-segment bright emerald-green Integrity Bar directly below mirror (no label!)
         if (showIntegrityBar) {
             Spacer(modifier = Modifier.height(6.dp))
-            val segs = 5
+            val segs = 10
             val activeCount = ((health / 100f).coerceIn(0f, 1f) * segs).let { raw ->
                 if (health > 1f) kotlin.math.ceil(raw).toInt().coerceIn(1, segs) else 0
             }
             val fillCol = when {
                 repairAuraActive -> Color(0xFF4ADE80)
-                activeCount >= 3 -> Color(0xFF2DD4BF)
-                activeCount == 2 -> Color(0xFFFACC15)
+                activeCount >= 5 -> Color(0xFF1EE846)
+                activeCount >= 3 -> Color(0xFFFACC15)
                 else -> Color(0xFFFF3B4E)
             }
             Canvas(
                 modifier = Modifier
-                    .width(mirrorWidthDp * 0.44f)
-                    .height(9.dp)
+                    .width(mirrorWidthDp * 0.62f)
+                    .height(17.dp)
                     .testTag("mirror_health_leds")
             ) {
                 val w = size.width
                 val h = size.height
-                val skew = h * 0.55f
-                val track = Path().apply {
-                    moveTo(skew, 0f)
+                val inset = w * 0.035f
+                val bezel = Path().apply {
+                    moveTo(0f, 0f)
                     lineTo(w, 0f)
-                    lineTo(w - skew, h)
-                    lineTo(0f, h)
+                    lineTo(w - inset, h)
+                    lineTo(inset, h)
                     close()
                 }
-                drawPath(track, color = Color(0xB30F172A))
-                val innerSpan = (w - skew * 1.4f) / segs
+                drawPath(bezel, color = Color(0xD820262E))
+                val padX = inset + 3f
+                val innerW = w - padX * 2f
+                val step = innerW / segs
+                val gap = step * 0.14f
+                val skew = 1.8f
                 for (i in 0 until segs) {
-                    val x0 = skew * 0.7f + i * innerSpan + 2f
-                    val x1 = x0 + innerSpan - 4f
+                    val x0 = padX + i * step + gap * 0.5f
+                    val x1 = x0 + step - gap
                     val seg = Path().apply {
-                        moveTo(x0 + skew * 0.35f, 2f)
-                        lineTo(x1 + skew * 0.35f, 2f)
-                        lineTo(x1 - skew * 0.35f, h - 2f)
-                        lineTo(x0 - skew * 0.35f, h - 2f)
+                        moveTo(x0, 3.2f)
+                        lineTo(x1, 3.2f)
+                        lineTo(x1 - skew, h - 3.2f)
+                        lineTo(x0 - skew, h - 3.2f)
                         close()
                     }
-                    drawPath(seg, color = if (i < activeCount) fillCol else Color(0x44334155))
+                    drawPath(seg, color = if (i < activeCount) fillCol else Color(0x55334155))
                 }
-                drawPath(track, color = Color(0xFF0A0D12), style = Stroke(width = 1.6.dp.toPx()))
-                drawPath(track, color = Color.White.copy(alpha = 0.65f), style = Stroke(width = 0.7.dp.toPx()))
+                drawPath(bezel, color = Color(0xFF0A0D12), style = Stroke(width = 1.6.dp.toPx()))
+                drawPath(bezel, color = Color.White.copy(alpha = 0.72f), style = Stroke(width = 0.9.dp.toPx()))
             }
-            Text(
-                text = "INTEGRITY",
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
-                letterSpacing = 1.1.sp,
-                color = Color.White.copy(alpha = 0.92f),
-                style = MaterialTheme.typography.labelSmall.copy(shadow = HudStrokeShadow),
-                modifier = Modifier.padding(top = 1.dp)
-            )
         }
     }
 }
@@ -1130,23 +1826,24 @@ private fun TrapezoidMirrorFrame(
 @Composable
 private fun LeaderboardStripRow(entry: LeaderboardEntry) {
     val badgeColor = RankBadgePalette.getOrElse(entry.rank - 1) { Color(0xFF6366F1) }
+    val rowSkew = parallelogramShape(0.20f)
     Row(
         modifier = Modifier
             .width(142.dp)
-            .height(20.dp)
+            .height(19.dp)
+            .clip(rowSkew)
             .background(
-                if (entry.isPlayer) Color(0xCC2A1A10) else Color(0x9E20232A)
+                if (entry.isPlayer) Color(0xCC3B1D0A) else Color(0x9A1E242E)
             )
             .then(
-                if (entry.isPlayer) Modifier.border(0.8.dp, RaceOrange.copy(alpha = 0.9f))
+                if (entry.isPlayer) Modifier.border(0.9.dp, RaceOrange.copy(alpha = 0.95f), rowSkew)
                 else Modifier
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Colored numeric rank square badge
         Box(
             modifier = Modifier
-                .size(20.dp)
+                .size(width = 22.dp, height = 19.dp)
                 .background(if (entry.isPlayer) RaceOrange else badgeColor),
             contentAlignment = Alignment.Center
         ) {
@@ -1170,11 +1867,10 @@ private fun LeaderboardStripRow(entry: LeaderboardEntry) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        // Tiny crisp checkered flag marker matching screenshot right edge
         CheckeredFlagIcon(
             modifier = Modifier
-                .padding(end = 3.dp)
-                .size(width = 14.dp, height = 10.dp)
+                .padding(end = 5.dp)
+                .size(width = 13.dp, height = 9.dp)
         )
     }
 }
@@ -1217,34 +1913,23 @@ private fun MinimalTrackOutline(
     }
     Canvas(modifier = modifier) {
         if (outline.size < 3) return@Canvas
-        drawRoundRect(
-            color = Color(0xC80B0F17),
-            cornerRadius = CornerRadius(12f, 12f),
-            size = size
-        )
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.22f),
-            cornerRadius = CornerRadius(12f, 12f),
-            size = size,
-            style = Stroke(width = 1.4f)
-        )
         scale(scaleX = size.width, scaleY = size.height, pivot = Offset.Zero) {
             drawPath(
                 cachedPath,
-                color = Color(0xEE111318),
-                style = Stroke(width = 7.4f / maxOf(size.width, 1f))
+                color = Color(0xAA0C1118),
+                style = Stroke(width = 8.4f / maxOf(size.width, 1f))
             )
             drawPath(
                 cachedPath,
                 color = Color.White.copy(alpha = 0.96f),
-                style = Stroke(width = 3.6f / maxOf(size.width, 1f))
+                style = Stroke(width = 4.2f / maxOf(size.width, 1f))
             )
         }
         cars.forEach { dot ->
             if (!dot.isPlayer) {
                 drawCircle(
                     color = Color(0xFF38BDF8),
-                    radius = 3.0f,
+                    radius = 3.2f,
                     center = Offset(dot.x * size.width, dot.y * size.height)
                 )
             }
@@ -1252,12 +1937,12 @@ private fun MinimalTrackOutline(
         cars.lastOrNull { it.isPlayer }?.let { player ->
             drawCircle(
                 color = Color.White,
-                radius = 5.5f,
+                radius = 5.8f,
                 center = Offset(player.x * size.width, player.y * size.height)
             )
             drawCircle(
                 color = CrimsonAlert,
-                radius = 3.4f,
+                radius = 3.6f,
                 center = Offset(player.x * size.width, player.y * size.height)
             )
         }

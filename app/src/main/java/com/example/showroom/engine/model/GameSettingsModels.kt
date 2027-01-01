@@ -302,7 +302,8 @@ data class ControlSettings(
     val vibrationEnabled: Boolean = true,
     val vibrationStrength: Float = 0.80f,
     val autoThrottleDefault: Boolean = true,
-    val steerSensitivity: Float = 1.0f
+    val steerSensitivity: Float = 1.0f,
+    val semiAutoAssist: Boolean = true
 )
 
 data class PowerUpSettings(
