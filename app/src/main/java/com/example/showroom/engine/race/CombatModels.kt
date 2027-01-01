@@ -12,13 +12,13 @@ enum class PowerUpType(
     val maxCharges: Int = 1,
     val isBagItem: Boolean = true
 ) {
-    NITRO("NITRO", 0xFF22D3EE, maxCharges = 1, isBagItem = false),
-    MINE("MINA", 0xFFFF6B1A, maxCharges = 1),
-    OIL_SLICK("ÓLEO", 0xFF8B9A3B, maxCharges = 1),
-    ENERGY_BOLT("DESCARGA", 0xFFFF2E63, maxCharges = 1),
-    REPAIR("REPARO", 0xFF22C55E, maxCharges = 1),
-    MACHINE_GUN("METRALHA", 0xFFFACC15, maxCharges = 3),
-    SHELLSHOCK("SHELLSHOCK", 0xFFA855F7, maxCharges = 1)
+    NITRO("NITRO", 0xFF00FF4C, maxCharges = 1, isBagItem = false),
+    MINE("MINA", 0xFFFF6E00, maxCharges = 1),
+    OIL_SLICK("ÓLEO", 0xFFF4F8FF, maxCharges = 1),
+    ENERGY_BOLT("DESCARGA", 0xFFFF1A2A, maxCharges = 1),
+    REPAIR("REPARO", 0xFFFFF000, maxCharges = 1),
+    MACHINE_GUN("METRALHA", 0xFF00D4FF, maxCharges = 3),
+    SHELLSHOCK("SHELLSHOCK", 0xFFA030FF, maxCharges = 1)
 }
 
 data class PowerUpSlot(

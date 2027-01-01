@@ -184,11 +184,11 @@ class CombatEffects3D(playerPaintHex: Long) {
                     if (p.respawnTimer > 0f) continue
                     if (!isWithinRange(p.position, camPos, 300f)) continue
                     val col = Color4.fromHex(p.type.colorHex)
-                    setVfxParams(shader, 0f, (p.id * 0.43f) % 10f, 0.56f, 1f)
-                    setVfxColors(shader, col.r, col.g, col.b, 0.85f, 0f, 0f, 0f, 0f)
+                    setVfxParams(shader, 0f, (p.id * 0.43f) % 10f, 0.85f, 1f)
+                    setVfxColors(shader, col.r, col.g, col.b, 0.95f, 0f, 0f, 0f, 0f)
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, p.position.x, p.position.y - 0.99f, p.position.z)
-                    Matrix.scaleM(modelMatrix, 0, 2.75f, 1f, 2.75f)
+                    Matrix.scaleM(modelMatrix, 0, 3.1f, 1f, 3.1f)
                     upload(shader, vpMatrix)
                     gndQuad.draw(shader)
                 }
@@ -239,9 +239,9 @@ class CombatEffects3D(playerPaintHex: Long) {
                     val py = p.position.y + 0.34f + bob
 
                     setVfxMode(shader, 9f)
-                    setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.10f, 0f)
-                    setVfxColors(shader, col.r, col.g, col.b, 0.95f, 1f, 1f, 1f, 1f)
-                    drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
+                    setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.42f, 0f)
+                    setVfxColors(shader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
+                    drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f, 1.56f)
 
                     // Crisp emissive icon glyph centered inside the glowing frosted square
                     val glyph = pickupGlyphBuffers[p.type]
@@ -548,58 +548,138 @@ class CombatEffects3D(playerPaintHex: Long) {
     }.build()
 
     private fun buildPickupGlyphMesh(type: PowerUpType, color: Color4) = MeshBuilder().apply {
-        val frameMat = VertexMaterial(0f, 0.10f, emissive = 2.85f, clearCoat = 0f)
-        val glyphMat = VertexMaterial(0f, 0.10f, emissive = 3.45f, clearCoat = 0f)
-        val white = Color4.fromHex(0xFFFFFF, 0.98f)
-        val accent = color.brighten(1.35f).withAlpha(0.95f)
+        val neonMat = VertexMaterial(0f, 0.08f, emissive = 4.2f, clearCoat = 0f)
+        val hotMat = VertexMaterial(0f, 0.06f, emissive = 4.8f, clearCoat = 0f)
+        val neon = color.brighten(1.18f).withAlpha(1.0f)
+        val hot = Color4(
+            r = (color.r * 0.42f + 0.58f).coerceIn(0f, 1f),
+            g = (color.g * 0.42f + 0.58f).coerceIn(0f, 1f),
+            b = (color.b * 0.42f + 0.58f).coerceIn(0f, 1f),
+            a = 1.0f
+        )
         val zOffsets = floatArrayOf(0.06f, -0.06f)
         for (zf in zOffsets) {
             when (type) {
                 PowerUpType.NITRO -> {
-                    addStrut(Vec3(-0.34f, -0.26f, zf), Vec3(0f, 0.12f, zf), 0.068f, 4, white, glyphMat)
-                    addStrut(Vec3(0f, 0.12f, zf), Vec3(0.34f, -0.26f, zf), 0.068f, 4, white, glyphMat)
-                    addStrut(Vec3(-0.28f, 0.04f, zf), Vec3(0f, 0.38f, zf), 0.062f, 4, white, glyphMat)
-                    addStrut(Vec3(0f, 0.38f, zf), Vec3(0.28f, 0.04f, zf), 0.062f, 4, white, glyphMat)
+                    // 3 stacked crisp outlined neon-green upward chevrons
+                    for (dy in floatArrayOf(-0.30f, -0.04f, 0.22f)) {
+                        addStrut(Vec3(-0.30f, dy - 0.14f, zf), Vec3(0f, dy + 0.16f, zf), 0.046f, 4, neon, neonMat)
+                        addStrut(Vec3(0f, dy + 0.16f, zf), Vec3(0.30f, dy - 0.14f, zf), 0.046f, 4, neon, neonMat)
+                        addStrut(Vec3(-0.24f, dy - 0.15f, zf + 0.01f), Vec3(0f, dy + 0.09f, zf + 0.01f), 0.024f, 4, hot, hotMat)
+                        addStrut(Vec3(0f, dy + 0.09f, zf + 0.01f), Vec3(0.24f, dy - 0.15f, zf + 0.01f), 0.024f, 4, hot, hotMat)
+                    }
                 }
                 PowerUpType.MINE -> {
+                    // Spiked sea-mine ring with hollow center + 8 sharp triangular spikes
+                    addFlatRing(Vec3(0f, 0f, zf), 0.21f, 0.27f, 16, neon, neonMat)
+                    addFlatRing(Vec3(0f, 0f, zf + 0.01f), 0.065f, 0.105f, 12, hot, hotMat)
                     for (i in 0 until 8) {
                         val a = i * (PI.toFloat() / 4f)
-                        addStrut(
-                            Vec3(cos(a) * 0.14f, sin(a) * 0.14f, zf),
-                            Vec3(cos(a) * 0.44f, sin(a) * 0.44f, zf),
-                            0.048f, 4, white, glyphMat
-                        )
+                        val perpX = -sin(a) * 0.065f
+                        val perpY = cos(a) * 0.065f
+                        val bx = cos(a) * 0.26f
+                        val by = sin(a) * 0.26f
+                        val tx = cos(a) * 0.48f
+                        val ty = sin(a) * 0.48f
+                        addStrut(Vec3(bx + perpX, by + perpY, zf), Vec3(tx, ty, zf), 0.022f, 4, hot, hotMat)
+                        addStrut(Vec3(bx - perpX, by - perpY, zf), Vec3(tx, ty, zf), 0.022f, 4, hot, hotMat)
                     }
-                    addPolygonDisc(Vec3(0f, 0f, zf), 0.24f, 12, white, glyphMat)
                 }
                 PowerUpType.OIL_SLICK -> {
-                    addTri(Vec3(0f, 0.46f, zf), Vec3(-0.30f, -0.02f, zf), Vec3(0.30f, -0.02f, zf), white, glyphMat)
-                    addTri(Vec3(0f, 0.46f, zf), Vec3(0.30f, -0.02f, zf), Vec3(-0.30f, -0.02f, zf), white, glyphMat)
-                    addPolygonDisc(Vec3(0f, -0.10f, zf), 0.30f, 12, white, glyphMat)
+                    // Teardrop floating over undulating splash puddle
+                    val dropTop = Vec3(0f, 0.45f, zf)
+                    addStrut(dropTop, Vec3(-0.20f, 0.08f, zf), 0.030f, 4, neon, neonMat)
+                    addStrut(dropTop, Vec3(0.20f, 0.08f, zf), 0.030f, 4, neon, neonMat)
+                    addFlatRing(Vec3(0f, 0.06f, zf), 0.16f, 0.21f, 14, hot, hotMat)
+                    // Wide splash base ellipse + side flicks
+                    for (i in 0 until 12) {
+                        val a0 = i * (PI.toFloat() * 2f / 12f)
+                        val a1 = (i + 1) * (PI.toFloat() * 2f / 12f)
+                        addStrut(
+                            Vec3(cos(a0) * 0.40f, -0.26f + sin(a0) * 0.11f, zf),
+                            Vec3(cos(a1) * 0.40f, -0.26f + sin(a1) * 0.11f, zf),
+                            0.026f, 4, neon, neonMat
+                        )
+                    }
+                    addStrut(Vec3(-0.34f, -0.14f, zf), Vec3(-0.44f, 0.02f, zf), 0.020f, 4, hot, hotMat)
+                    addStrut(Vec3(0.34f, -0.14f, zf), Vec3(0.44f, 0.02f, zf), 0.020f, 4, hot, hotMat)
                 }
                 PowerUpType.ENERGY_BOLT -> {
-                    addStrut(Vec3(0.14f, 0.46f, zf), Vec3(-0.22f, 0.02f, zf), 0.072f, 4, white, glyphMat)
-                    addStrut(Vec3(-0.22f, 0.02f, zf), Vec3(0.16f, 0.02f, zf), 0.068f, 4, white, glyphMat)
-                    addStrut(Vec3(0.16f, 0.02f, zf), Vec3(-0.18f, -0.46f, zf), 0.072f, 4, white, glyphMat)
+                    // SHUNT: Glowing upper sphere trailing jagged red energy flare spikes downward
+                    addFlatRing(Vec3(0f, 0.19f, zf), 0.15f, 0.21f, 14, hot, hotMat)
+                    addPolygonDisc(Vec3(0f, 0.19f, zf - 0.005f), 0.15f, 12, neon.withAlpha(0.55f), neonMat)
+                    val flareAngles = floatArrayOf(-2.55f, -2.18f, -1.85f, -1.57f, -1.29f, -0.96f, -0.59f)
+                    val flareLens = floatArrayOf(0.42f, 0.50f, 0.46f, 0.65f, 0.46f, 0.50f, 0.42f)
+                    for (i in flareAngles.indices) {
+                        val a = flareAngles[i]
+                        val tipR = flareLens[i]
+                        addStrut(
+                            Vec3(cos(a) * 0.21f, 0.19f + sin(a) * 0.21f, zf),
+                            Vec3(cos(a) * tipR, 0.19f + sin(a) * tipR, zf),
+                            0.026f, 4, if (i == 3) hot else neon, if (i == 3) hotMat else neonMat
+                        )
+                    }
                 }
                 PowerUpType.REPAIR -> {
-                    // Wrench (chave de boca) matching HUD
-                    addStrut(Vec3(-0.30f, -0.34f, zf), Vec3(0.18f, 0.16f, zf), 0.088f, 4, white, glyphMat)
-                    addStrut(Vec3(0.08f, 0.28f, zf), Vec3(0.28f, 0.40f, zf), 0.068f, 4, white, glyphMat)
-                    addStrut(Vec3(0.28f, 0.40f, zf), Vec3(0.42f, 0.24f, zf), 0.056f, 4, white, glyphMat)
-                    addStrut(Vec3(0.24f, 0.06f, zf), Vec3(0.38f, 0.18f, zf), 0.062f, 4, white, glyphMat)
-                    addPolygonDisc(Vec3(-0.31f, -0.34f, zf), 0.12f, 10, white, glyphMat)
+                    // Outlined medical cross + diagonal open-end wrench in neon yellow
+                    val cPts = listOf(
+                        Vec3(-0.14f, 0.36f, zf - 0.01f), Vec3(0.14f, 0.36f, zf - 0.01f),
+                        Vec3(0.14f, 0.14f, zf - 0.01f), Vec3(0.36f, 0.14f, zf - 0.01f),
+                        Vec3(0.36f, -0.14f, zf - 0.01f), Vec3(0.14f, -0.14f, zf - 0.01f),
+                        Vec3(0.14f, -0.36f, zf - 0.01f), Vec3(-0.14f, -0.36f, zf - 0.01f),
+                        Vec3(-0.14f, -0.14f, zf - 0.01f), Vec3(-0.36f, -0.14f, zf - 0.01f),
+                        Vec3(-0.36f, 0.14f, zf - 0.01f), Vec3(-0.14f, 0.14f, zf - 0.01f)
+                    )
+                    for (i in cPts.indices) {
+                        addStrut(cPts[i], cPts[(i + 1) % cPts.size], 0.022f, 4, neon, neonMat)
+                    }
+                    addStrut(Vec3(-0.24f, -0.24f, zf + 0.01f), Vec3(0.24f, 0.24f, zf + 0.01f), 0.052f, 4, hot, hotMat)
+                    addFlatRing(Vec3(0.27f, 0.27f, zf + 0.01f), 0.06f, 0.115f, 10, hot, hotMat)
+                    addFlatRing(Vec3(-0.27f, -0.27f, zf + 0.01f), 0.06f, 0.115f, 10, hot, hotMat)
                 }
                 PowerUpType.MACHINE_GUN -> {
-                    for (bx in floatArrayOf(-0.28f, 0f, 0.28f)) {
-                        addStrut(Vec3(bx, -0.34f, zf), Vec3(bx, 0.18f, zf), 0.075f, 5, white, glyphMat)
-                        addStrut(Vec3(bx, 0.18f, zf), Vec3(bx, 0.38f, zf), 0.045f, 4, accent, frameMat)
+                    // BOLT: 3 vertical neon-cyan missiles/bullets (center taller) with thruster flames
+                    val xs = floatArrayOf(-0.27f, 0f, 0.27f)
+                    val topYs = floatArrayOf(0.28f, 0.44f, 0.28f)
+                    for (i in xs.indices) {
+                        val bx = xs[i]
+                        val ty = topYs[i]
+                        addStrut(Vec3(bx - 0.075f, -0.16f, zf), Vec3(bx - 0.075f, ty - 0.18f, zf), 0.022f, 4, neon, neonMat)
+                        addStrut(Vec3(bx + 0.075f, -0.16f, zf), Vec3(bx + 0.075f, ty - 0.18f, zf), 0.022f, 4, neon, neonMat)
+                        addStrut(Vec3(bx - 0.075f, ty - 0.18f, zf), Vec3(bx, ty, zf), 0.024f, 4, hot, hotMat)
+                        addStrut(Vec3(bx + 0.075f, ty - 0.18f, zf), Vec3(bx, ty, zf), 0.024f, 4, hot, hotMat)
+                        addStrut(Vec3(bx - 0.08f, -0.16f, zf), Vec3(bx + 0.08f, -0.16f, zf), 0.022f, 4, hot, hotMat)
+                        addStrut(Vec3(bx, -0.18f, zf), Vec3(bx, -0.42f, zf), 0.024f, 4, hot, hotMat)
                     }
                 }
                 PowerUpType.SHELLSHOCK -> {
-                    addFlatRing(Vec3(0f, 0f, zf), 0.36f, 0.44f, 16, white, glyphMat)
-                    addFlatRing(Vec3(0f, 0f, zf), 0.19f, 0.26f, 14, Color4.fromHex(0xE9D5FF, 0.96f), frameMat)
-                    addPolygonDisc(Vec3(0f, 0f, zf), 0.10f, 10, white, glyphMat)
+                    // SHOCK: Half-dome shield sitting on elliptical base with jagged lightning bolts erupting!
+                    for (i in 0 until 12) {
+                        val a0 = i * (PI.toFloat() * 2f / 12f)
+                        val a1 = (i + 1) * (PI.toFloat() * 2f / 12f)
+                        addStrut(
+                            Vec3(cos(a0) * 0.34f, -0.22f + sin(a0) * 0.09f, zf),
+                            Vec3(cos(a1) * 0.34f, -0.22f + sin(a1) * 0.09f, zf),
+                            0.024f, 4, neon, neonMat
+                        )
+                    }
+                    for (i in 0 until 10) {
+                        val a0 = i * (PI.toFloat() / 10f)
+                        val a1 = (i + 1) * (PI.toFloat() / 10f)
+                        addStrut(
+                            Vec3(cos(a0) * 0.34f, -0.22f + sin(a0) * 0.34f, zf),
+                            Vec3(cos(a1) * 0.34f, -0.22f + sin(a1) * 0.34f, zf),
+                            0.028f, 4, hot, hotMat
+                        )
+                    }
+                    // Center & side jagged lightning arcs
+                    addStrut(Vec3(0f, 0.12f, zf), Vec3(-0.08f, 0.28f, zf), 0.028f, 4, hot, hotMat)
+                    addStrut(Vec3(-0.08f, 0.28f, zf), Vec3(0.06f, 0.32f, zf), 0.028f, 4, hot, hotMat)
+                    addStrut(Vec3(0.06f, 0.32f, zf), Vec3(-0.02f, 0.48f, zf), 0.028f, 4, hot, hotMat)
+                    addStrut(Vec3(-0.20f, 0.04f, zf), Vec3(-0.34f, 0.22f, zf), 0.022f, 4, neon, neonMat)
+                    addStrut(Vec3(-0.34f, 0.22f, zf), Vec3(-0.46f, 0.34f, zf), 0.020f, 4, neon, neonMat)
+                    addStrut(Vec3(0.20f, 0.04f, zf), Vec3(0.34f, 0.22f, zf), 0.022f, 4, neon, neonMat)
+                    addStrut(Vec3(0.34f, 0.22f, zf), Vec3(0.46f, 0.34f, zf), 0.020f, 4, neon, neonMat)
                 }
             }
         }

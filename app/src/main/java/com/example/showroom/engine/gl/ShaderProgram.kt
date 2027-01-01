@@ -901,17 +901,19 @@ class ShaderProgram {
                     }
                 }
 
-                // Mode 9: Blur Holographic Pickup Aura (matches image_f48c0758.png: frosted neon rounded square)
+                // Mode 9: High-intensity Neon Holographic Pickup Badge
                 if (mode < 9.5) {
-                    float pulse = 0.92 + 0.08 * sin(uTime * 4.8 + seed * 5.0);
-                    float d = sdRoundedBox(uv, vec2(0.54, 0.54), 0.14);
-                    float fill = smoothstep(0.04, -0.05, d) * 0.28;
-                    float rim = exp(-(d * d) * 190.0) * 1.15;
-                    float innerGlow = smoothstep(0.02, -0.35, d) * 0.22;
-                    float bloom = exp(-max(d, 0.0) * 5.2) * smoothstep(0.45, 0.0, d) * 0.52;
-                    float scan = 0.92 + 0.08 * sin(uv.y * 24.0 - uTime * 8.0);
-                    vec3 col = mix(uVfxColor.rgb, vec3(1.0), rim * 0.55) * (fill + rim + innerGlow + bloom) * scan * pulse;
-                    float a = clamp((fill + rim * 0.92 + innerGlow + bloom * 0.72) * intensity, 0.0, 1.0);
+                    float pulse = 0.92 + 0.08 * sin(uTime * 5.2 + seed * 5.0);
+                    float d = sdRoundedBox(uv, vec2(0.56, 0.56), 0.14);
+                    float fill = smoothstep(0.03, -0.06, d) * 0.18;
+                    float rim = exp(-(d * d) * 185.0) * 1.65;
+                    float innerRim = exp(-((d + 0.055) * (d + 0.055)) * 260.0) * 0.52;
+                    float innerGlow = smoothstep(0.02, -0.32, d) * 0.16;
+                    float bloom = exp(-max(d, 0.0) * 3.8) * smoothstep(0.58, 0.0, d) * 0.88;
+                    float scan = 0.95 + 0.05 * sin(uv.y * 24.0 - uTime * 8.0);
+                    vec3 hotCol = mix(uVfxColor.rgb, vec3(1.0), clamp(rim * 0.42, 0.0, 0.72));
+                    vec3 col = hotCol * (fill + rim + innerRim + innerGlow + bloom) * scan * pulse;
+                    float a = clamp((fill + rim * 0.96 + innerRim * 0.7 + innerGlow + bloom * 0.82) * intensity, 0.0, 1.0);
                     if (a < 0.008) discard;
                     return vec4(col * intensity, a);
                 }
