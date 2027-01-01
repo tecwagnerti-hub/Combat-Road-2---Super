@@ -244,48 +244,48 @@ fun BlurPowerUpBag(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 safeSlots.forEachIndexed { idx, slot ->
                     val hasItem = slot != null
                     val isSelected = hasItem && idx == activeIdx
                     val neonColor = slot?.let { Color(it.type.colorHex) } ?: Color.Transparent
-                    val hotCoreColor = if (hasItem) lerp(neonColor, Color.White, 0.62f) else Color.White.copy(alpha = 0.16f)
+                    val hotCoreColor = if (hasItem) lerp(neonColor, Color.White, 0.72f) else Color.White.copy(alpha = 0.16f)
 
                     val animScale by animateFloatAsState(
                         targetValue = when {
-                            isSelected -> 1.28f
-                            hasItem -> 0.90f
-                            else -> 0.84f
+                            isSelected -> 1.24f
+                            hasItem -> 0.88f
+                            else -> 0.80f
                         },
                         animationSpec = spring(stiffness = 380f, dampingRatio = 0.76f),
                         label = "bag_tile_scale_$idx"
                     )
                     val animOffsetY by animateFloatAsState(
-                        targetValue = if (isSelected) 2f else 0f,
+                        targetValue = if (isSelected) 0f else 1f,
                         animationSpec = spring(stiffness = 380f, dampingRatio = 0.78f),
                         label = "bag_tile_y_$idx"
                     )
 
                     val tiltY = when (idx) {
-                        0 -> 14f
-                        2 -> -14f
+                        0 -> 12f
+                        2 -> -12f
                         else -> 0f
                     }
                     val tiltZ = when (idx) {
-                        0 -> -4f
-                        2 -> 4f
+                        0 -> -3f
+                        2 -> 3f
                         else -> 0f
                     }
-                    val tiltX = if (isSelected) 7f else 4f
-                    val emptyTileShape = RoundedCornerShape(10.dp)
+                    val tiltX = if (isSelected) 5f else 3f
+                    val emptyTileShape = RoundedCornerShape(9.dp)
 
                     Box(
                         modifier = Modifier
                             .zIndex(if (isSelected) 2f else 1f)
                             .minimumInteractiveComponentSize()
-                            .size(width = 50.dp, height = 50.dp)
+                            .size(width = 44.dp, height = 44.dp)
                             .graphicsLayer {
                                 cameraDistance = 12f * density.density
                                 scaleX = animScale
@@ -301,39 +301,73 @@ fun BlurPowerUpBag(
                         if (hasItem && slot != null) {
                             val painter = painterResource(powerUpDrawableRes(slot.type))
 
-                            // Amplified outer neon radial aura behind the exact artwork
+                            // Blur-style luminous colored square glow cube behind the white-hot icon glyph
                             Box(
                                 modifier = Modifier
-                                    .size(if (isSelected) 78.dp else 56.dp)
+                                    .size(if (isSelected) 76.dp else 54.dp)
                                     .background(
                                         Brush.radialGradient(
                                             colors = listOf(
-                                                neonColor.copy(alpha = if (isSelected) 0.92f else 0.48f),
-                                                neonColor.copy(alpha = if (isSelected) 0.40f else 0.16f),
+                                                neonColor.copy(alpha = if (isSelected) 0.96f else 0.56f),
+                                                neonColor.copy(alpha = if (isSelected) 0.48f else 0.22f),
                                                 Color.Transparent
                                             )
                                         )
                                     )
                             )
 
-                            // Soft magnified glow pass beneath sharp icon for extra-strong neon
+                            // Translucent glowing colored tile body framing the white-hot glyph lines
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelected) 40.dp else 36.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                lerp(neonColor, Color.White, 0.22f).copy(alpha = if (isSelected) 0.34f else 0.20f),
+                                                neonColor.copy(alpha = if (isSelected) 0.48f else 0.28f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.0.dp,
+                                        color = lerp(neonColor, Color.White, 0.55f).copy(alpha = if (isSelected) 0.92f else 0.58f),
+                                        shape = RoundedCornerShape(9.dp)
+                                    )
+                            )
+
+                            // Soft magnified colored bloom pass beneath the icon
                             Image(
                                 painter = painter,
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .size(if (isSelected) 54.dp else 46.dp)
-                                    .alpha(if (isSelected) 0.62f else 0.36f)
+                                    .size(if (isSelected) 48.dp else 40.dp)
+                                    .alpha(if (isSelected) 0.65f else 0.38f)
                             )
 
-                            // Exact cropped neon icon straight from the user's reference image
+                            // Exact cropped icon artwork
                             Image(
                                 painter = painter,
                                 contentDescription = slot.type.shortLabel,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .alpha(if (isSelected) 1.0f else 0.86f)
+                                    .alpha(if (isSelected) 1.0f else 0.88f)
+                            )
+
+                            // Blur white-hot core gleam so glyph lines read crisp & luminous like Blur
+                            Image(
+                                painter = painter,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                                    Color.White.copy(alpha = if (isSelected) 0.72f else 0.48f),
+                                    androidx.compose.ui.graphics.BlendMode.SrcAtop
+                                ),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .alpha(if (isSelected) 0.52f else 0.30f)
                             )
 
                             // Charge counter badge (3 -> 2 -> 1 on Bolt / Machine Gun)
@@ -341,7 +375,7 @@ fun BlurPowerUpBag(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(2.dp)
+                                        .padding(1.dp)
                                         .clip(CircleShape)
                                         .background(AsphaltObsidian.copy(alpha = 0.92f))
                                         .border(1.2.dp, hotCoreColor, CircleShape)
@@ -361,7 +395,7 @@ fun BlurPowerUpBag(
                             // Empty slot: completely hollow dark rounded outline with nothing inside
                             Box(
                                 modifier = Modifier
-                                    .size(width = 40.dp, height = 38.dp)
+                                    .size(width = 36.dp, height = 34.dp)
                                     .clip(emptyTileShape)
                                     .background(
                                         Brush.verticalGradient(

@@ -16,7 +16,8 @@ object TrackCatalog {
         TrackDefinitionsB.MONACO,
         TrackDefinitionsB.MONZA,
         TrackDefinitionsB.SUZUKA,
-        TrackDefinitionsB.SILVERSTONE_METRO_LOOP
+        TrackDefinitionsB.SILVERSTONE_METRO_LOOP,
+        TrackDefinitionsB.LONG_BEACH_DOCKS
     )
 
     private val byId: Map<String, TrackDefinition> = allDefinitions.associateBy { it.id }

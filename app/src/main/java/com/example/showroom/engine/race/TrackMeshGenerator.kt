@@ -149,10 +149,10 @@ object TrackMeshGenerator {
             clearCoat = (wetness * 0.45f).coerceIn(0f, 0.40f)
         )
         val grassMat = VertexMaterial(
-            metallic = if (biome == TrackBiome.MONACO_HARBOR) 0.18f else 0f,
-            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else 0.89f,
+            metallic = if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.INDUSTRIAL_DOCKS) 0.16f else 0f,
+            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else if (biome == TrackBiome.INDUSTRIAL_DOCKS) 0.58f else 0.89f,
             emissive = 0f,
-            clearCoat = if (biome == TrackBiome.MONACO_HARBOR) 0.65f else 0f
+            clearCoat = if (biome == TrackBiome.MONACO_HARBOR) 0.65f else if (biome == TrackBiome.INDUSTRIAL_DOCKS) 0.32f else 0f
         )
         val railMat = VertexMaterial.STEEL_STRUCT
         val matteMat = VertexMaterial.CONCRETE_MATTE
@@ -346,6 +346,7 @@ object TrackMeshGenerator {
                 val shoulderCol = when {
                     biome == TrackBiome.MONACO_HARBOR -> Color4.fromHex(0x474E57)
                     biome == TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x161E30)
+                    biome == TrackBiome.INDUSTRIAL_DOCKS -> Color4.fromHex(0x3B4450)
                     s0.kerbLeft || s0.kerbRight -> gravel
                     (i / 4) % 2 == 0 -> grassNear
                     else -> grassAlt
@@ -504,6 +505,24 @@ object TrackMeshGenerator {
                         val yachtPos = Vec3(s0.position.x - r0.x * (hw0 + 32f), VALLEY_Y + 0.2f, s0.position.z - r0.z * (hw0 + 32f))
                         if (isClearOfTrack(track, yachtPos, 24f)) {
                             TrackPropsBuilder.buildMonacoYacht(mbProps, yachtPos, atan2(s0.forward.x, s0.forward.z) + 0.3f, 0.85f + (i % 3) * 0.22f)
+                        }
+                    }
+                }
+            } else if (biome == TrackBiome.INDUSTRIAL_DOCKS) {
+                // Stacked colorful shipping containers & harbor gantry cranes lining the waterfront apron!
+                val dockStep = maxOf(buildingStep, 12)
+                if (i % dockStep == 0 && !s0.isTunnel && !s0.isBridge) {
+                    val side = if ((i / dockStep) % 2 == 0) 1f else -1f
+                    val dist = 16.5f + ((i * 5) % 10)
+                    val cPos = Vec3(s0.position.x + r0.x * (side * (hw0 + dist)), s0.position.y - 0.1f, s0.position.z + r0.z * (side * (hw0 + dist)))
+                    if (isClearOfTrack(track, cPos, 14f)) {
+                        val yaw = atan2(s0.forward.x, s0.forward.z) + (if (i % 3 == 0) 0f else 1.57f)
+                        TrackPropsBuilder.buildDockContainerStack(mbProps, cPos, yaw, i, mbPropShadows)
+                    }
+                    if (i % (dockStep * 3) == 0) {
+                        val cranePos = Vec3(s0.position.x - r0.x * (side * (hw0 + 34f)), VALLEY_Y, s0.position.z - r0.z * (side * (hw0 + 34f)))
+                        if (isClearOfTrack(track, cranePos, 24f)) {
+                            TrackPropsBuilder.buildHarborGantryCrane(mbProps, mbEmissives, cranePos, atan2(s0.forward.x, s0.forward.z), i)
                         }
                     }
                 }
@@ -678,7 +697,7 @@ object TrackMeshGenerator {
         val valleyCol = Color4.fromHex(theme.grassFarHex)
         val valleySegs = 32
         val valleyR = maxR * 3.0f
-        val valleyMat = if (biome == TrackBiome.MONACO_HARBOR) {
+        val valleyMat = if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.INDUSTRIAL_DOCKS) {
             VertexMaterial(metallic = 0.25f, roughness = 0.18f, emissive = 0f, clearCoat = 0.80f)
         } else {
             VertexMaterial(0f, 0.89f, 0f, 0f)
@@ -738,6 +757,15 @@ object TrackMeshGenerator {
                     42f + (i % 3) * 14f, h * 0.5f, 42f + ((i + 1) % 3) * 14f, 2f,
                     Color4.fromHex(0x0D1528), VertexMaterial.STEEL_STRUCT, rotY = a
                 )
+            } else if (biome == TrackBiome.INDUSTRIAL_DOCKS) {
+                // Distant port warehouse silhouettes & silos across the harbor bay
+                val whH = 26f + (i % 4) * 14f
+                val whCol = if (i % 2 == 0) Color4.fromHex(0x28323D) else Color4.fromHex(0x36414F)
+                mb.addChamferedPrism(
+                    Vec3(hx, whH * 0.5f - 2f, hz),
+                    52f + (i % 3) * 16f, whH * 0.5f, 34f + ((i + 1) % 3) * 12f, 1.5f,
+                    whCol, VertexMaterial.STEEL_STRUCT, rotY = a
+                )
             } else {
                 val baseHillCol = if (i % 2 == 0) Color4.fromHex(theme.grassFarHex) else Color4.fromHex(theme.cliffHex)
                 val sunFacing = (cos(a) * theme.sunDirX + sin(a) * theme.sunDirZ)
@@ -778,7 +806,7 @@ object TrackMeshGenerator {
                             rad * 0.24f, bH * 0.5f, rad * 0.24f, 1f,
                             Color4.fromHex(0x101A30), VertexMaterial.STEEL_STRUCT
                         )
-                    } else if (biome != TrackBiome.MONACO_HARBOR) {
+                    } else if (biome != TrackBiome.MONACO_HARBOR && biome != TrackBiome.INDUSTRIAL_DOCKS) {
                         val col = when (pSeed % 3) {
                             0 -> Color4.fromHex(theme.grassNearHex)
                             1 -> Color4.fromHex(theme.grassFarHex)

@@ -30,6 +30,7 @@ class CombatEffects3D(playerPaintHex: Long) {
     private var billboardQuadBuffer: GlMeshBuffer? = null
     private var groundQuadBuffer: GlMeshBuffer? = null
     private var pickupGlyphBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupSlabBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupTextures: Map<PowerUpType, Int> = emptyMap()
     private var debrisBuffers: Array<GlMeshBuffer?> = arrayOfNulls(4)
 
@@ -71,10 +72,12 @@ class CombatEffects3D(playerPaintHex: Long) {
 
         if (enableCombatAssets) {
             val glyphs = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            val slabs = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
             val texMap = HashMap<PowerUpType, Int>(PowerUpType.entries.size)
             val expectedBytes = ICON_TEX_SIZE * ICON_TEX_SIZE * 4
             for (type in PowerUpType.entries) {
                 val col = Color4.fromHex(type.colorHex)
+                slabs[type] = GlMeshBuffer(buildPickup3DSlabMesh(col))
                 val rawBytes = try {
                     iconRgbaLoader?.invoke(type)
                         ?: CombatEffects3D::class.java.getResourceAsStream("/${iconRawName(type)}.rgba")?.use { it.readBytes() }
@@ -90,9 +93,11 @@ class CombatEffects3D(playerPaintHex: Long) {
             }
             pickupTextures = texMap
             pickupGlyphBuffers = glyphs
+            pickupSlabBuffers = slabs
         } else {
             pickupTextures = emptyMap()
             pickupGlyphBuffers = emptyMap()
+            pickupSlabBuffers = emptyMap()
         }
 
         // Real painted car body / carbon / glass / hot ember debris shards for crashes
@@ -108,6 +113,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         billboardQuadBuffer?.release()
         groundQuadBuffer?.release()
         pickupGlyphBuffers.values.forEach { it.release() }
+        pickupSlabBuffers.values.forEach { it.release() }
         if (pickupTextures.isNotEmpty()) {
             val ids = pickupTextures.values.toIntArray()
             GLES20.glDeleteTextures(ids.size, ids, 0)
@@ -123,6 +129,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         billboardQuadBuffer = null
         groundQuadBuffer = null
         pickupGlyphBuffers = emptyMap()
+        pickupSlabBuffers = emptyMap()
         pickupTextures = emptyMap()
         debrisBuffers = arrayOfNulls(4)
     }
@@ -311,13 +318,42 @@ class CombatEffects3D(playerPaintHex: Long) {
                 }
             }
 
-            // 3b. Exact pixel-faithful Power-Up icons matching the Bag (premultiplied alpha, single crisp pass!)
+            // 3b. Real 3D rotating Blur-style glowing power-up slabs (extruded neon cube + front/back white-core icon faces!)
             if (combat.pickupsVisible) {
+                // First pass: solid glowing 3D extruded beveled slab rims (real volume from every angle!)
+                GLES20.glUseProgram(sceneShader.programId)
+                GLES20.glDisable(GLES20.GL_BLEND)
+                GLES20.glDepthMask(true)
+                for (p in combat.pickups) {
+                    if (p.respawnTimer > 0f) continue
+                    val dx = p.position.x - camPos.x
+                    val dz = p.position.z - camPos.z
+                    val distSq = dx * dx + dz * dz
+                    if (distSq > maxPickupDist * maxPickupDist) continue
+                    if (dx * fwdX + dz * fwdZ < -4f) continue
+                    val slabBuf = pickupSlabBuffers[p.type] ?: continue
+                    val bob = sin(elapsedTime * 3.4f + p.id * 1.1f) * 0.14f
+                    val py = p.position.y + 0.42f + bob
+                    val spinYaw = (elapsedTime * 54f + p.id * 41f) % 360f
+                    val tiltRoll = sin(elapsedTime * 2.1f + p.id * 0.8f) * 6f
+                    val pulse = 0.96f + 0.06f * sin(elapsedTime * 4.4f + p.id * 0.67f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
+                    Matrix.rotateM(modelMatrix, 0, spinYaw, 0f, 1f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, tiltRoll, 0f, 0f, 1f)
+                    Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+                    upload(sceneShader, vpMatrix)
+                    slabBuf.draw(sceneShader)
+                }
+
+                // Second pass: glowing colored aura + crisp front/back white-core Blur icon faces locked to the 3D slab!
+                GLES20.glUseProgram(vfxShader.programId)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glDepthMask(false)
                 if (vfxShader.uVfxTex >= 0) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glUniform1i(vfxShader.uVfxTex, 0)
                 }
-                var usedVfxAfterFallback = false
                 var usingPremultBlend = false
                 for (p in combat.pickups) {
                     if (p.respawnTimer > 0f) continue
@@ -327,16 +363,26 @@ class CombatEffects3D(playerPaintHex: Long) {
                     if (distSq > maxPickupDist * maxPickupDist) continue
                     if (dx * fwdX + dz * fwdZ < -4f) continue
                     val col = cachedPickupColors[p.type] ?: continue
-                    val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.12f
-                    val py = p.position.y + 0.36f + bob
-                    val pulse = 0.96f + 0.04f * sin(elapsedTime * 4.4f + p.id * 0.67f)
+                    val bob = sin(elapsedTime * 3.4f + p.id * 1.1f) * 0.14f
+                    val py = p.position.y + 0.42f + bob
+                    val spinYaw = (elapsedTime * 54f + p.id * 41f) % 360f
+                    val tiltRoll = sin(elapsedTime * 2.1f + p.id * 0.8f) * 6f
+                    val pulse = 0.96f + 0.06f * sin(elapsedTime * 4.4f + p.id * 0.67f)
                     val texId = pickupTextures[p.type]
 
-                    if (texId != null && texId != 0) {
-                        if (usedVfxAfterFallback) {
-                            GLES20.glUseProgram(vfxShader.programId)
-                            usedVfxAfterFallback = false
+                    // Soft additive outer Blur neon bloom halo around the 3D cube (distance-culled)
+                    if (!isMirror && distSq < 150f * 150f) {
+                        if (usingPremultBlend) {
+                            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                            usingPremultBlend = false
                         }
+                        setVfxMode(vfxShader, 9f)
+                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 0.56f * pulse, 0f)
+                        setVfxColors(vfxShader, col.r, col.g, col.b, 0.72f, 1f, 1f, 1f, 1f)
+                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f * pulse, 1.56f * pulse)
+                    }
+
+                    if (texId != null && texId != 0) {
                         if (!usingPremultBlend) {
                             GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
                             usingPremultBlend = true
@@ -344,39 +390,23 @@ class CombatEffects3D(playerPaintHex: Long) {
                         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
                         setVfxMode(vfxShader, 11f)
                         setVfxColors(vfxShader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
-                        setVfxParams(vfxShader, 0f, 0f, pulse, 0f)
-                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.30f, 1.30f)
+                        setVfxParams(vfxShader, 0f, 0f, 1.05f * pulse, 0f)
+                        // Front face (+Z) and Back face (-Z) of the rotating 3D glowing slab
+                        drawSlabFace(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, spinYaw, tiltRoll, 0.21f, 0.66f * pulse, false)
+                        drawSlabFace(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, spinYaw, tiltRoll, -0.21f, 0.66f * pulse, true)
                     } else {
-                        if (usedVfxAfterFallback) {
-                            GLES20.glUseProgram(vfxShader.programId)
-                            usedVfxAfterFallback = false
-                        }
-                        if (usingPremultBlend) {
-                            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
-                            usingPremultBlend = false
-                        }
-                        setVfxMode(vfxShader, 9f)
-                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 1.0f, 0f)
-                        setVfxColors(vfxShader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
-                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.44f, 1.44f)
-
                         val glyph = pickupGlyphBuffers[p.type]
                         if (glyph != null) {
                             GLES20.glUseProgram(sceneShader.programId)
-                            usedVfxAfterFallback = true
-                            val faceYawDeg = Math.toDegrees(
-                                atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
-                            ).toFloat()
                             Matrix.setIdentityM(modelMatrix, 0)
                             Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
-                            Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
+                            Matrix.rotateM(modelMatrix, 0, spinYaw, 0f, 1f, 0f)
+                            Matrix.rotateM(modelMatrix, 0, tiltRoll, 0f, 0f, 1f)
                             upload(sceneShader, vpMatrix)
                             glyph.draw(sceneShader)
+                            GLES20.glUseProgram(vfxShader.programId)
                         }
                     }
-                }
-                if (usedVfxAfterFallback) {
-                    GLES20.glUseProgram(vfxShader.programId)
                 }
                 if (usingPremultBlend) {
                     GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
@@ -492,6 +522,62 @@ class CombatEffects3D(playerPaintHex: Long) {
                 }
             }
 
+            // 3g2. Pulsing scarlet-crimson Descarga energy aura enveloping player & rival cars when hit or targeted!
+            if (physics.scarletEnergyTimer > 0f) {
+                val p = physics.renderPosition
+                val fade = (physics.scarletEnergyTimer / 1.65f).coerceIn(0.18f, 1.0f)
+                val pulse = 0.92f + 0.22f * sin(elapsedTime * 34f)
+                setVfxMode(vfxShader, 3f)
+                setVfxColors(vfxShader, 1.0f, 0.08f, 0.18f, 0.95f, 1.0f, 0.42f, 0.28f, 1.0f)
+                setVfxParams(vfxShader, (elapsedTime * 0.9f) % 1f, 2.3f, 1.15f * fade * pulse, 1f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, p.x, p.y + 0.95f, p.z, 2.95f * pulse, 2.25f * pulse)
+                setVfxMode(vfxShader, 4f)
+                setVfxColors(vfxShader, 1.0f, 0.08f, 0.20f, 0.95f, 1.0f, 0.52f, 0.36f, 1.0f)
+                setVfxParams(vfxShader, (elapsedTime * 2.4f) % 1f, 4.1f, 1.25f * fade, 0f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, p.x, p.y + 0.55f, p.z)
+                Matrix.rotateM(modelMatrix, 0, elapsedTime * 220f, 0f, 1f, 0f)
+                Matrix.scaleM(modelMatrix, 0, 3.1f * pulse, 1f, 3.8f * pulse)
+                upload(vfxShader, vpMatrix)
+                gndQuad.draw(vfxShader)
+            }
+            for (rIdx in physics.rivals.indices) {
+                val r = physics.rivals[rIdx]
+                if (r.respawnTimer > 0f) continue
+                var isBoltTarget = false
+                if (r.scarletEnergyTimer <= 0f) {
+                    for (pr in combat.projectiles) {
+                        if (pr.active && pr.kind == ProjectileKind.ENERGY_BOLT && pr.targetIndex == rIdx) {
+                            isBoltTarget = true
+                            break
+                        }
+                    }
+                }
+                if (r.scarletEnergyTimer <= 0f && !isBoltTarget) continue
+                if (!isVisibleRange(r.position.x, r.position.z, camPos, maxHazardDist, 6f)) continue
+                val strength = if (r.scarletEnergyTimer > 0f) {
+                    (r.scarletEnergyTimer / 1.65f).coerceIn(0.28f, 1.0f)
+                } else {
+                    0.58f + 0.24f * sin(elapsedTime * 18f + rIdx)
+                }
+                val pulse = 0.92f + 0.20f * sin(elapsedTime * 30f + rIdx * 1.7f)
+                setVfxMode(vfxShader, 3f)
+                setVfxColors(vfxShader, 1.0f, 0.08f, 0.18f, 0.95f, 1.0f, 0.40f, 0.26f, 1.0f)
+                setVfxParams(vfxShader, (elapsedTime * 1.1f + rIdx * 0.23f) % 1f, (rIdx * 1.7f) % 10f, 1.25f * strength, 1f)
+                drawBillboard(vfxShader, vpMatrix, bbQuad, r.position.x, r.position.y + 0.95f, r.position.z, 2.85f * pulse, 2.25f * pulse)
+                if (!isMirror) {
+                    setVfxMode(vfxShader, 4f)
+                    setVfxColors(vfxShader, 1.0f, 0.08f, 0.20f, 0.95f, 1.0f, 0.50f, 0.34f, 1.0f)
+                    setVfxParams(vfxShader, (elapsedTime * 2.2f + rIdx * 0.31f) % 1f, (rIdx * 2.9f) % 10f, 1.18f * strength, 0f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, r.position.x, r.position.y + 0.48f, r.position.z)
+                    Matrix.rotateM(modelMatrix, 0, elapsedTime * 210f + rIdx * 55f, 0f, 1f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, 2.95f * pulse, 1f, 3.65f * pulse)
+                    upload(vfxShader, vpMatrix)
+                    gndQuad.draw(vfxShader)
+                }
+            }
+
             // 3h. Soft glowing diamond lock-on reticle above locked rival
             if (!isMirror) {
                 val lockIdx = combat.events.lockedRivalIndex
@@ -585,6 +671,64 @@ class CombatEffects3D(playerPaintHex: Long) {
         modelMatrix[12] = cx;             modelMatrix[13] = cy;             modelMatrix[14] = cz;             modelMatrix[15] = 1f
         upload(shader, vpMatrix)
         quad.draw(shader)
+    }
+
+    private fun drawSlabFace(
+        shader: ShaderProgram,
+        vpMatrix: FloatArray,
+        quad: GlMeshBuffer,
+        cx: Float,
+        cy: Float,
+        cz: Float,
+        yawDeg: Float,
+        rollDeg: Float,
+        localZOffset: Float,
+        scale: Float,
+        flipBack: Boolean
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, cx, cy, cz)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, rollDeg, 0f, 0f, 1f)
+        if (flipBack) {
+            Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+            Matrix.translateM(modelMatrix, 0, 0f, 0f, -localZOffset)
+        } else {
+            Matrix.translateM(modelMatrix, 0, 0f, 0f, localZOffset)
+        }
+        Matrix.scaleM(modelMatrix, 0, scale, scale, 1f)
+        upload(shader, vpMatrix)
+        quad.draw(shader)
+    }
+
+    /** Low-poly 3D extruded luminous power-up cube/slab inspired by Blur (fast on Samsung M55). */
+    private fun buildPickup3DSlabMesh(col: Color4): com.example.showroom.engine.math.MeshData {
+        val mb = MeshBuilder()
+        val bodyCol = Color4(
+            (col.r * 0.55f).coerceIn(0f, 1f),
+            (col.g * 0.55f).coerceIn(0f, 1f),
+            (col.b * 0.55f).coerceIn(0f, 1f),
+            1f
+        )
+        val rimCol = Color4(
+            (col.r * 0.90f + 0.10f).coerceIn(0f, 1f),
+            (col.g * 0.90f + 0.10f).coerceIn(0f, 1f),
+            (col.b * 0.90f + 0.10f).coerceIn(0f, 1f),
+            1f
+        )
+        val coreMat = VertexMaterial(metallic = 0.25f, roughness = 0.18f, emissive = 0.95f, clearCoat = 0.85f)
+        val rimMat = VertexMaterial(metallic = 0.15f, roughness = 0.15f, emissive = 1.65f, clearCoat = 0.6f)
+        // Translucent-looking extruded dark-tinted neon slab core
+        mb.addChamferedPrism(Vec3.ZERO, 0.54f, 0.54f, 0.17f, 0.08f, bodyCol, coreMat)
+        // 4 bright outer bevel frame rails framing the 3D slab thickness
+        val r = 0.56f
+        val d = 0.19f
+        val t = 0.045f
+        mb.addChamferedPrism(Vec3(0f, r, 0f), r, t, d, 0.015f, rimCol, rimMat)
+        mb.addChamferedPrism(Vec3(0f, -r, 0f), r, t, d, 0.015f, rimCol, rimMat)
+        mb.addChamferedPrism(Vec3(-r, 0f, 0f), t, r, d, 0.015f, rimCol, rimMat)
+        mb.addChamferedPrism(Vec3(r, 0f, 0f), t, r, d, 0.015f, rimCol, rimMat)
+        return mb.build()
     }
 
     private fun drawOrientedStreak(

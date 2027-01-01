@@ -1180,19 +1180,26 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
                 float r = length(uv);
                 float ang = atan(uv.y, uv.x + 0.00001);
 
-                // Fast-path Mode 11: Exact pixel-faithful Power-Up badge (premultiplied alpha, exact Bag match)
+                // Fast-path Mode 11: Blur-style glowing Power-Up face (strong neon color aura + crisp white-hot glyph lines)
                 if (mode > 10.5) {
                     vec2 texUv = vec2(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5);
                     vec4 tex = texture(uVfxTex, clamp(texUv, 0.0, 1.0));
                     if (tex.a < 0.01) discard;
-                    // Deepen only dim interior halo so crisp neon lines pop clearly over sunlit tarmac/sky
-                    // without shifting or washing out the exact icon color from the Bag.
-                    vec3 rgb = tex.rgb * intensity;
-                    float lum = max(rgb.r, max(rgb.g, rgb.b));
-                    float lineMask = smoothstep(0.28, 0.68, lum);
-                    vec3 crispRgb = mix(rgb * 0.58, rgb, lineMask);
-                    float aOut = clamp(tex.a * intensity, 0.0, 1.0);
-                    return vec4(clamp(crispRgb, 0.0, 1.0), aOut);
+                    // Lift saturated icon color halo and push bright glyph strokes toward crisp white (Blur look!)
+                    vec3 rawRgb = tex.rgb;
+                    float lum = max(rawRgb.r, max(rawRgb.g, rawRgb.b));
+                    float coreWhite = smoothstep(0.42, 0.88, lum);
+                    vec3 neonTint = uVfxColor.rgb * (0.85 + 0.55 * tex.a);
+                    vec3 colored = mix(neonTint * max(tex.a, 0.28), rawRgb * 1.38, 0.62);
+                    // Crisp bright white/esbranquiçado core inside the icon strokes & frame
+                    vec3 blurFace = mix(colored, vec3(0.98, 0.99, 1.0), coreWhite * 0.78) * intensity;
+                    // Soft inner colored radiance plate so the 3D floating cube glows strongly in daylight
+                    float edgeBox = sdRoundedBox(uv, vec2(0.84, 0.84), 0.24);
+                    float backPlate = smoothstep(0.14, -0.06, edgeBox) * 0.30;
+                    vec3 plateCol = uVfxColor.rgb * backPlate * intensity;
+                    vec3 outRgb = clamp(blurFace + plateCol * (1.0 - tex.a * 0.65), 0.0, 1.45);
+                    float outA = clamp(max(tex.a, backPlate * 1.45) * intensity, 0.0, 1.0);
+                    return vec4(outRgb, outA);
                 }
 
                 // Mode 1: Volumetric Drift Tire Smoke / Crash Smoke Puff

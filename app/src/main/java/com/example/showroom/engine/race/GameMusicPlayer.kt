@@ -30,7 +30,7 @@ class GameMusicPlayer(context: Context) {
     fun playRaceMusic(trackId: String, isCombatMode: Boolean) {
         val resId = when {
             isCombatMode -> R.raw.music_race_hyper
-            trackId == "silverstone_metro_loop" || trackId == "monaco" -> R.raw.music_race_night
+            trackId == "silverstone_metro_loop" || trackId == "monaco" || trackId == "long_beach_docks" -> R.raw.music_race_night
             trackId == "monza" || trackId == "interlagos" || trackId == "suzuka" || trackId == "sepang" -> R.raw.music_race_classic
             else -> R.raw.music_race_gp
         }

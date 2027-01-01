@@ -408,4 +408,71 @@ internal object TrackDefinitionsB {
             cp(-96f, 7.2f, -218f, 12.4f, "JUNÇÃO")
         )
     )
+
+    /**
+     * 10. Long Beach — Docas (Industrial Harbor Docks, California)
+     * Inspired by the famous Long Beach waterfront street circuit & Blur's iconic Dock warehouse:
+     * Shoreline harbor straight, massive covered steel-truss warehouse bay with skylight roof,
+     * stacked container chicanes, gantry cranes, damp reflective concrete apron & sweeping hairpin!
+     */
+    val LONG_BEACH_DOCKS = TrackDefinition(
+        id = "long_beach_docks",
+        name = "Long Beach — Docas",
+        theme = TrackEnvironmentTheme(
+            biome = TrackBiome.INDUSTRIAL_DOCKS,
+            weather = TrackWeather.OVERCAST_MIST,
+            skyZenithHex = 0x1E2D3F,
+            skyMidHex = 0x4A5E73,
+            skyHorizonHex = 0xC6B299,
+            sunColorHex = 0xFFD9A6,
+            sunDirX = 0.45f, sunDirY = 0.22f, sunDirZ = 0.86f,
+            fillColorHex = 0x7E96AB,
+            rimColorHex = 0xFFAE52,
+            fogColorHex = 0x8F9BA6,
+            fogDensity = 0.00052f,
+            ambientStrength = 0.48f,
+            keyIntensity = 1.62f,
+            grassNearHex = 0x3D4652, // Damp industrial harbor concrete
+            grassFarHex = 0x1B3B54,  // Deep harbor bay water
+            cliffHex = 0x475569,
+            kerbPrimaryHex = 0xF59E0B, // Hazard dock amber-yellow & slate kerbs
+            kerbSecondaryHex = 0x1E293B,
+            barrierHex = 0x94A3B8,
+            accentGlowHex = 0xFFB020,
+            secondaryGlowHex = 0x38BDF8,
+            asphaltTintHex = 0x1E242C,
+            isNightOrDusk = true,
+            gripMultiplier = 0.99f
+        ),
+        horizontalScale = 1.88f,
+        elevationScale = 1.15f,
+        widthScale = 1.18f,
+        subdivisionsPerSpan = 28,
+        hasTunnel = true,
+        boostPadSpacingMeters = 320f,
+        terrainBankStrength = 0.42f,
+        controlPoints = listOf(
+            // Shoreline Drive waterfront start/finish straight
+            cp(-140f, 3.0f, -155f, 13.0f, "CAIS SHORELINE"),
+            cp(-20f, 3.0f, -155f, 13.2f, "LARGADA / CHEGADA"),
+            cp(105f, 3.0f, -155f, 13.0f, "CAIS SHORELINE"),
+            // Sweeping fountain bend into container yard
+            cp(205f, 3.4f, -135f, 12.6f, "DOCA LESTE"),
+            cp(248f, 3.8f, -68f, 12.6f, "PÁTIO DE CONTÊINERES"),
+            cp(232f, 3.8f, 18f, 12.6f, "PÁTIO DE CONTÊINERES"),
+            // Iconic massive covered steel-truss Warehouse Bay (Blur Doca style!)
+            cp(182f, 3.6f, 88f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
+            cp(95f, 3.4f, 132f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true),
+            cp(-5f, 3.2f, 142f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true),
+            cp(-105f, 3.2f, 136f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
+            // Sunlit harbor exit into fast Seaside Wharf sweeper
+            cp(-195f, 3.0f, 118f, 12.8f, "SAÍDA DO CAIS"),
+            cp(-252f, 3.2f, 52f, 12.4f, "ESQUINA DOS GUINDASTES"),
+            // Technical Pine Ave container chicane
+            cp(-232f, 3.2f, -22f, 12.0f, "CHICANE DAS DOCAS"),
+            cp(-176f, 3.0f, -44f, 12.0f, "CHICANE DAS DOCAS"),
+            cp(-216f, 3.0f, -108f, 12.2f, "HAIRPIN DO PORTO"),
+            cp(-196f, 3.0f, -148f, 12.6f, "HAIRPIN DO PORTO")
+        )
+    )
 }

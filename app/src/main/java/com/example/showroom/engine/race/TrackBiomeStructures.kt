@@ -201,6 +201,20 @@ internal object TrackBiomeStructures {
                 mb.addChamferedPrism(p(Vec3(-4.4f, 11.2f, 0f)), 6.8f, 0.42f, 21.0f, 0.14f, canopy, steel, rotZ = -0.14f, rotY = rotY)
                 mbEm.addChamferedPrism(p(Vec3(2.0f, 10.2f, 0f)), 0.18f, 0.24f, 20.2f, 0.04f, brasilYellow, em, rotY = rotY)
             }
+            TrackBiome.INDUSTRIAL_DOCKS -> {
+                // Industrial steel corrugated port tribune with hazard amber safety strip & floodlit canopy
+                val steelWall = Color4.fromHex(0x36414E)
+                val rustAccent = Color4.fromHex(0x8C3D2B)
+                val hazardAmber = Color4.fromHex(0xF59E0B)
+                val roof = Color4.fromHex(0x222933)
+                mb.addChamferedPrism(p(Vec3(-4.5f, -baseH * 0.5f, 0f)), 6.0f, baseH * 0.5f, 20.5f, 0.2f, steelWall, matte, rotY = rotY)
+                for (t in 0 until 5) {
+                    mb.addChamferedPrism(p(Vec3(-(t * 1.9f), 0.7f + t * 1.35f, 0f)), 1.4f, 0.65f + t * 0.3f, 19.6f, 0.12f, if (t % 2 == 0) steelWall else rustAccent, steel, rotY = rotY)
+                }
+                addRoofSupportColumns(mb, ::p, -9.0f, 11.6f, roof, 18.0f)
+                mb.addChamferedPrism(p(Vec3(-4.2f, 11.4f, 0f)), 6.8f, 0.40f, 21.2f, 0.14f, roof, steel, rotZ = -0.10f, rotY = rotY)
+                mbEm.addChamferedPrism(p(Vec3(2.1f, 10.6f, 0f)), 0.18f, 0.24f, 20.5f, 0.04f, hazardAmber, em, rotY = rotY)
+            }
         }
     }
 
@@ -226,11 +240,13 @@ internal object TrackBiomeStructures {
             TrackBiome.SUZUKA_JAPAN -> 0x3A404CL
             TrackBiome.SILVERSTONE_METRO -> 0x162238L
             TrackBiome.INTERLAGOS_SP -> 0xE2E8F0L
+            TrackBiome.INDUSTRIAL_DOCKS -> 0x47525EL
         }
         val body = Color4.fromHex(wallHex)
         val trim = when (biome) {
             TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x00E5FF)
             TrackBiome.INTERLAGOS_SP -> Color4.fromHex(0x0B8A3E)
+            TrackBiome.INDUSTRIAL_DOCKS -> Color4.fromHex(0xF59E0B)
             else -> Color4.fromHex(0x364152)
         }
         val glass = if (biome == TrackBiome.SILVERSTONE_METRO) Color4.fromHex(0x0D3554) else Color4.fromHex(0x1E3A54)
@@ -268,6 +284,7 @@ internal object TrackBiomeStructures {
             TrackBiome.MODERN_SHANGHAI -> Color4.fromHex(0xE2E8F0)
             TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x1D2D49)
             TrackBiome.INTERLAGOS_SP -> Color4.fromHex(0x0B8A3E)
+            TrackBiome.INDUSTRIAL_DOCKS -> Color4.fromHex(0x374151)
             else -> Color4.fromHex(0x2D3746)
         }
         val beamCol = when (biome) {
@@ -276,6 +293,7 @@ internal object TrackBiomeStructures {
             TrackBiome.TEXAS_HILLS -> Color4.fromHex(0xC8242C)
             TrackBiome.SUZUKA_JAPAN -> Color4.fromHex(0x262C38)
             TrackBiome.INTERLAGOS_SP -> Color4.fromHex(0x0B8A3E)
+            TrackBiome.INDUSTRIAL_DOCKS -> Color4.fromHex(0xB45309)
             else -> Color4.fromHex(0x171D26)
         }
 
@@ -323,9 +341,10 @@ internal object TrackBiomeStructures {
             TrackBiome.MONACO_HARBOR -> Color4.fromHex(0x94A3B8)
             TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x1E2F4A)
             TrackBiome.INTERLAGOS_SP -> Color4.fromHex(0x334155)
+            TrackBiome.INDUSTRIAL_DOCKS -> Color4.fromHex(0x475569)
             else -> Color4.fromHex(0x2D3746)
         }
-        val poleH = if (biome == TrackBiome.MONACO_HARBOR) 11.5f else 16.5f
+        val poleH = if (biome == TrackBiome.MONACO_HARBOR) 11.5f else if (biome == TrackBiome.INDUSTRIAL_DOCKS) 18.5f else 16.5f
         val top = base + Vec3(0f, poleH, 0f)
         val poleBaseY = (minOf(base.y, VALLEY_Y) - 2.0f - base.y).coerceAtMost(0f)
         mbProps.addLatheY(

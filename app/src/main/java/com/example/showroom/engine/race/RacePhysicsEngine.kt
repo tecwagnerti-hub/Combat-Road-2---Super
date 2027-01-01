@@ -66,6 +66,8 @@ data class AiRivalState(
     var airY: Float = 0f,
     var airVelY: Float = 0f,
     var oilSlipTimer: Float = 0f,
+    var scarletEnergyTimer: Float = 0f,
+    var blastRecoveryTimer: Float = 0f,
     var spinTimer: Float = 0f,
     var spinAngleDeg: Float = 0f,
     var flipPitchDeg: Float = 0f,
@@ -275,6 +277,10 @@ class RacePhysicsEngine(
     var repairAuraTimer: Float = 0f
         private set
     var shockStunTimer: Float = 0f
+        private set
+    var scarletEnergyTimer: Float = 0f
+        private set
+    var blastRecoveryTimer: Float = 0f
         private set
     var airY: Float = 0f
         private set
@@ -586,6 +592,8 @@ class RacePhysicsEngine(
         oilSlipTimer = 0f
         repairAuraTimer = 0f
         shockStunTimer = 0f
+        scarletEnergyTimer = 0f
+        blastRecoveryTimer = 0f
         airY = 0f
         airVelY = 0f
         airSpinYawDeg = 0f
@@ -676,6 +684,8 @@ class RacePhysicsEngine(
             rival.airY = 0f
             rival.airVelY = 0f
             rival.oilSlipTimer = 0f
+            rival.scarletEnergyTimer = 0f
+            rival.blastRecoveryTimer = 0f
             rival.spinTimer = 0f
             rival.spinAngleDeg = 0f
             rival.flipPitchDeg = 0f
@@ -858,6 +868,8 @@ class RacePhysicsEngine(
         if (oilSlipTimer > 0f) oilSlipTimer = (oilSlipTimer - dt).coerceAtLeast(0f)
         if (repairAuraTimer > 0f) repairAuraTimer = (repairAuraTimer - dt).coerceAtLeast(0f)
         if (shockStunTimer > 0f) shockStunTimer = (shockStunTimer - dt).coerceAtLeast(0f)
+        if (scarletEnergyTimer > 0f) scarletEnergyTimer = (scarletEnergyTimer - dt).coerceAtLeast(0f)
+        if (blastRecoveryTimer > 0f) blastRecoveryTimer = (blastRecoveryTimer - dt).coerceAtLeast(0f)
         if (boostPadCooldown > 0f) boostPadCooldown = (boostPadCooldown - dt).coerceAtLeast(0f)
         if (boostPadBurstTimer > 0f) boostPadBurstTimer = (boostPadBurstTimer - dt).coerceAtLeast(0f)
         if (impactSlideTimer > 0f) {
@@ -1242,7 +1254,10 @@ class RacePhysicsEngine(
         if (throttleInput > 0.01f) {
             if (vFwd >= -0.8f) {
                 val requestedDriveN = wheelDriveForceN * throttleInput
-                val limitedDriveN = minOf(requestedDriveN, maxTractionForceN) * shiftScale * oilLowSpeedStruggle
+                val blastDragScale = if (blastRecoveryTimer > 0f) {
+                    (1f - (blastRecoveryTimer / 1.55f).coerceIn(0f, 1f) * 0.62f).coerceIn(0.38f, 1f)
+                } else 1f
+                val limitedDriveN = minOf(requestedDriveN, maxTractionForceN) * shiftScale * oilLowSpeedStruggle * blastDragScale
                 if (requestedDriveN > maxTractionForceN * 0.96f && vFwd < 28f && !isFinished) {
                     rawWheelspin = ((requestedDriveN / maxTractionForceN.coerceAtLeast(1f)) - 0.92f).coerceIn(0f, 1f)
                 } else if (currentGearIndex == 0 && throttleInput > 0.78f && vFwd in 0.6f..22f && !isFinished) {
@@ -1954,6 +1969,8 @@ class RacePhysicsEngine(
 
         nitroActive = false
         oilSlipTimer = 0f
+        scarletEnergyTimer = 0f
+        blastRecoveryTimer = 0f
         driftFactor = 0f
         val shakeScale = (if (isExplosive) 1.0f else (impactSpeed / 34f).coerceIn(0.45f, 0.90f))
         collisionCameraShake = shakeScale
@@ -2122,6 +2139,8 @@ class RacePhysicsEngine(
         airSpinPitchDeg = 0f
         airSpinRollDeg = 0f
         oilSlipTimer = 0f
+        scarletEnergyTimer = 0f
+        blastRecoveryTimer = 0f
         playerHealth = 100f
         respawnGhostTimer = 2.6f
         savePrevPose()
@@ -2172,12 +2191,16 @@ class RacePhysicsEngine(
                         isExplosive = true
                     )
                 } else {
-                    airVelY = maxOf(airVelY, launchVel)
-                    airSpinPitchDeg = -22f
-                    airSpinRollDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 26f
-                    airSpinYawDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 32f
-                    velX *= 0.76f
-                    velZ *= 0.76f
+                    // Explosive mine blast: real momentum loss, upward launch, pitch/roll destabilization & recovery drag!
+                    val speedLoss = (0.45f - (spd / 120f) * 0.09f).coerceIn(0.36f, 0.45f)
+                    airVelY = maxOf(airVelY, launchVel * 1.15f)
+                    airSpinPitchDeg = -34f
+                    airSpinRollDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 42f
+                    airSpinYawDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 54f
+                    omegaRad += (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 2.8f
+                    velX *= speedLoss
+                    velZ *= speedLoss
+                    blastRecoveryTimer = maxOf(blastRecoveryTimer, 1.55f)
                     combat.showToast("MINA! -38%", 1.4f)
                 }
             },
@@ -2188,17 +2211,25 @@ class RacePhysicsEngine(
             },
             onPlayerBoltHit = { impactPos ->
                 playerHealth = (playerHealth - 30f).coerceAtLeast(0f)
-                combat.events.damageFlash = 0.80f
+                combat.events.damageFlash = 0.86f
                 combat.events.explosionSeq++
-                combat.events.explosionIntensity = 0.80f
-                collisionCameraShake = 0.80f
+                combat.events.explosionIntensity = 0.88f
+                collisionCameraShake = 0.90f
                 if (playerHealth <= 0f) {
                     triggerDramaticCrash("DESTRUÍDO!", impactPos, 0f, -1f, 24f, 65f, -0.5f, 0.6f, 0.5f, true)
                 } else {
-                    airVelY = maxOf(airVelY, 4.4f)
-                    airSpinRollDeg = 18f
-                    velX *= 0.68f
-                    velZ *= 0.68f
+                    // Descarga energy hit: scarlet aura, upward energy launch, rollover destabilization & real speed loss!
+                    val yawRad = headingYawDeg * DEG_TO_RAD
+                    val sideSign = if ((combat.events.explosionSeq % 2) == 0) 1f else -1f
+                    scarletEnergyTimer = 1.65f
+                    blastRecoveryTimer = maxOf(blastRecoveryTimer, 1.35f)
+                    airVelY = maxOf(airVelY, 6.4f)
+                    airSpinPitchDeg = -28f
+                    airSpinRollDeg = sideSign * 48f
+                    airSpinYawDeg = sideSign * 42f
+                    omegaRad += sideSign * 2.5f
+                    velX = velX * 0.48f + cos(yawRad) * sideSign * 5.2f
+                    velZ = velZ * 0.48f - sin(yawRad) * sideSign * 5.2f
                     combat.showToast("DESCARGA ATINGIU!", 1.4f)
                 }
             },
@@ -2220,24 +2251,39 @@ class RacePhysicsEngine(
                 playerHealth = (playerHealth - 30f).coerceAtLeast(0f)
                 combat.events.damageFlash = maxOf(combat.events.damageFlash, 0.78f)
                 collisionCameraShake = maxOf(collisionCameraShake, 0.90f)
-                velX += pushX
-                velZ += pushZ
-                airVelY = maxOf(airVelY, 4.4f)
-                omegaRad += (if (pushX >= 0f) 1f else -1f) * 2.1f
+                velX = velX * 0.62f + pushX
+                velZ = velZ * 0.62f + pushZ
+                airVelY = maxOf(airVelY, 5.2f)
+                omegaRad += (if (pushX >= 0f) 1f else -1f) * 2.4f
                 shockStunTimer = 0.48f
+                blastRecoveryTimer = maxOf(blastRecoveryTimer, 1.05f)
                 combat.showToast("SHELLSHOCK!", 1.1f)
             },
             onRivalHit = { rival, damage, launchVelY, spinSec, hitPos, isExplosive, pushX, pushZ ->
                 rival.health -= damage
                 rival.airVelY = maxOf(rival.airVelY, launchVelY)
-                rival.velX += pushX
-                rival.velZ += pushZ
                 rival.wobbleTimer = maxOf(rival.wobbleTimer, spinSec)
                 if (isExplosive) {
-                    rival.spinTimer = maxOf(rival.spinTimer, spinSec * 0.85f)
+                    // Real momentum loss after mine explosion / Descarga flip!
+                    val isBoltHit = damage in 34f..38f
+                    val speedRetain = if (isBoltHit) 0.48f else 0.40f
+                    rival.velX = rival.velX * speedRetain + pushX
+                    rival.velZ = rival.velZ * speedRetain + pushZ
+                    rival.speedMs = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
+                    rival.spinTimer = maxOf(rival.spinTimer, spinSec * 1.1f)
                     rival.flipRollDeg = 180f * (if (damage > 36f) 2f else 1f)
-                    rival.flipPitchDeg = if (damage > 36f) 140f else 42f
+                    rival.flipPitchDeg = if (damage > 36f) 150f else 56f
+                    rival.blastRecoveryTimer = maxOf(rival.blastRecoveryTimer, if (isBoltHit) 1.35f else 1.55f)
+                    if (isBoltHit) {
+                        rival.scarletEnergyTimer = 1.65f
+                        rival.airVelY = maxOf(rival.airVelY, 6.2f)
+                    } else {
+                        rival.airVelY = maxOf(rival.airVelY, launchVelY * 1.15f)
+                    }
+                    rival.omegaRad += (if (pushX >= 0f) 1f else -1f) * 3.8f
                 } else {
+                    rival.velX += pushX
+                    rival.velZ += pushZ
                     // Gunshot / Shellshock destabilizes rival laterally with realistic yaw whip!
                     val sideSign = if ((rival.wobbleTimer * 10f).toInt() % 2 == 0) 1f else -1f
                     rival.omegaRad += sideSign * (if (damage > 25f) 3.4f else 1.9f)

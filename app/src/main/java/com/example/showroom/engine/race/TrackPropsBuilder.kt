@@ -211,8 +211,8 @@ internal object TrackPropsBuilder {
         seed: Int,
         mbShadows: MeshBuilder = mb
     ) {
-        if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.SILVERSTONE_METRO) {
-            // Urban tracks use buildings/skyscrapers instead of forest trees
+        if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.SILVERSTONE_METRO || biome == TrackBiome.INDUSTRIAL_DOCKS) {
+            // Urban & industrial dock tracks use buildings/skyscrapers/containers instead of forest trees
             return
         }
         val species = pickTrees9Species(biome, seed)
@@ -338,8 +338,77 @@ internal object TrackPropsBuilder {
         mbProps.addChamferedPrism(pos + Vec3(0f, 4.6f * scale, -1.8f * scale), 1.9f * scale, 0.7f * scale, 4.5f * scale, 0.3f * scale, deck, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
     }
 
+    /** Colorful stacked shipping containers framing the Long Beach harbor apron (low-poly for M55 FPS). */
+    fun buildDockContainerStack(
+        mbProps: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int,
+        mbShadows: MeshBuilder = mbProps
+    ) {
+        val palette = longArrayOf(0x9E2A2B, 0x1D5D73, 0xC68B1B, 0x2B4162, 0x3F6A4A, 0x6B3E2E)
+        val tiers = 1 + ((seed * 3) % 3)
+        val len = 12.2f
+        val wid = 2.9f
+        val h = 2.8f
+        addGroundShadowDisc(mbShadows, base, 6.2f, 8.6f)
+        for (t in 0 until tiers) {
+            val col = Color4.fromHex(palette[(seed + t * 2) % palette.size])
+            val cY = h * 0.5f + t * h
+            mbProps.addChamferedPrism(
+                base + Vec3(0f, cY, 0f),
+                wid * 0.5f, h * 0.48f, len * 0.5f, 0.12f,
+                col, VertexMaterial.STEEL_STRUCT, rotY = rotY
+            )
+            // Twin side-by-side container on lower tiers for dense port yard silhouette
+            if (t == 0 && (seed % 2 == 0)) {
+                val side = Vec3(3.3f, 0f, 0f).rotateY(rotY)
+                val col2 = Color4.fromHex(palette[(seed + 4) % palette.size])
+                mbProps.addChamferedPrism(
+                    base + side + Vec3(0f, cY, 0f),
+                    wid * 0.5f, h * 0.48f, len * 0.5f, 0.12f,
+                    col2, VertexMaterial.STEEL_STRUCT, rotY = rotY
+                )
+            }
+        }
+    }
+
+    /** Towering harbor gantry crane silhouette inspired by Blur's Docks & Long Beach port. */
+    fun buildHarborGantryCrane(
+        mbProps: MeshBuilder,
+        mbEmissives: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int
+    ) {
+        val steelCol = if (seed % 2 == 0) Color4.fromHex(0xB45309) else Color4.fromHex(0x334155)
+        val darkCol = Color4.fromHex(0x1E293B)
+        fun p(local: Vec3): Vec3 = local.rotateY(rotY) + base
+        val craneH = 38f
+        // Four grounded A-frame legs
+        for (lx in listOf(-6.5f, 6.5f)) {
+            for (lz in listOf(-5.5f, 5.5f)) {
+                mbProps.addIBeam(
+                    p(Vec3(lx, -2f, lz)),
+                    p(Vec3(lx * 0.55f, craneH, lz * 0.65f)),
+                    0.85f, 0.85f, 0.16f, 0.16f,
+                    steelCol, VertexMaterial.STEEL_STRUCT
+                )
+            }
+        }
+        // Horizontal portal bridge & long waterfront boom
+        mbProps.addChamferedPrism(p(Vec3(0f, 18f, 0f)), 5.8f, 1.4f, 6.0f, 0.2f, darkCol, VertexMaterial.STEEL_STRUCT, rotY = rotY)
+        mbProps.addChamferedPrism(p(Vec3(12f, craneH - 1.5f, 0f)), 28f, 1.35f, 2.2f, 0.2f, steelCol, VertexMaterial.STEEL_STRUCT, rotY = rotY)
+        // Upper apex mast & amber aviation beacons
+        mbProps.addStrut(p(Vec3(-3.5f, craneH, 0f)), p(Vec3(0f, craneH + 14f, 0f)), 0.65f, 6, steelCol, VertexMaterial.STEEL_STRUCT)
+        mbProps.addStrut(p(Vec3(3.5f, craneH, 0f)), p(Vec3(0f, craneH + 14f, 0f)), 0.65f, 6, steelCol, VertexMaterial.STEEL_STRUCT)
+        mbProps.addStrut(p(Vec3(0f, craneH + 14f, 0f)), p(Vec3(36f, craneH - 1.2f, 0f)), 0.28f, 4, darkCol, VertexMaterial.STEEL_STRUCT)
+        mbEmissives.addChamferedPrism(p(Vec3(0f, craneH + 14.5f, 0f)), 0.85f, 0.85f, 0.85f, 0.1f, Color4.fromHex(0xFF6B00), VertexMaterial.EMISSIVE_STRONG)
+        mbEmissives.addChamferedPrism(p(Vec3(38f, craneH - 0.5f, 0f)), 0.65f, 0.65f, 0.65f, 0.1f, Color4.fromHex(0xFF3333), VertexMaterial.EMISSIVE_STRONG)
+    }
+
     /**
-     * Illuminated arched concrete mountain/harbor tunnel shell (distinct styling for Monaco & Suzuka!).
+     * Illuminated arched concrete mountain/harbor tunnel shell (distinct styling for Monaco, Suzuka & Blur Dock warehouse!).
      */
     fun buildTunnelArchSegment(
         mbProps: MeshBuilder,
@@ -351,6 +420,69 @@ internal object TrackPropsBuilder {
         track: InterlagosTrack? = null
     ) {
         val isSuzuka = theme.biome == TrackBiome.SUZUKA_JAPAN
+        if (theme.biome == TrackBiome.INDUSTRIAL_DOCKS) {
+            // Massive Blur-style vaulted steel-truss industrial dock warehouse bay with skylight roof panels & warm floodlights!
+            val wallH = 7.6f
+            val roofH = 14.8f
+            val hw0 = s0.halfWidth + 8.6f
+            val hw1 = s1.halfWidth + 8.6f
+            val steelFrame = Color4.fromHex(0x28303B)
+            val wallDark = if ((i / 2) % 2 == 0) Color4.fromHex(0x3B4148) else Color4.fromHex(0x30363D)
+            val roofMetal = Color4.fromHex(0x232A33)
+            val skylightGlow = Color4.fromHex(0xB8CBE0)
+            val sodiumLamp = Color4.fromHex(0xFFC266)
+            val mat = VertexMaterial.STEEL_STRUCT
+            val skyMat = VertexMaterial(0f, 0.35f, emissive = 0.78f, clearCoat = 0.3f)
+
+            val lB0 = s0.position - s0.right * hw0
+            val lB1 = s1.position - s1.right * hw1
+            val lW0 = lB0 + Vec3(0f, wallH, 0f)
+            val lW1 = lB1 + Vec3(0f, wallH, 0f)
+            val lS0 = s0.position - s0.right * (hw0 * 0.56f) + Vec3(0f, roofH - 1.4f, 0f)
+            val lS1 = s1.position - s1.right * (hw1 * 0.56f) + Vec3(0f, roofH - 1.4f, 0f)
+
+            val rB0 = s0.position + s0.right * hw0
+            val rB1 = s1.position + s1.right * hw1
+            val rW0 = rB0 + Vec3(0f, wallH, 0f)
+            val rW1 = rB1 + Vec3(0f, wallH, 0f)
+            val rS0 = s0.position + s0.right * (hw0 * 0.56f) + Vec3(0f, roofH - 1.4f, 0f)
+            val rS1 = s1.position + s1.right * (hw1 * 0.56f) + Vec3(0f, roofH - 1.4f, 0f)
+
+            val cT0 = s0.position + Vec3(0f, roofH, 0f)
+            val cT1 = s1.position + Vec3(0f, roofH, 0f)
+
+            // High warehouse corrugated walls & vaulted ceiling bay
+            mbProps.addDoubleSidedQuad(lB0, lB1, lW1, lW0, wallDark, mat)
+            mbProps.addDoubleSidedQuad(rW0, rW1, rB1, rB0, wallDark, mat)
+            mbProps.addDoubleSidedQuad(lW0, lW1, lS1, lS0, roofMetal, mat)
+            mbProps.addDoubleSidedQuad(lS0, lS1, cT1, cT0, if ((i / 3) % 2 == 0) skylightGlow else roofMetal, if ((i / 3) % 2 == 0) skyMat else mat)
+            mbProps.addDoubleSidedQuad(cT0, cT1, rS1, rS0, if ((i / 3) % 2 == 0) skylightGlow else roofMetal, if ((i / 3) % 2 == 0) skyMat else mat)
+            mbProps.addDoubleSidedQuad(rS0, rS1, rW1, rW0, roofMetal, mat)
+
+            // Ribbed structural steel I-beam arches & warm industrial sodium floodlights!
+            if (i % 4 == 0) {
+                mbProps.addIBeam(lB0, lW0, 0.72f, 0.72f, 0.14f, 0.16f, steelFrame, mat)
+                mbProps.addIBeam(rB0, rW0, 0.72f, 0.72f, 0.14f, 0.16f, steelFrame, mat)
+                mbProps.addStrut(lW0, lS0, 0.36f, 4, steelFrame, mat)
+                mbProps.addStrut(lS0, cT0, 0.36f, 4, steelFrame, mat)
+                mbProps.addStrut(cT0, rS0, 0.36f, 4, steelFrame, mat)
+                mbProps.addStrut(rS0, rW0, 0.36f, 4, steelFrame, mat)
+                // Cross tie-beam steel truss
+                mbProps.addStrut(lW0 + Vec3(0f, 0.6f, 0f), rW0 + Vec3(0f, 0.6f, 0f), 0.24f, 4, steelFrame, mat)
+
+                val yaw = atan2(s0.forward.x, s0.forward.z)
+                val lampMid = s0.position + Vec3(0f, roofH - 2.6f, 0f)
+                val lampL = s0.position - s0.right * (hw0 * 0.45f) + Vec3(0f, wallH + 2.1f, 0f)
+                val lampR = s0.position + s0.right * (hw0 * 0.45f) + Vec3(0f, wallH + 2.1f, 0f)
+                mbEmissives.addChamferedPrism(lampMid, 1.8f, 0.16f, 0.85f, 0.04f, sodiumLamp, VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                mbEmissives.addChamferedPrism(lampL, 1.1f, 0.14f, 0.65f, 0.04f, sodiumLamp, VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                mbEmissives.addChamferedPrism(lampR, 1.1f, 0.14f, 0.65f, 0.04f, sodiumLamp, VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                // Bright yellow/orange dock side safety stripes on pillars
+                mbEmissives.addChamferedPrism(lB0 + s0.right * 0.6f + Vec3(0f, 2.8f, 0f), 0.16f, 0.24f, 0.72f, 0.02f, Color4.fromHex(0xF59E0B), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                mbEmissives.addChamferedPrism(rB0 - s0.right * 0.6f + Vec3(0f, 2.8f, 0f), 0.16f, 0.24f, 0.72f, 0.02f, Color4.fromHex(0xF59E0B), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+            }
+            return
+        }
         val nearBridgeOverpass = track != null && run {
             val samples = track.samples
             var hit = false
@@ -683,6 +815,19 @@ internal object TrackPropsBuilder {
                     }
                     mbProps.addChamferedPrism(base + Vec3(0f, 16f, 0f), 11f, 0.55f, 38f, 0.2f, Color4.fromHex(0xE8EEF2), VertexMaterial.PAINT_TOOL, rotZ = 0.22f, rotY = yaw)
                     mbEmissives.addChamferedPrism(Vec3(10.2f, 18.2f, 0f).rotateY(yaw) + base, 0.35f, 0.45f, 38f, 0.05f, Color4.fromHex(0x10B981), VertexMaterial.EMISSIVE_STRONG, rotY = yaw)
+                }
+            }
+            TrackBiome.INDUSTRIAL_DOCKS -> {
+                // Iconic twin Long Beach cargo crane landmark beside the harbor straight!
+                val idx = (n * 0.18f).toInt() % n
+                if (idx in chunkStart until chunkEnd) {
+                    val s = samples[idx]
+                    val yaw = atan2(s.forward.x, s.forward.z)
+                    val base = s.position - s.right * (s.halfWidth + 46f)
+                    if (isClearOfTrack(track, base, 20f)) {
+                        buildHarborGantryCrane(mbProps, mbEmissives, Vec3(base.x, VALLEY_Y, base.z), yaw + 0.5f, 0)
+                        buildHarborGantryCrane(mbProps, mbEmissives, Vec3(base.x + 28f, VALLEY_Y, base.z + 18f), yaw + 0.5f, 1)
+                    }
                 }
             }
             else -> Unit

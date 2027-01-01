@@ -580,5 +580,17 @@ val SHOWROOM_TRACKS: List<RaceTrack> = listOf(
         weatherLabel = "Noite chuvosa",
         signatureFeature = "Looping 360° & Nitro x10",
         hasLoop360 = true
+    ),
+    RaceTrack(
+        id = "long_beach_docks",
+        name = "Long Beach — Docas",
+        country = "EUA • PORTO",
+        lengthKm = 4.62f,
+        turns = 12,
+        laps = 3,
+        difficulty = "PRO",
+        timeOfDay = "Crepúsculo",
+        weatherLabel = "Névoa portuária",
+        signatureFeature = "Galpão Industrial & Cais"
     )
 )

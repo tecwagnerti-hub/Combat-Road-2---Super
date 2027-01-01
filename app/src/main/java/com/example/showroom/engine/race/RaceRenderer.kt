@@ -939,30 +939,34 @@ class RaceRenderer(
             drawRainStreaks()
         }
 
-        // 6b. Project live 3D floating Blur power-up bag anchor right onto the lower rear bumper!
+        // 6b. Project live 3D floating Blur power-up bag tightly onto the rear bumper / taillight corner!
         if (physics.isCombatMode) {
             if (cameraMode == RaceCameraMode.HOOD) {
                 bagScreenX += (0.50f - bagScreenX) * 0.25f
-                bagScreenY += (0.80f - bagScreenY) * 0.25f
+                bagScreenY += (0.76f - bagScreenY) * 0.25f
                 bagScreenVisible = true
             } else {
                 val yawRad = physics.renderYawDeg * (PI.toFloat() / 180f)
                 val carFwdX = sin(yawRad)
                 val carFwdZ = cos(yawRad)
-                // Anchor cleanly over the lower rear bumper & exhaust shadow matching the reference image
-                val backDist = if (cameraMode == RaceCameraMode.HELI) 2.55f else 2.22f
-                val anchorY = if (cameraMode == RaceCameraMode.HELI) pPos.y + 0.42f else pPos.y + 0.08f
-                bagWorldAnchor[0] = pPos.x - carFwdX * backDist
+                // Screen-right in OpenGL convention is (-cos(yaw), sin(yaw))
+                val carRightX = -cos(yawRad)
+                val carRightZ = sin(yawRad)
+                // Snug right on the rear bumper / taillight height matching Blur reference
+                val backDist = if (cameraMode == RaceCameraMode.HELI) 2.10f else 1.92f
+                val sideOffset = if (cameraMode == RaceCameraMode.HELI) 0.18f else 0.42f
+                val anchorY = if (cameraMode == RaceCameraMode.HELI) pPos.y + 0.72f else pPos.y + 0.62f
+                bagWorldAnchor[0] = pPos.x - carFwdX * backDist + carRightX * sideOffset
                 bagWorldAnchor[1] = anchorY
-                bagWorldAnchor[2] = pPos.z - carFwdZ * backDist
+                bagWorldAnchor[2] = pPos.z - carFwdZ * backDist + carRightZ * sideOffset
                 bagWorldAnchor[3] = 1.0f
                 Matrix.multiplyMV(bagClipPos, 0, vpMatrix, 0, bagWorldAnchor, 0)
                 if (bagClipPos[3] > 0.08f) {
                     val ndcX = bagClipPos[0] / bagClipPos[3]
                     val ndcY = bagClipPos[1] / bagClipPos[3]
-                    val screenYDrop = if (cameraMode == RaceCameraMode.HELI) 0.015f else 0.022f
-                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.30f, 0.70f)
-                    val targetY = ((1f - ndcY) * 0.5f + screenYDrop).coerceIn(0.68f, 0.875f)
+                    val screenYDrop = if (cameraMode == RaceCameraMode.HELI) -0.010f else -0.018f
+                    val targetX = ((ndcX + 1f) * 0.5f).coerceIn(0.32f, 0.72f)
+                    val targetY = ((1f - ndcY) * 0.5f + screenYDrop).coerceIn(0.56f, 0.78f)
                     bagScreenX += (targetX - bagScreenX) * 0.36f
                     bagScreenY += (targetY - bagScreenY) * 0.36f
                     bagScreenVisible = true

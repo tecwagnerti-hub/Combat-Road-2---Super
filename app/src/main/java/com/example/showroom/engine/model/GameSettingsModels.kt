@@ -258,7 +258,8 @@ enum class TrackBiome {
     MONZA_ROYAL_PARK,
     SUZUKA_JAPAN,
     SILVERSTONE_METRO,
-    INTERLAGOS_SP
+    INTERLAGOS_SP,
+    INDUSTRIAL_DOCKS
 }
 
 data class TrackEnvironmentTheme(
