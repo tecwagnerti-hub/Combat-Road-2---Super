@@ -8,6 +8,8 @@ import com.example.showroom.engine.math.Color4
 import com.example.showroom.engine.math.MeshBuilder
 import com.example.showroom.engine.math.Vec3
 import com.example.showroom.engine.math.VertexMaterial
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -28,7 +30,24 @@ class CombatEffects3D(playerPaintHex: Long) {
     private var billboardQuadBuffer: GlMeshBuffer? = null
     private var groundQuadBuffer: GlMeshBuffer? = null
     private var pickupGlyphBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupTextures: Map<PowerUpType, Int> = emptyMap()
     private var debrisBuffers: Array<GlMeshBuffer?> = arrayOfNulls(4)
+
+    companion object {
+        private const val ICON_TEX_SIZE = 128
+        @Volatile
+        var iconRgbaLoader: ((PowerUpType) -> ByteArray?)? = null
+
+        fun iconRawName(type: PowerUpType): String = when (type) {
+            PowerUpType.MINE -> "pu_mine"
+            PowerUpType.ENERGY_BOLT -> "pu_shunt"
+            PowerUpType.NITRO -> "pu_nitro"
+            PowerUpType.SHELLSHOCK -> "pu_shock"
+            PowerUpType.MACHINE_GUN -> "pu_bolt"
+            PowerUpType.REPAIR -> "pu_repair"
+            PowerUpType.OIL_SLICK -> "pu_oil"
+        }
+    }
 
     private val paintColor = Color4.fromHex(playerPaintHex)
 
@@ -50,12 +69,27 @@ class CombatEffects3D(playerPaintHex: Long) {
 
         if (enableCombatAssets) {
             val glyphs = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            val texMap = HashMap<PowerUpType, Int>(PowerUpType.entries.size)
+            val expectedBytes = ICON_TEX_SIZE * ICON_TEX_SIZE * 4
             for (type in PowerUpType.entries) {
                 val col = Color4.fromHex(type.colorHex)
-                glyphs[type] = GlMeshBuffer(buildPickupGlyphMesh(type, col))
+                val rawBytes = try {
+                    iconRgbaLoader?.invoke(type)
+                        ?: CombatEffects3D::class.java.getResourceAsStream("/${iconRawName(type)}.rgba")?.use { it.readBytes() }
+                } catch (_: Throwable) {
+                    null
+                }
+                if (rawBytes != null && rawBytes.size == expectedBytes) {
+                    val texId = uploadRgbaTexture(rawBytes, ICON_TEX_SIZE, ICON_TEX_SIZE)
+                    if (texId != 0) texMap[type] = texId
+                } else {
+                    glyphs[type] = GlMeshBuffer(buildPickupGlyphMesh(type, col))
+                }
             }
+            pickupTextures = texMap
             pickupGlyphBuffers = glyphs
         } else {
+            pickupTextures = emptyMap()
             pickupGlyphBuffers = emptyMap()
         }
 
@@ -72,6 +106,10 @@ class CombatEffects3D(playerPaintHex: Long) {
         billboardQuadBuffer?.release()
         groundQuadBuffer?.release()
         pickupGlyphBuffers.values.forEach { it.release() }
+        if (pickupTextures.isNotEmpty()) {
+            val ids = pickupTextures.values.toIntArray()
+            GLES20.glDeleteTextures(ids.size, ids, 0)
+        }
         for (i in debrisBuffers.indices) {
             debrisBuffers[i]?.release()
             debrisBuffers[i] = null
@@ -83,7 +121,26 @@ class CombatEffects3D(playerPaintHex: Long) {
         billboardQuadBuffer = null
         groundQuadBuffer = null
         pickupGlyphBuffers = emptyMap()
+        pickupTextures = emptyMap()
         debrisBuffers = arrayOfNulls(4)
+    }
+
+    private fun uploadRgbaTexture(bytes: ByteArray, w: Int, h: Int): Int {
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        if (texId == 0) return 0
+        val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        buf.put(bytes)
+        buf.position(0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        return texId
     }
 
     fun draw(
@@ -229,34 +286,52 @@ class CombatEffects3D(playerPaintHex: Long) {
                 gndQuad.draw(shader)
             }
 
-            // 3b. Blur Holographic Floating Track Pickup Badges (appear at 16s)
+            // 3b. Exact pixel-faithful neon Power-Up icons straight from the reference sheet (appear at 16s)
             if (combat.pickupsVisible) {
+                if (shader.uVfxTex >= 0) {
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glUniform1i(shader.uVfxTex, 0)
+                }
                 for (p in combat.pickups) {
                     if (p.respawnTimer > 0f) continue
                     if (!isWithinRange(p.position, camPos, 320f)) continue
                     val col = Color4.fromHex(p.type.colorHex)
                     val bob = sin(elapsedTime * 3.6f + p.id * 1.1f) * 0.14f
                     val py = p.position.y + 0.34f + bob
+                    val pulse = 0.94f + 0.08f * sin(elapsedTime * 5.2f + p.id * 0.67f)
+                    val texId = pickupTextures[p.type]
 
-                    setVfxMode(shader, 9f)
-                    setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.42f, 0f)
-                    setVfxColors(shader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
-                    drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f, 1.56f)
+                    if (texId != null && texId != 0) {
+                        // Subtle outer radial neon halo behind the exact neon icon billboard
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+                        setVfxMode(shader, 11f)
+                        setVfxParams(shader, 0f, 0f, 0.52f * pulse, 0f)
+                        setVfxColors(shader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
+                        drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.48f, 1.48f)
+                        // Sharp foreground neon icon pass
+                        setVfxParams(shader, 0f, 0f, 1.24f * pulse, 0f)
+                        drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.32f, 1.32f)
+                    } else {
+                        setVfxMode(shader, 9f)
+                        setVfxParams(shader, 0f, (p.id * 0.67f) % 10f, 1.42f, 0f)
+                        setVfxColors(shader, col.r, col.g, col.b, 1.0f, 1f, 1f, 1f, 1f)
+                        drawBillboard(shader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.56f, 1.56f)
 
-                    // Crisp emissive icon glyph centered inside the glowing frosted square
-                    val glyph = pickupGlyphBuffers[p.type]
-                    if (glyph != null) {
-                        setVfxMode(shader, 0f)
-                        val faceYawDeg = Math.toDegrees(
-                            atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
-                        ).toFloat()
-                        Matrix.setIdentityM(modelMatrix, 0)
-                        Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
-                        Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
-                        upload(shader, vpMatrix)
-                        glyph.draw(shader)
+                        val glyph = pickupGlyphBuffers[p.type]
+                        if (glyph != null) {
+                            setVfxMode(shader, 0f)
+                            val faceYawDeg = Math.toDegrees(
+                                atan2((camPos.x - p.position.x).toDouble(), (camPos.z - p.position.z).toDouble())
+                            ).toFloat()
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
+                            Matrix.rotateM(modelMatrix, 0, faceYawDeg, 0f, 1f, 0f)
+                            upload(shader, vpMatrix)
+                            glyph.draw(shader)
+                        }
                     }
                 }
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
             }
 
             // 3c. Blur Solar Mines — incandescent turbulent orange-white plasma corona + flares + embers!

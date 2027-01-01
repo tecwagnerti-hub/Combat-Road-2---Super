@@ -37,8 +37,22 @@ class RaceGLView(
 ) : GLSurfaceView(context) {
 
     private val isCombatMode: Boolean = raceMode == RaceMode.COMBAT_ROAD
-    private val audioEngine = RaceAudioEngine(context.applicationContext)
-    private val haptics = HapticFeedbackEngine(context.applicationContext)
+    private val appCtx = context.applicationContext.also { ctx ->
+        CombatEffects3D.iconRgbaLoader = { type ->
+            val resId = when (type) {
+                PowerUpType.MINE -> com.example.R.raw.pu_mine
+                PowerUpType.ENERGY_BOLT -> com.example.R.raw.pu_shunt
+                PowerUpType.NITRO -> com.example.R.raw.pu_nitro
+                PowerUpType.SHELLSHOCK -> com.example.R.raw.pu_shock
+                PowerUpType.MACHINE_GUN -> com.example.R.raw.pu_bolt
+                PowerUpType.REPAIR -> com.example.R.raw.pu_repair
+                PowerUpType.OIL_SLICK -> com.example.R.raw.pu_oil
+            }
+            ctx.resources.openRawResource(resId).use { it.readBytes() }
+        }
+    }
+    private val audioEngine = RaceAudioEngine(appCtx)
+    private val haptics = HapticFeedbackEngine(appCtx)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingHud = AtomicReference<RaceHudSnapshot?>(null)
     private val dispatchHudRunnable = Runnable {

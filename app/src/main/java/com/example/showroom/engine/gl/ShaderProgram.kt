@@ -61,6 +61,7 @@ class ShaderProgram {
     var uVfxParams = -1
     var uVfxColor = -1
     var uVfxColor2 = -1
+    var uVfxTex = -1
     var uSkyPass = -1
     var uSunDir = -1
     var uWeatherParams = -1
@@ -142,6 +143,7 @@ class ShaderProgram {
         uVfxParams = GLES20.glGetUniformLocation(program, "uVfxParams")
         uVfxColor = GLES20.glGetUniformLocation(program, "uVfxColor")
         uVfxColor2 = GLES20.glGetUniformLocation(program, "uVfxColor2")
+        uVfxTex = GLES20.glGetUniformLocation(program, "uVfxTex")
         uSkyPass = GLES20.glGetUniformLocation(program, "uSkyPass")
         uSunDir = GLES20.glGetUniformLocation(program, "uSunDir")
         uWeatherParams = GLES20.glGetUniformLocation(program, "uWeatherParams")
@@ -182,6 +184,7 @@ class ShaderProgram {
             .replace("out vec4 fragColor;", "")
             .replace(Regex("""^\s*in\s+""", RegexOption.MULTILINE), "varying ")
             .replace("fragColor", "gl_FragColor")
+            .replace("texture(", "texture2D(")
         return buildString {
             append("#extension GL_OES_standard_derivatives : enable\n")
             append("#ifdef GL_OES_standard_derivatives\n")
@@ -259,6 +262,7 @@ class ShaderProgram {
             uniform vec4 uVfxParams;       // x=age01, y=seed, z=intensity, w=extra
             uniform vec4 uVfxColor;        // primary RGB + alpha
             uniform vec4 uVfxColor2;       // secondary RGB + alpha
+            uniform sampler2D uVfxTex;     // Mode 11: exact textured neon power-up badge
             uniform float uSkyPass;        // 1.0 for procedural sky dome (sun, moon, stars, clouds)
             uniform vec3 uSunDir;          // normalized world direction to sun/moon
             uniform vec4 uWeatherParams;   // x=rainIntensity, y=isNight, z=cloudCoverage, w=wetness
@@ -919,17 +923,26 @@ class ShaderProgram {
                 }
 
                 // Mode 10: Glowing Soft Diamond Target-Lock Reticle (zero chunky wireframe rings!)
-                vec2 pRot = vec2((uv.x + uv.y) * 0.7071, (uv.y - uv.x) * 0.7071);
-                float dBox = sdRoundedBox(pRot, vec2(0.50, 0.50), 0.06);
-                float cornerMask = smoothstep(0.18, 0.34, max(abs(pRot.x), abs(pRot.y)));
-                float bracket = exp(-(dBox * dBox) * 280.0) * cornerMask;
-                float haloD = exp(-(dBox * dBox) * 28.0) * 0.32;
-                float dotC = exp(-r * r * 140.0) * 0.95;
-                float pulseL = 0.85 + 0.15 * sin(uTime * 14.0);
-                vec3 colL = mix(uVfxColor.rgb, vec3(1.0, 0.98, 0.86), bracket * 0.5 + dotC * 0.6) * (bracket + haloD + dotC) * pulseL;
-                float aL = clamp((bracket + haloD + dotC) * intensity, 0.0, 1.0);
-                if (aL < 0.008) discard;
-                return vec4(colL * intensity, aL);
+                if (mode < 10.5) {
+                    vec2 pRot = vec2((uv.x + uv.y) * 0.7071, (uv.y - uv.x) * 0.7071);
+                    float dBox = sdRoundedBox(pRot, vec2(0.50, 0.50), 0.06);
+                    float cornerMask = smoothstep(0.18, 0.34, max(abs(pRot.x), abs(pRot.y)));
+                    float bracket = exp(-(dBox * dBox) * 280.0) * cornerMask;
+                    float haloD = exp(-(dBox * dBox) * 28.0) * 0.32;
+                    float dotC = exp(-r * r * 140.0) * 0.95;
+                    float pulseL = 0.85 + 0.15 * sin(uTime * 14.0);
+                    vec3 colL = mix(uVfxColor.rgb, vec3(1.0, 0.98, 0.86), bracket * 0.5 + dotC * 0.6) * (bracket + haloD + dotC) * pulseL;
+                    float aL = clamp((bracket + haloD + dotC) * intensity, 0.0, 1.0);
+                    if (aL < 0.008) discard;
+                    return vec4(colL * intensity, aL);
+                }
+
+                // Mode 11: Exact textured neon Power-Up badge straight from the reference sheet
+                vec2 texUv = vec2(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5);
+                vec4 tex = texture(uVfxTex, clamp(texUv, 0.0, 1.0));
+                float aT = clamp(tex.a * intensity, 0.0, 1.0);
+                if (aT < 0.01) discard;
+                return vec4(tex.rgb * (1.28 * intensity), aT);
             }
 
             void main() {

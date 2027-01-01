@@ -1,9 +1,12 @@
 package android.opengl
 
 import org.lwjgl.opengl.GL11
+import org.lwjgl.opengl.GL12
+import org.lwjgl.opengl.GL13
 import org.lwjgl.opengl.GL15
 import org.lwjgl.opengl.GL20
 import java.nio.Buffer
+import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 
 /**
@@ -47,6 +50,17 @@ object GLES20 {
     const val GL_VERSION: Int = GL11.GL_VERSION
     const val GL_EXTENSIONS: Int = GL11.GL_EXTENSIONS
 
+    const val GL_TEXTURE_2D: Int = GL11.GL_TEXTURE_2D
+    const val GL_TEXTURE0: Int = GL13.GL_TEXTURE0
+    const val GL_RGBA: Int = GL11.GL_RGBA
+    const val GL_UNSIGNED_BYTE: Int = GL11.GL_UNSIGNED_BYTE
+    const val GL_TEXTURE_MIN_FILTER: Int = GL11.GL_TEXTURE_MIN_FILTER
+    const val GL_TEXTURE_MAG_FILTER: Int = GL11.GL_TEXTURE_MAG_FILTER
+    const val GL_TEXTURE_WRAP_S: Int = GL11.GL_TEXTURE_WRAP_S
+    const val GL_TEXTURE_WRAP_T: Int = GL11.GL_TEXTURE_WRAP_T
+    const val GL_LINEAR: Int = GL11.GL_LINEAR
+    const val GL_CLAMP_TO_EDGE: Int = GL12.GL_CLAMP_TO_EDGE
+
     private val precisionRegex = Regex("""^\s*precision\s+(lowp|mediump|highp)\s+\w+\s*;\s*$""", RegexOption.MULTILINE)
     private val esExtRegex = Regex("""^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$""", RegexOption.MULTILINE)
     private val ifdefExtRegex = Regex("""^\s*#ifdef\s+GL_OES_standard_derivatives\s*$""", RegexOption.MULTILINE)
@@ -66,6 +80,47 @@ object GLES20 {
         for (i in 0 until n) {
             val id = buffers[offset + i]
             if (id != 0) GL15.glDeleteBuffers(id)
+        }
+    }
+
+    @JvmStatic
+    fun glGenTextures(n: Int, textures: IntArray, offset: Int) {
+        for (i in 0 until n) {
+            textures[offset + i] = GL11.glGenTextures()
+        }
+    }
+
+    @JvmStatic
+    fun glBindTexture(target: Int, texture: Int) {
+        GL11.glBindTexture(target, texture)
+    }
+
+    @JvmStatic
+    fun glActiveTexture(texture: Int) {
+        GL13.glActiveTexture(texture)
+    }
+
+    @JvmStatic
+    fun glTexParameteri(target: Int, pname: Int, param: Int) {
+        GL11.glTexParameteri(target, pname, param)
+    }
+
+    @JvmStatic
+    fun glTexImage2D(
+        target: Int,
+        level: Int,
+        internalformat: Int,
+        width: Int,
+        height: Int,
+        border: Int,
+        format: Int,
+        type: Int,
+        pixels: Buffer?
+    ) {
+        when (pixels) {
+            is ByteBuffer -> GL11.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels)
+            null -> GL11.glTexImage2D(target, level, internalformat, width, height, border, format, type, null as ByteBuffer?)
+            else -> throw UnsupportedOperationException("Unsupported texture buffer type: ${pixels::class.java}")
         }
     }
 
@@ -206,6 +261,11 @@ object GLES20 {
 
     @JvmStatic
     fun glGetUniformLocation(program: Int, name: String): Int = GL20.glGetUniformLocation(program, name)
+
+    @JvmStatic
+    fun glUniform1i(location: Int, x: Int) {
+        if (location >= 0) GL20.glUniform1i(location, x)
+    }
 
     @JvmStatic
     fun glUniform1f(location: Int, x: Float) {
