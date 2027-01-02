@@ -341,44 +341,59 @@ object TrackMeshGenerator {
                 TrackPropsBuilder.buildTunnelArchSegment(mbProps, mbEmissives, s0, s1, i, theme, track)
             }
 
-            // Kerbs & barriers along half-banked bowl (clean dark concrete crest parapet, no yellow pillars!)
+            // Tapered barriers along half-banked bowl — exact match to adjacent normal road rails & physics!
             if (isHalfBowl) {
-                val kerbW = 1.45f
+                val offL0 = if (isHalfBowl0) RacePhysicsEngine.halfBowlWallOffset(s0.bankingRad, true, s0.isBridge, biome) else if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+                val offL1 = if (isHalfBowl1) RacePhysicsEngine.halfBowlWallOffset(s1.bankingRad, true, s1.isBridge, biome) else if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+                val offR0 = if (isHalfBowl0) RacePhysicsEngine.halfBowlWallOffset(s0.bankingRad, false, s0.isBridge, biome) else if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+                val offR1 = if (isHalfBowl1) RacePhysicsEngine.halfBowlWallOffset(s1.bankingRad, false, s1.isBridge, biome) else if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+
                 val riseL0 = if (isHalfBowl0) InterlagosTrack.halfBowlRise(-hw0, hw0, s0.bankingRad) else 0f
                 val riseL1 = if (isHalfBowl1) InterlagosTrack.halfBowlRise(-hw1, hw1, s1.bankingRad) else 0f
-                val rimEdgeL0 = Vec3(s0.position.x - r0.x * hw0, s0.position.y + riseL0, s0.position.z - r0.z * hw0)
-                val rimEdgeL1 = Vec3(s1.position.x - r1.x * hw1, s1.position.y + riseL1, s1.position.z - r1.z * hw1)
-                val rimOutL0 = Vec3(s0.position.x - r0.x * (hw0 + kerbW), s0.position.y + riseL0 + 0.35f, s0.position.z - r0.z * (hw0 + kerbW))
-                val rimOutL1 = Vec3(s1.position.x - r1.x * (hw1 + kerbW), s1.position.y + riseL1 + 0.35f, s1.position.z - r1.z * (hw1 + kerbW))
-                val parapetH = 2.4f
-                val parapetTop0 = rimOutL0 + Vec3(0f, parapetH, 0f)
-                val parapetTop1 = rimOutL1 + Vec3(0f, parapetH, 0f)
+                val tH0 = if (isHalfBowl0) (abs(s0.bankingRad) / 0.16f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) } else 0f
+                val tH1 = if (isHalfBowl1) (abs(s1.bankingRad) / 0.16f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) } else 0f
+                val parapetH0 = 1.25f + 1.40f * tH0
+                val parapetH1 = 1.25f + 1.40f * tH1
+                val rightH0 = 1.25f + 0.12f * tH0
+                val rightH1 = 1.25f + 0.12f * tH1
+
+                val edgeL0 = Vec3(s0.position.x - r0.x * hw0, s0.position.y + riseL0, s0.position.z - r0.z * hw0)
+                val edgeL1 = Vec3(s1.position.x - r1.x * hw1, s1.position.y + riseL1, s1.position.z - r1.z * hw1)
+                val wallBaseL0 = Vec3(s0.position.x - r0.x * (hw0 + offL0), s0.position.y + riseL0, s0.position.z - r0.z * (hw0 + offL0))
+                val wallBaseL1 = Vec3(s1.position.x - r1.x * (hw1 + offL1), s1.position.y + riseL1, s1.position.z - r1.z * (hw1 + offL1))
+                val parapetTop0 = wallBaseL0 + Vec3(0f, parapetH0, 0f)
+                val parapetTop1 = wallBaseL1 + Vec3(0f, parapetH1, 0f)
                 val darkWallCol = Color4.fromHex(0x2B323B)
                 val skirtCol = Color4.fromHex(0x1E242C)
+                val shoulderBowlCol = Color4.fromHex(0x242A33)
 
-                // Dark concrete rim ledge & upright parapet along top of left bowl wall
-                mbDetails.addDoubleSidedQuad(rimEdgeL0, rimEdgeL1, rimOutL1, rimOutL0, darkWallCol, roadMat)
-                mbDetails.addDoubleSidedQuad(rimOutL0, rimOutL1, parapetTop1, parapetTop0, darkWallCol, railMat)
-                // Grounded backing concrete skirt hiding underside from outer ocean side
-                mbDetails.addDoubleSidedQuad(
-                    parapetTop0, parapetTop1,
-                    Vec3(parapetTop1.x, VALLEY_Y - 1.5f, parapetTop1.z),
-                    Vec3(parapetTop0.x, VALLEY_Y - 1.5f, parapetTop0.z),
-                    skirtCol, roadMat
-                )
+                // Sealed tapered concrete shoulder filling right up to the vertical wall base (no void, no climbable ledge!)
+                mbDetails.addDoubleSidedQuad(wallBaseL0, wallBaseL1, edgeL1, edgeL0, shoulderBowlCol, roadMat)
+                // Clean vertical crest parapet wall (height blends seamlessly 1.25m <-> 2.65m)
+                mbDetails.addDoubleSidedQuad(wallBaseL0, wallBaseL1, parapetTop1, parapetTop0, darkWallCol, railMat)
+                // Grounded backing concrete skirt hiding underside from outer ocean side (starts where wall rises)
+                if (tH0 > 0.02f || tH1 > 0.02f) {
+                    mbDetails.addDoubleSidedQuad(
+                        parapetTop0, parapetTop1,
+                        Vec3(parapetTop1.x, VALLEY_Y - 1.5f, parapetTop1.z),
+                        Vec3(parapetTop0.x, VALLEY_Y - 1.5f, parapetTop0.z),
+                        skirtCol, roadMat
+                    )
+                }
 
-                // Right edge of the FLAT grey lane: crisp low red-and-white vertical-striped barrier blocks!
-                val blockDist0 = hw0 + 0.45f
-                val blockDist1 = hw1 + 0.45f
+                // Right side: sealed tapered shoulder + crisp red-and-white barrier blocks seamlessly matching normal rail
+                val edgeR0 = s0.position + r0 * hw0
+                val edgeR1 = s1.position + r1 * hw1
                 val rwCol = if ((i / 2) % 2 == 0) Color4.fromHex(0xE11D24) else Color4.fromHex(0xF8FAFC)
-                val b0Bot = s0.position + r0 * blockDist0
-                val b1Bot = s1.position + r1 * blockDist1
-                val b0Top = b0Bot + Vec3(0f, 1.35f, 0f)
-                val b1Top = b1Bot + Vec3(0f, 1.35f, 0f)
-                val b0OutBot = s0.position + r0 * (blockDist0 + 1.1f)
-                val b1OutBot = s1.position + r1 * (blockDist1 + 1.1f)
-                val b0OutTop = b0OutBot + Vec3(0f, 1.35f, 0f)
-                val b1OutTop = b1OutBot + Vec3(0f, 1.35f, 0f)
+                val b0Bot = s0.position + r0 * (hw0 + offR0)
+                val b1Bot = s1.position + r1 * (hw1 + offR1)
+                val b0Top = b0Bot + Vec3(0f, rightH0, 0f)
+                val b1Top = b1Bot + Vec3(0f, rightH1, 0f)
+                val b0OutBot = s0.position + r0 * (hw0 + offR0 + 0.95f)
+                val b1OutBot = s1.position + r1 * (hw1 + offR1 + 0.95f)
+                val b0OutTop = b0OutBot + Vec3(0f, rightH0, 0f)
+                val b1OutTop = b1OutBot + Vec3(0f, rightH1, 0f)
+                mbDetails.addDoubleSidedQuad(edgeR0, edgeR1, b1Bot, b0Bot, shoulderBowlCol, roadMat)
                 mbDetails.addDoubleSidedQuad(b0Bot, b1Bot, b1Top, b0Top, rwCol, kerbMat)
                 mbDetails.addDoubleSidedQuad(b0Top, b1Top, b1OutTop, b0OutTop, rwCol, kerbMat)
                 mbDetails.addDoubleSidedQuad(b0OutBot, b1OutBot, b1OutTop, b0OutTop, rwCol, kerbMat)

@@ -795,8 +795,9 @@ class RaceAiController(
             var nextX = rival.position.x + rival.velX * dt
             var nextZ = rival.position.z + rival.velZ * dt
 
-            // EXACT same 4-corner guardrail/fence barrier containment as player (NO fake kerb wall!)
-            val wallFaceDist = RacePhysicsEngine.barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isSteepBank)
+            // EXACT same 4-corner guardrail/fence barrier containment as player (side-aware on half-banked bowls!)
+            val wallDistLeft = RacePhysicsEngine.barrierWallFaceDistSide(ms, isLeft = true, biome = track.theme.biome)
+            val wallDistRight = RacePhysicsEngine.barrierWallFaceDistSide(ms, isLeft = false, biome = track.theme.biome)
             val botHalfW = (car.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)
             val botHalfL = 2.26f
             val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
@@ -813,8 +814,9 @@ class RaceAiController(
                 val rx = nrX * lx + nfX * lz
                 val rz = nrZ * lx + nfZ * lz
                 val cornerLat = centerLat + (rx * flatRightX + rz * flatRightZ) * wallCosInv
-                if (abs(cornerLat) > wallFaceDist) {
-                    val pen = abs(cornerLat) - wallFaceDist
+                val limit = if (cornerLat < 0f) wallDistLeft else wallDistRight
+                if (abs(cornerLat) > limit) {
+                    val pen = abs(cornerLat) - limit
                     if (pen > maxPen) {
                         maxPen = pen
                         hitSide = if (cornerLat > 0f) 1f else -1f

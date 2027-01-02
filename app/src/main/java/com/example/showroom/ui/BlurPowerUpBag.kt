@@ -268,17 +268,9 @@ fun BlurPowerUpBag(
                         label = "bag_tile_y_$idx"
                     )
 
-                    val tiltY = when (idx) {
-                        0 -> 12f
-                        2 -> -12f
-                        else -> 0f
-                    }
-                    val tiltZ = when (idx) {
-                        0 -> -3f
-                        2 -> 3f
-                        else -> 0f
-                    }
-                    val tiltX = if (isSelected) 5f else 3f
+                    val tiltY = 0f
+                    val tiltZ = 0f
+                    val tiltX = 0f
                     val emptyTileShape = RoundedCornerShape(9.dp)
 
                     Box(

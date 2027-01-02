@@ -1446,7 +1446,8 @@ class RacePhysicsEngine(
 
         val isMsBankedBowl = abs(ms.bankingRad) > 0.16f && !ms.isLoop
         val isMsHalfBowl = ms.isHalfBowl
-        val wallFaceDist = barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isMsBankedBowl)
+        val wallDistLeft = barrierWallFaceDistSide(ms, isLeft = true, biome = track.theme.biome)
+        val wallDistRight = barrierWallFaceDistSide(ms, isLeft = false, biome = track.theme.biome)
         val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
         val sampleRX = -ms.fwdZ / fLenWall
         val sampleRZ = ms.fwdX / fLenWall
@@ -1465,9 +1466,10 @@ class RacePhysicsEngine(
             val rx = nRightX * lx + nFwdX * lz
             val rz = nRightZ * lx + nFwdZ * lz
             val cornerLat = playerProj.lateralOffset + (rx * sampleRX + rz * sampleRZ) * wallCosInv
-            if (abs(cornerLat) > wallFaceDist) {
+            val limit = if (cornerLat < 0f) wallDistLeft else wallDistRight
+            if (abs(cornerLat) > limit) {
                 val side = if (cornerLat > 0f) 1f else -1f
-                val pen = abs(cornerLat) - wallFaceDist
+                val pen = abs(cornerLat) - limit
                 if (pen > maxPen) {
                     maxPen = pen
                     hitSide = side
@@ -2116,11 +2118,11 @@ class RacePhysicsEngine(
         // Keep wreck inside outer barriers while bouncing wildly off guardrails
         var clampedX = nextX
         var clampedZ = nextZ
-        val isCrashBanked = abs(ms.bankingRad) > 0.16f && !ms.isLoop
-        val wallLimit = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isCrashBanked) - halfBodyW).coerceAtLeast(ms.halfWidth + 0.5f)
-        if (abs(playerProj.lateralOffset) > wallLimit) {
+        val crashLimit = (barrierWallFaceDistSide(ms, isLeft = playerProj.lateralOffset < 0f, biome = track.theme.biome) - halfBodyW)
+            .coerceAtLeast(ms.halfWidth - halfBodyW + 0.1f)
+        if (abs(playerProj.lateralOffset) > crashLimit) {
             val side = if (playerProj.lateralOffset > 0f) 1f else -1f
-            val pen = abs(playerProj.lateralOffset) - wallLimit
+            val pen = abs(playerProj.lateralOffset) - crashLimit
             val nx = -ms.rightX * side
             val nz = -ms.rightZ * side
             clampedX += nx * (pen + 0.08f)
@@ -2598,6 +2600,30 @@ class RacePhysicsEngine(
             val vertHalf = if (vertAxis < 0f) 0.70f else CAR_CG_Y
             val halfVert = abs(vertAxis) * vertHalf + abs(cp) * sr * 0.94f + sp * 1.42f
             return (halfVert - CAR_CG_Y).coerceAtLeast(0f)
+        }
+
+        /**
+         * Single source of truth for tapered barrier offset from road edge (hw) on asymmetric half-banked bowls.
+         * Smoothly blends from standard runoff (5.0f on Docks / 2.2f on bridges/Monaco) down to tight flush walls
+         * (0.28f left crest, 0.45f right blocks) as banking ramps 0 -> -0.16f. Zero jump, zero gap!
+         */
+        fun halfBowlWallOffset(bankingRad: Float, isLeft: Boolean, isBridge: Boolean, biome: TrackBiome): Float {
+            val baseOffset = if (isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+            val targetOffset = if (isLeft) 0.28f else 0.45f
+            val t = (abs(bankingRad) / 0.16f).coerceIn(0f, 1f)
+            val smooth = t * t * (3f - 2f * t)
+            return baseOffset + (targetOffset - baseOffset) * smooth
+        }
+
+        /** Side-aware barrier collision distance supporting asymmetric half-banked bowl tapering. */
+        fun barrierWallFaceDistSide(ms: MutableTrackSample, isLeft: Boolean, biome: TrackBiome): Float {
+            return if (ms.isHalfBowl) {
+                val off = halfBowlWallOffset(ms.bankingRad, isLeft, ms.isBridge, biome)
+                (ms.halfWidth + off - 0.12f).coerceAtLeast(ms.halfWidth + 0.08f)
+            } else {
+                val isBankedBowl = abs(ms.bankingRad) > 0.16f && !ms.isLoop
+                barrierWallFaceDist(ms.halfWidth, ms.isBridge, biome, isBankedBowl)
+            }
         }
 
         /** Single source of truth for the physical fence/guardrail lateral distance (shared by player & AI). */

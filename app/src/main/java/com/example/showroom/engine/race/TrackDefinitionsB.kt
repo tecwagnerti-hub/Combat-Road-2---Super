@@ -449,7 +449,7 @@ internal object TrackDefinitionsB {
         widthScale = 1.22f,
         subdivisionsPerSpan = 24,
         hasTunnel = true,
-        boostPadSpacingMeters = 280f,
+        boostPadSpacingMeters = 0f,
         terrainBankStrength = 0.35f,
         controlPoints = listOf(
             // Long waterfront cargo straight — LEFT side opens directly onto the Pacific Ocean & moored giant cargo ships!
