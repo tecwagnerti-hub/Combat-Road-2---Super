@@ -597,6 +597,158 @@ internal object TrackPropsBuilder {
         mbEmissives.addChamferedPrism(p(Vec3(38f, craneH - 0.5f, 0f)), 0.65f, 0.65f, 0.65f, 0.1f, Color4.fromHex(0xFF3333), VertexMaterial.EMISSIVE_STRONG)
     }
 
+    /** Massive ocean-going container cargo ship moored alongside Long Beach Docks piers with waterline foam, colorful deck stacks, white bridge & funnel. */
+    fun buildCargoShip(
+        mbProps: MeshBuilder,
+        mbEmissives: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int,
+        scale: Float = 1.0f
+    ) {
+        val hullLowerCol = Color4.fromHex(0x7F1D1D) // Oxide-red anti-fouling lower waterline hull
+        val hullPal = longArrayOf(0x162C42, 0x1E293B, 0x263B3D, 0x2C2838)
+        val hullCol = Color4.fromHex(hullPal[seed % hullPal.size])
+        val deckCol = Color4.fromHex(0x2E3740)
+        val bridgeCol = Color4.fromHex(0xD8E2EC)
+        val windowCol = Color4.fromHex(0x0F1C2E)
+        val funnelPal = longArrayOf(0xC2410C, 0xB91C1C, 0xCA8A04, 0x0284C7)
+        val funnelCol = Color4.fromHex(funnelPal[seed % funnelPal.size])
+        val foamCol = Color4.fromHex(0xB8DCEB)
+        val containerPal = longArrayOf(0x9E2A2B, 0x1D5D73, 0xC68B1B, 0x2B4162, 0x3F6A4A, 0x7A4230)
+
+        val hullMat = VertexMaterial(metallic = 0.14f, roughness = 0.72f, emissive = 0f, clearCoat = 0f)
+        val bridgeMat = VertexMaterial(metallic = 0.04f, roughness = 0.65f, emissive = 0f, clearCoat = 0.05f)
+        val foamMat = VertexMaterial(metallic = 0f, roughness = 0.90f, emissive = 0f, clearCoat = 0f)
+
+        val halfW = 9.2f * scale
+        val halfL = 44.0f * scale
+        val waterlineH = 1.8f * scale
+        val freeboardH = 4.6f * scale
+
+        fun lp(x: Float, y: Float, z: Float): Vec3 = base + Vec3(x, y, z).rotateY(rotY)
+
+        // Subtle white sea foam waterline collar wrapping around the floating hull
+        mbProps.addChamferedPrism(
+            lp(0f, 0.12f, 0f),
+            halfW + 1.45f * scale, 0.12f, halfL + 2.4f * scale, 0.9f * scale,
+            foamCol, foamMat, rotY = rotY
+        )
+        // Lower oxide-red hull touching water & deep steel upper hull
+        mbProps.addChamferedPrism(
+            lp(0f, waterlineH * 0.5f, 0f),
+            halfW * 0.96f, waterlineH * 0.52f, halfL * 0.96f, 0.65f * scale,
+            hullLowerCol, hullMat, rotY = rotY
+        )
+        mbProps.addChamferedPrism(
+            lp(0f, waterlineH + freeboardH * 0.5f, 0f),
+            halfW, freeboardH * 0.52f, halfL * 0.98f, 0.75f * scale,
+            hullCol, hullMat, rotY = rotY
+        )
+        // Tapered pointed bow section (+Z)
+        mbProps.addChamferedPrism(
+            lp(0f, waterlineH + freeboardH * 0.52f, halfL * 0.96f),
+            halfW * 0.56f, freeboardH * 0.50f, 9.5f * scale, 1.4f * scale,
+            hullCol, hullMat, rotY = rotY
+        )
+        mbProps.addChamferedPrism(
+            lp(0f, waterlineH * 0.5f, halfL * 0.94f),
+            halfW * 0.50f, waterlineH * 0.50f, 8.2f * scale, 1.2f * scale,
+            hullLowerCol, hullMat, rotY = rotY
+        )
+        // Cargo deck floor slab
+        val deckY = waterlineH + freeboardH
+        mbProps.addChamferedPrism(
+            lp(0f, deckY + 0.25f, 0f),
+            halfW * 0.94f, 0.26f, halfL * 0.92f, 0.2f * scale,
+            deckCol, hullMat, rotY = rotY
+        )
+
+        // Stacked colorful shipping containers filling the open deck bays (low-poly crisp grid!)
+        val cLen = 10.6f * scale
+        val cWid = 3.2f * scale
+        val cH = 2.65f * scale
+        val bayZs = listOf(-10f * scale, 2.5f * scale, 15.0f * scale, 27.5f * scale)
+        val rowXs = listOf(-5.0f * scale, 0f, 5.0f * scale)
+        for ((bIdx, bz) in bayZs.withIndex()) {
+            for ((rIdx, rx) in rowXs.withIndex()) {
+                val tiers = 2 + ((seed + bIdx + rIdx) % 3)
+                for (t in 0 until tiers) {
+                    val col = Color4.fromHex(containerPal[(seed + bIdx * 2 + rIdx + t * 3) % containerPal.size])
+                    mbProps.addChamferedPrism(
+                        lp(rx, deckY + 0.5f + cH * 0.5f + t * cH, bz),
+                        cWid * 0.5f, cH * 0.48f, cLen * 0.5f, 0.08f * scale,
+                        col, hullMat, rotY = rotY
+                    )
+                }
+            }
+        }
+
+        // Tall white aft bridge superstructure (-Z stern)
+        val brZ = -29.0f * scale
+        val brH = 14.5f * scale
+        mbProps.addChamferedPrism(
+            lp(0f, deckY + brH * 0.5f, brZ),
+            halfW * 0.80f, brH * 0.5f, 6.2f * scale, 0.35f * scale,
+            bridgeCol, bridgeMat, rotY = rotY
+        )
+        // Upper wheelhouse bridge wings overhanging sides
+        mbProps.addChamferedPrism(
+            lp(0f, deckY + brH + 1.4f * scale, brZ + 0.8f * scale),
+            halfW * 0.96f, 1.4f * scale, 3.0f * scale, 0.25f * scale,
+            bridgeCol, bridgeMat, rotY = rotY
+        )
+        // Dark wrap-around bridge windows
+        mbProps.addChamferedPrism(
+            lp(0f, deckY + brH + 1.55f * scale, brZ + 3.65f * scale),
+            halfW * 0.84f, 0.58f * scale, 0.35f * scale, 0.04f * scale,
+            windowCol, VertexMaterial.GLASS, rotY = rotY
+        )
+        // Iconic painted smokestack funnel behind wheelhouse
+        mbProps.addChamferedPrism(
+            lp(0f, deckY + brH + 3.2f * scale, brZ - 4.4f * scale),
+            2.1f * scale, 3.2f * scale, 2.8f * scale, 0.35f * scale,
+            funnelCol, hullMat, rotY = rotY
+        )
+        mbProps.addChamferedPrism(
+            lp(0f, deckY + brH + 6.2f * scale, brZ - 4.4f * scale),
+            2.15f * scale, 0.65f * scale, 2.85f * scale, 0.15f * scale,
+            Color4.fromHex(0x111827), hullMat, rotY = rotY
+        )
+        // Radar mast & warm navigation lights
+        mbProps.addStrut(lp(0f, deckY + brH + 2.8f * scale, brZ + 0.8f * scale), lp(0f, deckY + brH + 10.5f * scale, brZ + 0.8f * scale), 0.32f * scale, 6, bridgeCol, bridgeMat)
+        mbEmissives.addChamferedPrism(lp(0f, deckY + brH + 10.7f * scale, brZ + 0.8f * scale), 0.55f * scale, 0.55f * scale, 0.55f * scale, 0.08f, Color4.fromHex(0xFFE6AD), VertexMaterial.EMISSIVE_STRONG)
+        mbEmissives.addChamferedPrism(lp(-halfW * 0.94f, deckY + brH + 1.5f * scale, brZ + 2.2f * scale), 0.4f * scale, 0.4f * scale, 0.4f * scale, 0.06f, Color4.fromHex(0xEF4444), VertexMaterial.EMISSIVE_STRONG)
+        mbEmissives.addChamferedPrism(lp(halfW * 0.94f, deckY + brH + 1.5f * scale, brZ + 2.2f * scale), 0.4f * scale, 0.4f * scale, 0.4f * scale, 0.06f, Color4.fromHex(0x22C55E), VertexMaterial.EMISSIVE_STRONG)
+        // Warm illuminated porthole strip along bridge deck
+        mbEmissives.addChamferedPrism(lp(0f, deckY + brH * 0.62f, brZ + 6.26f * scale), halfW * 0.62f, 0.32f * scale, 0.08f, 0.02f, Color4.fromHex(0xFFD27D), VertexMaterial.EMISSIVE_STRONG, rotY = rotY)
+        mbEmissives.addChamferedPrism(lp(0f, deckY + brH * 0.36f, brZ + 6.26f * scale), halfW * 0.62f, 0.32f * scale, 0.08f, 0.02f, Color4.fromHex(0xFFD27D), VertexMaterial.EMISSIVE_STRONG, rotY = rotY)
+    }
+
+    /** Compact harbor tugboat floating out in the bay channel with wake foam & bright red/black hull. */
+    fun buildHarborTugboat(
+        mbProps: MeshBuilder,
+        mbEmissives: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int
+    ) {
+        val hullCol = if (seed % 2 == 0) Color4.fromHex(0x991B1B) else Color4.fromHex(0x1E3A5F)
+        val trimCol = Color4.fromHex(0x111827)
+        val cabinCol = Color4.fromHex(0xE2E8F0)
+        val foamCol = Color4.fromHex(0xB8DCEB)
+        val hullMat = VertexMaterial(metallic = 0.10f, roughness = 0.72f, emissive = 0f, clearCoat = 0f)
+        fun lp(x: Float, y: Float, z: Float): Vec3 = base + Vec3(x, y, z).rotateY(rotY)
+
+        mbProps.addChamferedPrism(lp(0f, 0.10f, 0f), 4.8f, 0.10f, 11.2f, 0.6f, foamCol, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 1.45f, 0f), 3.6f, 1.45f, 9.2f, 0.9f, hullCol, hullMat, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 2.35f, 0f), 3.85f, 0.40f, 9.5f, 0.4f, trimCol, hullMat, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 4.4f, -0.8f), 2.3f, 1.85f, 3.6f, 0.28f, cabinCol, hullMat, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 4.9f, 2.75f), 1.95f, 0.55f, 0.25f, 0.04f, Color4.fromHex(0x0F1C2E), VertexMaterial.GLASS, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 6.8f, -2.1f), 0.75f, 1.35f, 0.95f, 0.14f, Color4.fromHex(0xD97706), hullMat, rotY = rotY)
+        mbEmissives.addChamferedPrism(lp(0f, 8.6f, -0.8f), 0.38f, 0.38f, 0.38f, 0.05f, Color4.fromHex(0xFFE6AD), VertexMaterial.EMISSIVE_STRONG)
+    }
+
     /**
      * Illuminated arched concrete mountain/harbor tunnel shell (distinct styling for Monaco, Suzuka & Blur Dock warehouse!).
      */
@@ -1008,15 +1160,16 @@ internal object TrackPropsBuilder {
                 }
             }
             TrackBiome.INDUSTRIAL_DOCKS -> {
-                // Iconic twin Long Beach cargo crane landmark beside the harbor straight!
-                val idx = (n * 0.18f).toInt() % n
+                // Hero ocean-going container ship & tugboat moored directly beside the Start / Finish waterfront straight!
+                val idx = (n * 0.06f).toInt() % n
                 if (idx in chunkStart until chunkEnd) {
                     val s = samples[idx]
                     val yaw = atan2(s.forward.x, s.forward.z)
-                    val base = s.position - s.right * (s.halfWidth + 46f)
-                    if (isClearOfTrack(track, base, 20f)) {
-                        buildHarborGantryCrane(mbProps, mbEmissives, Vec3(base.x, VALLEY_Y, base.z), yaw + 0.5f, 0)
-                        buildHarborGantryCrane(mbProps, mbEmissives, Vec3(base.x + 28f, VALLEY_Y, base.z + 18f), yaw + 0.5f, 1)
+                    val shipBase = s.position - s.right * (s.halfWidth + 32f)
+                    if (isClearOfTrack(track, shipBase, 22f)) {
+                        buildCargoShip(mbProps, mbEmissives, Vec3(shipBase.x, VALLEY_Y + 0.06f, shipBase.z), yaw, 0, scale = 1.12f)
+                        val tugBase = s.position - s.right * (s.halfWidth + 62f) + s.forward * 28f
+                        buildHarborTugboat(mbProps, mbEmissives, Vec3(tugBase.x, VALLEY_Y + 0.06f, tugBase.z), yaw - 0.25f, 0)
                     }
                 }
             }

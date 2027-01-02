@@ -421,19 +421,19 @@ internal object TrackDefinitionsB {
         theme = TrackEnvironmentTheme(
             biome = TrackBiome.INDUSTRIAL_DOCKS,
             weather = TrackWeather.OVERCAST_MIST,
-            skyZenithHex = 0x162436,
-            skyMidHex = 0x364A5E,
-            skyHorizonHex = 0xA88E72,
-            sunColorHex = 0xFFCF8A,
-            sunDirX = 0.45f, sunDirY = 0.24f, sunDirZ = 0.86f,
-            fillColorHex = 0x627A91,
+            skyZenithHex = 0x152A44,
+            skyMidHex = 0x35587A,
+            skyHorizonHex = 0xB39678,
+            sunColorHex = 0xFFD08C,
+            sunDirX = 0.45f, sunDirY = 0.28f, sunDirZ = 0.85f,
+            fillColorHex = 0x5F84A6,
             rimColorHex = 0xFF9F43,
-            fogColorHex = 0x5C6B78,
-            fogDensity = 0.00058f,
-            ambientStrength = 0.44f,
-            keyIntensity = 1.48f,
+            fogColorHex = 0x5A748C,
+            fogDensity = 0.00038f,
+            ambientStrength = 0.46f,
+            keyIntensity = 1.54f,
             grassNearHex = 0x262C34, // Dark weathered matte harbor concrete
-            grassFarHex = 0x0E2233,  // Deep dark Pacific harbor water
+            grassFarHex = 0x0C3F63,  // Rich deep Pacific ocean blue!
             cliffHex = 0x39414C,     // Aged seawall concrete
             kerbPrimaryHex = 0xDC2626, // Red & white racing kerbs matching Blur bowl reference!
             kerbSecondaryHex = 0xF8FAFC,
@@ -444,34 +444,47 @@ internal object TrackDefinitionsB {
             isNightOrDusk = true,
             gripMultiplier = 1.00f
         ),
-        horizontalScale = 1.88f,
+        horizontalScale = 2.38f,
         elevationScale = 1.15f,
-        widthScale = 1.20f,
-        subdivisionsPerSpan = 28,
+        widthScale = 1.22f,
+        subdivisionsPerSpan = 24,
         hasTunnel = true,
-        boostPadSpacingMeters = 300f,
+        boostPadSpacingMeters = 280f,
         terrainBankStrength = 0.35f,
         controlPoints = listOf(
-            // Shoreline Cargo Straight (waterfront bay + cranes + containers on both sides)
-            cp(-142f, 3.0f, -158f, 13.0f, "CAIS SHORELINE", bank = 0f),
-            cp(-20f, 3.0f, -158f, 13.2f, "LARGADA / CHEGADA", bank = 0f),
-            cp(105f, 3.0f, -158f, 13.0f, "CAIS SHORELINE", bank = 0f),
-            // Fast East Dockyard sweep into stacked container yard
-            cp(208f, 3.4f, -138f, 12.8f, "DOCA LESTE", bank = -0.06f),
-            cp(254f, 3.8f, -68f, 12.8f, "PÁTIO DE CONTÊINERES", bank = -0.08f),
-            cp(238f, 3.8f, 18f, 12.8f, "PÁTIO DE CONTÊINERES", bank = -0.04f),
-            // Signature Blur LA Docks covered steel-truss Warehouse Bay cut-through
-            cp(186f, 3.6f, 92f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
-            cp(96f, 3.4f, 134f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
-            cp(-6f, 3.2f, 144f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
-            cp(-110f, 3.2f, 140f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
-            // Sunlit exit sweeping smoothly UP into the steep parabolic Banked Bowl ("BACIA DAS DOCAS")!
-            cp(-192f, 3.4f, 118f, 13.6f, "ENTRADA DA BACIA", bank = -0.18f),
-            cp(-256f, 4.4f, 58f, 14.0f, "BACIA DAS DOCAS", bank = -0.46f),
-            cp(-266f, 4.6f, -20f, 14.2f, "BACIA DAS DOCAS", bank = -0.50f),
-            // Iconic bold RED steel overpass gantry bridge spans across the exit of the banked bowl!
-            cp(-236f, 3.6f, -96f, 13.6f, "PONTE VERMELHA", bank = -0.30f),
-            cp(-196f, 3.1f, -142f, 13.2f, "CURVA DO PORTO", bank = -0.06f)
+            // Long waterfront cargo straight — LEFT side opens directly onto the Pacific Ocean & moored giant cargo ships!
+            cp(-230f, 3.0f, -210f, 13.4f, "CAIS SHORELINE", bank = 0f),
+            cp(-110f, 3.0f, -210f, 13.6f, "LARGADA / CHEGADA", bank = 0f),
+            cp(15f, 3.0f, -210f, 13.4f, "CAIS SHORELINE", bank = 0f),
+            cp(140f, 3.0f, -205f, 13.2f, "CAIS SHORELINE", bank = -0.04f),
+            // Sweeping Pacific Bay coastal curves & fast lighthouse bend
+            cp(245f, 3.4f, -180f, 13.0f, "BAÍA DO PACÍFICO", bank = -0.08f),
+            cp(320f, 4.0f, -120f, 13.0f, "BAÍA DO PACÍFICO", bank = -0.09f),
+            cp(352f, 4.2f, -38f, 13.0f, "CURVA DO FAROL", bank = -0.08f),
+            cp(320f, 4.0f, 42f, 13.0f, "CURVA DO FAROL", bank = 0f),
+            // Flowing Canal S-bends (wide, rhythmic, high-speed!)
+            cp(245f, 3.8f, 92f, 12.8f, "S DO CANAL", bank = 0.08f),
+            cp(208f, 3.6f, 152f, 12.8f, "S DO CANAL", bank = 0.06f),
+            cp(268f, 3.6f, 224f, 13.0f, "PIER LESTE", bank = -0.08f),
+            // East dockyard sweep into parallel cargo terminal & flowing terminal chicane
+            cp(218f, 3.6f, 284f, 13.0f, "DOCA LESTE", bank = -0.08f),
+            cp(122f, 3.8f, 290f, 13.0f, "PÁTIO DE CONTÊINERES", bank = -0.02f),
+            cp(28f, 3.8f, 260f, 13.0f, "PÁTIO DE CONTÊINERES", bank = 0.06f),
+            cp(-42f, 3.8f, 206f, 13.0f, "CHICANE DO TERMINAL", bank = 0.04f),
+            cp(-108f, 3.6f, 204f, 13.2f, "ENTRADA DO GALPÃO", bank = 0f),
+            // Extended Blur LA Docks steel-truss skylight Warehouse Bay cut-through
+            cp(-192f, 3.5f, 224f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            cp(-272f, 3.4f, 218f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            cp(-342f, 3.4f, 178f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            // Fast West Oceanfront sweeping S-bends overlooking the open sea & cargo vessels
+            cp(-380f, 3.6f, 108f, 13.2f, "CURVA DO MAR", bank = -0.08f),
+            cp(-358f, 3.6f, 28f, 13.2f, "CURVA DO MAR", bank = 0.05f),
+            cp(-392f, 3.8f, -48f, 13.4f, "RETA DO CANAL", bank = -0.05f),
+            // Sweeping climb into the steep banked concrete bowl ("BACIA DAS DOCAS")
+            cp(-382f, 4.0f, -125f, 13.8f, "ENTRADA DA BACIA", bank = -0.22f),
+            cp(-338f, 4.6f, -188f, 14.2f, "BACIA DAS DOCAS", bank = -0.48f),
+            // Iconic bold RED steel overpass gantry bridge spanning right across the banked bowl exit!
+            cp(-286f, 4.1f, -208f, 13.8f, "PONTE VERMELHA", bank = -0.30f)
         )
     )
 }
