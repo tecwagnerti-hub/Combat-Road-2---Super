@@ -338,7 +338,7 @@ internal object TrackPropsBuilder {
         mbProps.addChamferedPrism(pos + Vec3(0f, 4.6f * scale, -1.8f * scale), 1.9f * scale, 0.7f * scale, 4.5f * scale, 0.3f * scale, deck, VertexMaterial.CONCRETE_MATTE, rotY = rotY)
     }
 
-    /** Colorful stacked shipping containers framing the Long Beach harbor apron (low-poly for M55 FPS). */
+    /** Organized multi-row shipping container yard block framing Long Beach Docks (low-poly for high FPS). */
     fun buildDockContainerStack(
         mbProps: MeshBuilder,
         base: Vec3,
@@ -346,31 +346,221 @@ internal object TrackPropsBuilder {
         seed: Int,
         mbShadows: MeshBuilder = mbProps
     ) {
-        val palette = longArrayOf(0x9E2A2B, 0x1D5D73, 0xC68B1B, 0x2B4162, 0x3F6A4A, 0x6B3E2E)
-        val tiers = 1 + ((seed * 3) % 3)
-        val len = 12.2f
-        val wid = 2.9f
-        val h = 2.8f
-        addGroundShadowDisc(mbShadows, base, 6.2f, 8.6f)
-        for (t in 0 until tiers) {
-            val col = Color4.fromHex(palette[(seed + t * 2) % palette.size])
-            val cY = h * 0.5f + t * h
-            mbProps.addChamferedPrism(
-                base + Vec3(0f, cY, 0f),
-                wid * 0.5f, h * 0.48f, len * 0.5f, 0.12f,
-                col, VertexMaterial.STEEL_STRUCT, rotY = rotY
-            )
-            // Twin side-by-side container on lower tiers for dense port yard silhouette
-            if (t == 0 && (seed % 2 == 0)) {
-                val side = Vec3(3.3f, 0f, 0f).rotateY(rotY)
-                val col2 = Color4.fromHex(palette[(seed + 4) % palette.size])
+        val palette = longArrayOf(0x8C2627, 0x1B5468, 0xB87E1A, 0x263A57, 0x365C40, 0x63392A, 0x475569)
+        val rows = 2 + (seed % 2) // 2 or 3 tight parallel container rows
+        val len = 12.0f
+        val wid = 2.8f
+        val h = 2.75f
+        val rowGap = 3.25f
+        val yardMat = VertexMaterial(metallic = 0.14f, roughness = 0.72f, emissive = 0f, clearCoat = 0f)
+        val padMat = VertexMaterial(metallic = 0f, roughness = 0.98f, emissive = 0f, clearCoat = 0f)
+        val startOffset = -((rows - 1) * rowGap) * 0.5f
+
+        // Dark grounded yard pad slab anchoring the containers to the concrete quay
+        mbShadows.addChamferedPrism(
+            base + Vec3(0f, 0.04f, 0f),
+            rows * rowGap * 0.52f + 1.0f, 0.05f, len * 0.56f + 0.8f, 0.02f,
+            Color4.fromHex(0x161B22), padMat, rotY = rotY
+        )
+
+        for (r in 0 until rows) {
+            val rowOff = Vec3(startOffset + r * rowGap, 0f, 0f).rotateY(rotY)
+            val tiers = 1 + ((seed + r * 3) % 3)
+            for (t in 0 until tiers) {
+                val col = Color4.fromHex(palette[(seed + r * 2 + t * 3) % palette.size])
+                val cY = h * 0.5f + t * h
                 mbProps.addChamferedPrism(
-                    base + side + Vec3(0f, cY, 0f),
-                    wid * 0.5f, h * 0.48f, len * 0.5f, 0.12f,
-                    col2, VertexMaterial.STEEL_STRUCT, rotY = rotY
+                    base + rowOff + Vec3(0f, cY, 0f),
+                    wid * 0.5f, h * 0.48f, len * 0.5f, 0.10f,
+                    col, yardMat, rotY = rotY
+                )
+            }
+            // Subtle dark steel end-door rib accent on the front face of lower tier
+            val doorCol = Color4.fromHex(0x1A2028)
+            val frontDoor = Vec3(startOffset + r * rowGap, h * 0.5f, len * 0.5f + 0.04f).rotateY(rotY)
+            mbProps.addChamferedPrism(
+                base + frontDoor,
+                wid * 0.40f, h * 0.40f, 0.05f, 0.02f,
+                doorCol, padMat, rotY = rotY
+            )
+        }
+    }
+
+    /** Corrugated steel industrial harbor cargo warehouse with recessed bay doors, bollards, roof vents, and warm sconces. */
+    fun buildDockWarehouse(
+        mbProps: MeshBuilder,
+        mbEmissives: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int,
+        mbShadows: MeshBuilder = mbProps
+    ) {
+        val halfW = 9.5f
+        val halfL = 16.5f + (seed % 2) * 3.0f
+        val wallH = 10.6f + (seed % 3) * 1.6f
+        val wallCol = if (seed % 2 == 0) Color4.fromHex(0x363E48) else Color4.fromHex(0x2E3640)
+        val trimCol = Color4.fromHex(0x47525F)
+        val roofCol = Color4.fromHex(0x1E242C)
+        val bayDark = Color4.fromHex(0x101419)
+        val stripeCol = if (seed % 3 == 0) Color4.fromHex(0xB45309) else Color4.fromHex(0x8C2627)
+        val bollardCol = Color4.fromHex(0xEAB308)
+        val lampCol = Color4.fromHex(0xFFC266)
+        val wallMat = VertexMaterial(metallic = 0.08f, roughness = 0.88f, emissive = 0f, clearCoat = 0f)
+        val darkMat = VertexMaterial.CONCRETE_MATTE
+
+        fun lp(x: Float, y: Float, z: Float): Vec3 = base + Vec3(x, y, z).rotateY(rotY)
+
+        // Grounded concrete apron pad under warehouse & loading bays
+        mbShadows.addChamferedPrism(
+            base + Vec3(0f, 0.03f, 0f),
+            halfW + 3.2f, 0.05f, halfL + 1.8f, 0.02f,
+            Color4.fromHex(0x181D24), darkMat, rotY = rotY
+        )
+
+        // Main warehouse body grounded below base.y so zero floating edges appear
+        val skirt = 2.6f
+        mbProps.addChamferedPrism(
+            lp(0f, (wallH - skirt) * 0.5f, 0f),
+            halfW, (wallH + skirt) * 0.5f, halfL, 0.16f,
+            wallCol, wallMat, rotY = rotY
+        )
+        // Industrial painted stripe band running across the facade
+        mbProps.addChamferedPrism(
+            lp(0f, wallH * 0.64f, 0f),
+            halfW + 0.12f, 0.72f, halfL + 0.12f, 0.06f,
+            stripeCol, wallMat, rotY = rotY
+        )
+        // Pitched dark steel roof ridge & eaves overhang
+        mbProps.addChamferedPrism(
+            lp(0f, wallH + 0.65f, 0f),
+            halfW + 0.7f, 0.68f, halfL + 0.6f, 0.14f,
+            roofCol, wallMat, rotY = rotY
+        )
+        mbProps.addChamferedPrism(
+            lp(0f, wallH + 1.75f, 0f),
+            halfW * 0.58f, 0.70f, halfL + 0.35f, 0.14f,
+            trimCol, wallMat, rotY = rotY
+        )
+        // Roof vent units
+        for (vz in listOf(-halfL * 0.52f, 0f, halfL * 0.52f)) {
+            mbProps.addChamferedPrism(
+                lp(0f, wallH + 2.85f, vz),
+                1.45f, 0.55f, 1.85f, 0.08f,
+                Color4.fromHex(0x28303B), wallMat, rotY = rotY
+            )
+        }
+        // Dark recessed cargo loading bay doors + yellow safety bollards + warm lamps on BOTH long facades
+        val bayCount = 3
+        for (side in listOf(-1f, 1f)) {
+            val faceX = side * (halfW + 0.08f)
+            for (b in 0 until bayCount) {
+                val bz = -halfL * 0.60f + b * (halfL * 0.60f)
+                // Recessed bay door opening
+                mbProps.addChamferedPrism(
+                    lp(faceX, 2.7f, bz),
+                    0.16f, 2.7f, 2.35f, 0.04f,
+                    bayDark, darkMat, rotY = rotY
+                )
+                // Overhead roll-up steel canopy awning
+                mbProps.addChamferedPrism(
+                    lp(side * (halfW + 0.85f), 5.65f, bz),
+                    0.95f, 0.22f, 2.75f, 0.06f,
+                    roofCol, wallMat, rotY = rotY
+                )
+                // Twin yellow steel safety bollards guarding the bay corners
+                for (bOff in listOf(-2.75f, 2.75f)) {
+                    mbProps.addChamferedPrism(
+                        lp(side * (halfW + 0.72f), 0.72f, bz + bOff),
+                        0.16f, 0.72f, 0.16f, 0.03f,
+                        bollardCol, wallMat, rotY = rotY
+                    )
+                }
+                // Warm sodium wall sconce light above each cargo door
+                mbEmissives.addChamferedPrism(
+                    lp(side * (halfW + 0.48f), 6.25f, bz),
+                    0.22f, 0.16f, 0.95f, 0.03f,
+                    lampCol, VertexMaterial.EMISSIVE_STRONG, rotY = rotY
                 )
             }
         }
+    }
+
+    /** Parked industrial container semi-truck adding human scale beside warehouses & dock yards. */
+    fun buildDockCargoTruck(
+        mbProps: MeshBuilder,
+        mbEmissives: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int,
+        mbShadows: MeshBuilder = mbProps
+    ) {
+        val cabPalette = longArrayOf(0xCBD5E1, 0x1D4ED8, 0xB91C1C, 0xD97706)
+        val trailerPalette = longArrayOf(0x334155, 0x8C2627, 0x1B5468, 0xB87E1A)
+        val cabCol = Color4.fromHex(cabPalette[seed % cabPalette.size])
+        val trailerCol = Color4.fromHex(trailerPalette[(seed + 1) % trailerPalette.size])
+        val wheelCol = Color4.fromHex(0x11151C)
+        val glassCol = Color4.fromHex(0x0F172A)
+        val metalMat = VertexMaterial(metallic = 0.16f, roughness = 0.68f, emissive = 0f, clearCoat = 0f)
+        val matteMat = VertexMaterial.CONCRETE_MATTE
+
+        fun lp(x: Float, y: Float, z: Float): Vec3 = base + Vec3(x, y, z).rotateY(rotY)
+
+        mbShadows.addChamferedPrism(
+            base + Vec3(0f, 0.03f, 0f),
+            1.85f, 0.04f, 8.2f, 0.02f,
+            Color4.fromHex(0x11161D), matteMat, rotY = rotY
+        )
+        // Trailer chassis & cargo box
+        mbProps.addChamferedPrism(lp(0f, 2.38f, -1.6f), 1.32f, 1.48f, 5.8f, 0.10f, trailerCol, metalMat, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 0.72f, -1.6f), 1.10f, 0.25f, 5.5f, 0.05f, wheelCol, matteMat, rotY = rotY)
+        // Tractor cab + dark windshield
+        mbProps.addChamferedPrism(lp(0f, 1.85f, 5.65f), 1.26f, 1.18f, 1.45f, 0.18f, cabCol, metalMat, rotY = rotY)
+        mbProps.addChamferedPrism(lp(0f, 2.28f, 6.85f), 1.14f, 0.48f, 0.26f, 0.05f, glassCol, VertexMaterial.GLASS, rotY = rotY)
+        // Headlight glow pips
+        mbEmissives.addChamferedPrism(lp(-0.85f, 1.05f, 7.12f), 0.22f, 0.12f, 0.06f, 0.02f, Color4.fromHex(0xFFE6AD), VertexMaterial.EMISSIVE_STRONG, rotY = rotY)
+        mbEmissives.addChamferedPrism(lp(0.85f, 1.05f, 7.12f), 0.22f, 0.12f, 0.06f, 0.02f, Color4.fromHex(0xFFE6AD), VertexMaterial.EMISSIVE_STRONG, rotY = rotY)
+        // Dual wheel axles
+        for (wz in listOf(-5.6f, -4.1f, 3.8f, 6.0f)) {
+            mbProps.addChamferedPrism(lp(0f, 0.50f, wz), 1.38f, 0.50f, 0.52f, 0.18f, wheelCol, matteMat, rotY = rotY)
+        }
+    }
+
+    /** Twin cylindrical port fuel storage tanks with dark steel bands & overhead pipe bridge. */
+    fun buildDockFuelSilo(
+        mbProps: MeshBuilder,
+        mbEmissives: MeshBuilder,
+        base: Vec3,
+        rotY: Float,
+        seed: Int,
+        mbShadows: MeshBuilder = mbProps
+    ) {
+        val tankCol = if (seed % 2 == 0) Color4.fromHex(0x525E6B) else Color4.fromHex(0x646D78)
+        val bandCol = Color4.fromHex(0x28303B)
+        val hazardCol = Color4.fromHex(0xB45309)
+        val tankMat = VertexMaterial(metallic = 0.22f, roughness = 0.62f, emissive = 0f, clearCoat = 0.08f)
+        val padMat = VertexMaterial.CONCRETE_MATTE
+
+        fun lp(x: Float, y: Float, z: Float): Vec3 = base + Vec3(x, y, z).rotateY(rotY)
+
+        mbShadows.addChamferedPrism(
+            base + Vec3(0f, 0.06f, 0f),
+            12.8f, 0.08f, 7.5f, 0.04f,
+            Color4.fromHex(0x181E26), padMat, rotY = rotY
+        )
+        for (tx in listOf(-5.8f, 5.8f)) {
+            val h = if (tx < 0f) 14.5f else 12.2f
+            val r = 4.6f
+            // Cylindrical industrial steel storage tank drum
+            mbProps.addStrut(lp(tx, -0.5f, 0f), lp(tx, h, 0f), r, 12, tankCol, tankMat)
+            // Dark structural reinforcement rings & top rim warning band
+            mbProps.addStrut(lp(tx, h * 0.42f, 0f), lp(tx, h * 0.42f + 0.45f, 0f), r + 0.14f, 12, bandCol, tankMat)
+            mbProps.addStrut(lp(tx, h - 1.4f, 0f), lp(tx, h - 0.62f, 0f), r + 0.16f, 12, hazardCol, tankMat)
+            // Domed roof cap + aviation beacon light
+            mbProps.addStrut(lp(tx, h, 0f), lp(tx, h + 1.05f, 0f), r * 0.94f, 12, bandCol, tankMat)
+            mbEmissives.addChamferedPrism(lp(tx, h + 1.35f, 0f), 0.35f, 0.35f, 0.35f, 0.05f, Color4.fromHex(0xFF5522), VertexMaterial.EMISSIVE_STRONG)
+        }
+        // Overhead steel catwalk pipe connecting the two silos
+        mbProps.addChamferedPrism(lp(0f, 10.6f, 0f), 5.6f, 0.42f, 0.75f, 0.06f, bandCol, tankMat, rotY = rotY)
     }
 
     /** Towering harbor gantry crane silhouette inspired by Blur's Docks & Long Beach port. */

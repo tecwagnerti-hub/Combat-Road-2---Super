@@ -149,10 +149,10 @@ object TrackMeshGenerator {
             clearCoat = (wetness * 0.45f).coerceIn(0f, 0.40f)
         )
         val grassMat = VertexMaterial(
-            metallic = if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.INDUSTRIAL_DOCKS) 0.16f else 0f,
-            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else if (biome == TrackBiome.INDUSTRIAL_DOCKS) 0.58f else 0.89f,
+            metallic = if (biome == TrackBiome.MONACO_HARBOR) 0.16f else 0f,
+            roughness = if (biome == TrackBiome.MONACO_HARBOR) 0.25f else if (biome == TrackBiome.INDUSTRIAL_DOCKS) 0.96f else 0.89f,
             emissive = 0f,
-            clearCoat = if (biome == TrackBiome.MONACO_HARBOR) 0.65f else if (biome == TrackBiome.INDUSTRIAL_DOCKS) 0.32f else 0f
+            clearCoat = if (biome == TrackBiome.MONACO_HARBOR) 0.65f else 0f
         )
         val railMat = VertexMaterial.STEEL_STRUCT
         val matteMat = VertexMaterial.CONCRETE_MATTE
@@ -395,7 +395,7 @@ object TrackMeshGenerator {
                 val shoulderCol = when {
                     biome == TrackBiome.MONACO_HARBOR -> Color4.fromHex(0x474E57)
                     biome == TrackBiome.SILVERSTONE_METRO -> Color4.fromHex(0x161E30)
-                    biome == TrackBiome.INDUSTRIAL_DOCKS -> Color4.fromHex(0x3B4450)
+                    biome == TrackBiome.INDUSTRIAL_DOCKS -> if ((i / 3) % 2 == 0) Color4.fromHex(0x282E36) else Color4.fromHex(0x21272F)
                     s0.kerbLeft || s0.kerbRight -> gravel
                     (i / 4) % 2 == 0 -> grassNear
                     else -> grassAlt
@@ -456,13 +456,57 @@ object TrackMeshGenerator {
                 val crestColL = darkenOrLift(rawCrest, (shadeL + 0.18f).coerceAtMost(1.06f))
                 val crestColR = darkenOrLift(rawCrest, (shadeR + 0.18f).coerceAtMost(1.06f))
 
-                mbDetails.addQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
-                mbDetails.addQuad(lCrest0, lCrest1, lMid1, lMid0, crestColL, grassMat)
-                mbDetails.addQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
+                if (biome == TrackBiome.INDUSTRIAL_DOCKS) {
+                    // Weathered concrete pier deck slabs with expansion-joint contrast, yellow hazard quay edge, and vertical seawall into dark bay water!
+                    val slabL = when ((i / 4) % 3) {
+                        0 -> Color4.fromHex(0x252B33)
+                        1 -> Color4.fromHex(0x2C333D)
+                        else -> Color4.fromHex(0x20262E)
+                    }
+                    val slabR = when (((i + 2) / 4) % 3) {
+                        0 -> Color4.fromHex(0x2C333D)
+                        1 -> Color4.fromHex(0x222830)
+                        else -> Color4.fromHex(0x272D36)
+                    }
+                    val quayEdgeCol = if ((i / 2) % 2 == 0) Color4.fromHex(0xC9971D) else Color4.fromHex(0x2B313A)
+                    val seawallCol = Color4.fromHex(0x1E252D)
+                    val deepWaterCol = Color4.fromHex(0x0E2233)
+                    val waterMat = VertexMaterial(metallic = 0.06f, roughness = 0.56f, emissive = 0f, clearCoat = 0.14f)
 
-                mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
-                mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestColR, grassMat)
-                mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
+                    val lLip0 = Vec3(lCrest0.x, lCrest0.y, lCrest0.z)
+                    val lLip1 = Vec3(lCrest1.x, lCrest1.y, lCrest1.z)
+                    val lWallBot0 = Vec3(lCrest0.x, VALLEY_Y - 0.15f, lCrest0.z)
+                    val lWallBot1 = Vec3(lCrest1.x, VALLEY_Y - 0.15f, lCrest1.z)
+                    val lEdgeIn0 = Vec3(s0.position.x - r0.x * (hw0 + crestDist - 1.4f), leftCrestH0 + 0.03f, s0.position.z - r0.z * (hw0 + crestDist - 1.4f))
+                    val lEdgeIn1 = Vec3(s1.position.x - r1.x * (hw1 + crestDist - 1.4f), leftCrestH1 + 0.03f, s1.position.z - r1.z * (hw1 + crestDist - 1.4f))
+
+                    val rLip0 = Vec3(rCrest0.x, rCrest0.y, rCrest0.z)
+                    val rLip1 = Vec3(rCrest1.x, rCrest1.y, rCrest1.z)
+                    val rWallBot0 = Vec3(rCrest0.x, VALLEY_Y - 0.15f, rCrest0.z)
+                    val rWallBot1 = Vec3(rCrest1.x, VALLEY_Y - 0.15f, rCrest1.z)
+                    val rEdgeIn0 = Vec3(s0.position.x + r0.x * (hw0 + crestDist - 1.4f), rightCrestH0 + 0.03f, s0.position.z + r0.z * (hw0 + crestDist - 1.4f))
+                    val rEdgeIn1 = Vec3(s1.position.x + r1.x * (hw1 + crestDist - 1.4f), rightCrestH1 + 0.03f, s1.position.z + r1.z * (hw1 + crestDist - 1.4f))
+
+                    mbDetails.addQuad(lMid0, lMid1, apL1, apL0, slabL, matteMat)
+                    mbDetails.addQuad(lLip0, lLip1, lMid1, lMid0, darkenOrLift(slabL, 0.90f), matteMat)
+                    mbDetails.addQuad(lLip0, lLip1, lEdgeIn1, lEdgeIn0, quayEdgeCol, matteMat)
+                    mbDetails.addDoubleSidedQuad(lLip0, lLip1, lWallBot1, lWallBot0, seawallCol, matteMat)
+                    mbDetails.addQuad(lOut0, lOut1, lWallBot1, lWallBot0, deepWaterCol, waterMat)
+
+                    mbDetails.addQuad(apR0, apR1, rMid1, rMid0, slabR, matteMat)
+                    mbDetails.addQuad(rMid0, rMid1, rLip1, rLip0, darkenOrLift(slabR, 0.90f), matteMat)
+                    mbDetails.addQuad(rEdgeIn0, rEdgeIn1, rLip1, rLip0, quayEdgeCol, matteMat)
+                    mbDetails.addDoubleSidedQuad(rLip0, rLip1, rWallBot1, rWallBot0, seawallCol, matteMat)
+                    mbDetails.addQuad(rWallBot0, rWallBot1, rOut1, rOut0, deepWaterCol, waterMat)
+                } else {
+                    mbDetails.addQuad(lMid0, lMid1, apL1, apL0, bankColL, grassMat)
+                    mbDetails.addQuad(lCrest0, lCrest1, lMid1, lMid0, crestColL, grassMat)
+                    mbDetails.addQuad(lOut0, lOut1, lCrest1, lCrest0, grassDeep, grassMat)
+
+                    mbDetails.addQuad(apR0, apR1, rMid1, rMid0, bankColR, grassMat)
+                    mbDetails.addQuad(rMid0, rMid1, rCrest1, rCrest0, crestColR, grassMat)
+                    mbDetails.addQuad(rCrest0, rCrest1, rOut1, rOut0, grassDeep, grassMat)
+                }
 
                 // Seal embankment end-caps whenever terrain transitions into/out of a bridge or tunnel (fixes Suzuka hollow mountain!)
                 val sPrev = samples[(i - 1 + n) % n]
@@ -562,25 +606,52 @@ object TrackMeshGenerator {
                     }
                 }
             } else if (biome == TrackBiome.INDUSTRIAL_DOCKS) {
-                // Stacked colorful shipping containers & harbor gantry cranes lining BOTH sides of the flat concrete apron!
+                // Coherent LA Docks industrial zones: aligned cargo warehouses, multi-row container yards, parked trucks, fuel silos & gantry cranes!
                 val dockStep = maxOf(buildingStep, 12)
-                if (i % dockStep == 0 && !s0.isTunnel && !s0.isBridge) {
+                if (i % dockStep == 0 && !s0.isTunnel && !s0.isBridge && !isBankedBowl) {
                     val yawBase = atan2(s0.forward.x, s0.forward.z)
-                    val distL = 14.5f + ((i * 5) % 9)
-                    val distR = 15.0f + ((i * 7) % 10)
-                    val cPosL = Vec3(s0.position.x - r0.x * (hw0 + distL), s0.position.y - 0.14f, s0.position.z - r0.z * (hw0 + distL))
-                    if (isClearOfTrack(track, cPosL, 12.5f)) {
-                        val yawL = yawBase + (if ((i / dockStep) % 2 == 0) 0f else 1.57f)
-                        TrackPropsBuilder.buildDockContainerStack(mbProps, cPosL, yawL, i + 3, mbPropShadows)
+                    val zoneIdx = i / dockStep
+                    val sector = s0.sectorName
+                    val isOilTerminal = sector == "ENTRADA DA BACIA" || sector == "CURVA DO PORTO"
+                    val isWarehouseZone = sector == "DOCA LESTE" || (zoneIdx % 3 == 1 && sector != "LARGADA / CHEGADA")
+
+                    val leftDist = if (isWarehouseZone) 23.0f else 19.5f
+                    val rightDist = if (isWarehouseZone) 24.0f else 19.5f
+                    val cPosL = Vec3(s0.position.x - r0.x * (hw0 + leftDist), s0.position.y - 0.16f, s0.position.z - r0.z * (hw0 + leftDist))
+                    val cPosR = Vec3(s0.position.x + r0.x * (hw0 + rightDist), s0.position.y - 0.16f, s0.position.z + r0.z * (hw0 + rightDist))
+
+                    if (isClearOfTrack(track, cPosL, 14.5f)) {
+                        when {
+                            isOilTerminal && zoneIdx % 2 == 0 ->
+                                TrackPropsBuilder.buildDockFuelSilo(mbProps, mbEmissives, cPosL, yawBase, zoneIdx, mbPropShadows)
+                            isWarehouseZone ->
+                                TrackPropsBuilder.buildDockWarehouse(mbProps, mbEmissives, cPosL, yawBase, zoneIdx, mbPropShadows)
+                            else ->
+                                TrackPropsBuilder.buildDockContainerStack(mbProps, cPosL, yawBase, zoneIdx + 2, mbPropShadows)
+                        }
                     }
-                    val cPosR = Vec3(s0.position.x + r0.x * (hw0 + distR), s0.position.y - 0.14f, s0.position.z + r0.z * (hw0 + distR))
-                    if (isClearOfTrack(track, cPosR, 12.5f)) {
-                        val yawR = yawBase + (if ((i / dockStep) % 2 == 0) 1.57f else 0f)
-                        TrackPropsBuilder.buildDockContainerStack(mbProps, cPosR, yawR, i, mbPropShadows)
+                    if (isClearOfTrack(track, cPosR, 14.5f)) {
+                        when {
+                            zoneIdx % 3 == 2 && sector != "LARGADA / CHEGADA" ->
+                                TrackPropsBuilder.buildDockWarehouse(mbProps, mbEmissives, cPosR, yawBase, zoneIdx + 1, mbPropShadows)
+                            isOilTerminal && zoneIdx % 2 == 1 ->
+                                TrackPropsBuilder.buildDockFuelSilo(mbProps, mbEmissives, cPosR, yawBase, zoneIdx + 3, mbPropShadows)
+                            else ->
+                                TrackPropsBuilder.buildDockContainerStack(mbProps, cPosR, yawBase, zoneIdx + 5, mbPropShadows)
+                        }
                     }
-                    if (i % (dockStep * 3) == 0) {
-                        val side = if ((i / (dockStep * 3)) % 2 == 0) -1f else 1f
-                        val cranePos = Vec3(s0.position.x + r0.x * (side * (hw0 + 34f)), s0.position.y - 0.16f, s0.position.z + r0.z * (side * (hw0 + 34f)))
+                    // Stage a parked container semi-truck neatly inside the apron aisle beside yards/warehouses
+                    if (zoneIdx % 2 == 0) {
+                        val tSide = if (zoneIdx % 4 == 0) -1f else 1f
+                        val truckPos = Vec3(s0.position.x + r0.x * (tSide * (hw0 + 10.6f)), s0.position.y - 0.14f, s0.position.z + r0.z * (tSide * (hw0 + 10.6f)))
+                        if (isClearOfTrack(track, truckPos, 8.8f)) {
+                            TrackPropsBuilder.buildDockCargoTruck(mbProps, mbEmissives, truckPos, yawBase, zoneIdx, mbPropShadows)
+                        }
+                    }
+                    // Iconic harbor gantry cranes towering along the outer waterfront pier edge
+                    if (i % (dockStep * 2) == 0) {
+                        val side = if ((i / (dockStep * 2)) % 2 == 0) -1f else 1f
+                        val cranePos = Vec3(s0.position.x + r0.x * (side * (hw0 + 36f)), s0.position.y - 0.16f, s0.position.z + r0.z * (side * (hw0 + 36f)))
                         if (isClearOfTrack(track, cranePos, 24f)) {
                             TrackPropsBuilder.buildHarborGantryCrane(mbProps, mbEmissives, cranePos, yawBase, i)
                         }
@@ -783,10 +854,10 @@ object TrackMeshGenerator {
         val valleyCol = Color4.fromHex(theme.grassFarHex)
         val valleySegs = 32
         val valleyR = maxR * 3.0f
-        val valleyMat = if (biome == TrackBiome.MONACO_HARBOR || biome == TrackBiome.INDUSTRIAL_DOCKS) {
-            VertexMaterial(metallic = 0.25f, roughness = 0.18f, emissive = 0f, clearCoat = 0.80f)
-        } else {
-            VertexMaterial(0f, 0.89f, 0f, 0f)
+        val valleyMat = when (biome) {
+            TrackBiome.MONACO_HARBOR -> VertexMaterial(metallic = 0.25f, roughness = 0.18f, emissive = 0f, clearCoat = 0.80f)
+            TrackBiome.INDUSTRIAL_DOCKS -> VertexMaterial(metallic = 0.06f, roughness = 0.56f, emissive = 0f, clearCoat = 0.14f)
+            else -> VertexMaterial(0f, 0.89f, 0f, 0f)
         }
         for (i in 0 until valleySegs) {
             val a0 = (i.toFloat() / valleySegs) * (PI * 2.0).toFloat()

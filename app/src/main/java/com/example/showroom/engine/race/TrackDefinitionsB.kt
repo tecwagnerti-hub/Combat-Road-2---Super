@@ -421,26 +421,26 @@ internal object TrackDefinitionsB {
         theme = TrackEnvironmentTheme(
             biome = TrackBiome.INDUSTRIAL_DOCKS,
             weather = TrackWeather.OVERCAST_MIST,
-            skyZenithHex = 0x1E2D3F,
-            skyMidHex = 0x4A5E73,
-            skyHorizonHex = 0xC6B299,
-            sunColorHex = 0xFFD9A6,
-            sunDirX = 0.45f, sunDirY = 0.22f, sunDirZ = 0.86f,
-            fillColorHex = 0x7E96AB,
-            rimColorHex = 0xFFAE52,
-            fogColorHex = 0x8F9BA6,
-            fogDensity = 0.00050f,
-            ambientStrength = 0.50f,
-            keyIntensity = 1.66f,
-            grassNearHex = 0x3D4652, // Damp industrial harbor concrete
-            grassFarHex = 0x1B3B54,  // Deep harbor bay water
-            cliffHex = 0x475569,
+            skyZenithHex = 0x162436,
+            skyMidHex = 0x364A5E,
+            skyHorizonHex = 0xA88E72,
+            sunColorHex = 0xFFCF8A,
+            sunDirX = 0.45f, sunDirY = 0.24f, sunDirZ = 0.86f,
+            fillColorHex = 0x627A91,
+            rimColorHex = 0xFF9F43,
+            fogColorHex = 0x5C6B78,
+            fogDensity = 0.00058f,
+            ambientStrength = 0.44f,
+            keyIntensity = 1.48f,
+            grassNearHex = 0x262C34, // Dark weathered matte harbor concrete
+            grassFarHex = 0x0E2233,  // Deep dark Pacific harbor water
+            cliffHex = 0x39414C,     // Aged seawall concrete
             kerbPrimaryHex = 0xDC2626, // Red & white racing kerbs matching Blur bowl reference!
             kerbSecondaryHex = 0xF8FAFC,
-            barrierHex = 0x94A3B8,
+            barrierHex = 0x8A96A4,
             accentGlowHex = 0xFFB020,
             secondaryGlowHex = 0xEF4444,
-            asphaltTintHex = 0x1E242C,
+            asphaltTintHex = 0x191E24,
             isNightOrDusk = true,
             gripMultiplier = 1.00f
         ),

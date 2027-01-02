@@ -1214,8 +1214,11 @@ class RacePhysicsEngine(
         val fwdBankAlign = fwdX * ms.rightX + fwdZ * ms.rightZ
         val rightBankAlign = rightX * ms.rightX + rightZ * ms.rightZ
 
-        val gravFwdAccel = -gravity * (slopeSin * fwdSlopeAlign + bankSin * fwdBankAlign)
-        val gravRightAccel = -gravity * (slopeSin * rightSlopeAlign + bankSin * rightBankAlign)
+        val isSteepBank = abs(ms.bankingRad) > 0.16f && !ms.isLoop
+        val bankHighSpeedEase = if (isSteepBank) (1f - ((abs(vFwd) - 18f) / 38f).coerceIn(0f, 0.82f)) else 1f
+        val effectiveBankSin = if (isSteepBank) bankSin * 0.50f * bankHighSpeedEase else bankSin
+        val gravFwdAccel = -gravity * (slopeSin * fwdSlopeAlign + effectiveBankSin * fwdBankAlign)
+        val gravRightAccel = -gravity * (slopeSin * rightSlopeAlign + effectiveBankSin * rightBankAlign)
 
         // 6-speed gearbox & RPM curve
         val wheelOmega = abs(vFwd) / wheelRadius
@@ -1321,7 +1324,8 @@ class RacePhysicsEngine(
         // --- 5. SMOOTH, CONTROLLABLE STEERING & PROGRESSIVE HANDBRAKE DRIFT ---
         // +steer = +omega = RIGHT = decreasing headingYawDeg!
         val surfaceGrip = if (isOffTrack) 0.65f else 1.0f
-        val gripFactor = (0.94f + gripScore * 0.20f) * (1f + wingGripBonus * 0.18f) * surfaceGrip
+        val bankGripBoost = if (isSteepBank) (1f + abs(ms.bankingRad) * 0.55f) else 1.0f
+        val gripFactor = (0.94f + gripScore * 0.20f) * (1f + wingGripBonus * 0.18f) * surfaceGrip * bankGripBoost
         val curSlipRatio = abs(vRight) / abs(vFwd).coerceAtLeast(8f)
 
         val targetOmegaRad: Float
@@ -1431,9 +1435,12 @@ class RacePhysicsEngine(
         ms = playerProj.sample
         currentSectorName = ms.sectorName
 
-        val wallFaceDist = barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome)
-        val sampleRX = ms.rightX
-        val sampleRZ = ms.rightZ
+        val isMsBankedBowl = abs(ms.bankingRad) > 0.16f && !ms.isLoop
+        val wallFaceDist = barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isMsBankedBowl)
+        val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
+        val sampleRX = -ms.fwdZ / fLenWall
+        val sampleRZ = ms.fwdX / fLenWall
+        val wallCosInv = if (isMsBankedBowl) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
 
         var maxPen = 0f
         var hitSide = 0f
@@ -1447,7 +1454,7 @@ class RacePhysicsEngine(
             val lz = cornerLZ[cIdx]
             val rx = nRightX * lx + nFwdX * lz
             val rz = nRightZ * lx + nFwdZ * lz
-            val cornerLat = playerProj.lateralOffset + (rx * sampleRX + rz * sampleRZ)
+            val cornerLat = playerProj.lateralOffset + (rx * sampleRX + rz * sampleRZ) * wallCosInv
             if (abs(cornerLat) > wallFaceDist) {
                 val side = if (cornerLat > 0f) 1f else -1f
                 val pen = abs(cornerLat) - wallFaceDist
@@ -1678,7 +1685,7 @@ class RacePhysicsEngine(
                     // Rival gets matching subtle lane yield & realistic slide recovery
                     val sepTrackDot = (-nx * ms.rightX - nz * ms.rightZ)
                     val rivalRoadLane = (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
-                    val rivalWallLat = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome) - (rival.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)).coerceAtLeast(3.0f)
+                    val rivalWallLat = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isMsBankedBowl) - (rival.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)).coerceAtLeast(3.0f)
                     val laneShift = sepTrackDot * (0.14f + closingSpeed * 0.045f + dOmegaR * 0.25f).coerceAtMost(1.35f)
                     rival.plannedLane = (rival.plannedLane + laneShift).coerceIn(-rivalRoadLane, rivalRoadLane)
                     rival.lateralOffset = (rival.lateralOffset + sepTrackDot * 0.03f).coerceIn(-rivalWallLat, rivalWallLat)
@@ -2085,7 +2092,8 @@ class RacePhysicsEngine(
         // Keep wreck inside outer barriers while bouncing wildly off guardrails
         var clampedX = nextX
         var clampedZ = nextZ
-        val wallLimit = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome) - halfBodyW).coerceAtLeast(ms.halfWidth + 0.5f)
+        val isCrashBanked = abs(ms.bankingRad) > 0.16f && !ms.isLoop
+        val wallLimit = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isCrashBanked) - halfBodyW).coerceAtLeast(ms.halfWidth + 0.5f)
         if (abs(playerProj.lateralOffset) > wallLimit) {
             val side = if (playerProj.lateralOffset > 0f) 1f else -1f
             val pen = abs(playerProj.lateralOffset) - wallLimit
@@ -2547,8 +2555,17 @@ class RacePhysicsEngine(
         const val RAD_TO_DEG = (180.0 / PI).toFloat()
 
         /** Single source of truth for the physical fence/guardrail lateral distance (shared by player & AI). */
-        fun barrierWallFaceDist(halfWidth: Float, isBridge: Boolean, biome: TrackBiome): Float {
-            val railOffset = if (isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f
+        fun barrierWallFaceDist(
+            halfWidth: Float,
+            isBridge: Boolean,
+            biome: TrackBiome,
+            isBankedBowl: Boolean = false
+        ): Float {
+            val railOffset = when {
+                isBankedBowl -> 1.75f
+                isBridge || biome == TrackBiome.MONACO_HARBOR -> 2.2f
+                else -> 5.0f
+            }
             return (halfWidth + railOffset - 0.12f).coerceAtLeast(halfWidth + 0.5f)
         }
 

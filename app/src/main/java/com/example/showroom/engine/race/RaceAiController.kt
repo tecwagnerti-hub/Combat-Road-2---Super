@@ -148,7 +148,8 @@ class RaceAiController(
                 maxStraightSpeed
             } else {
                 val gripBoost = if (aiDifficulty == AiDifficulty.PROFISSIONAL || aiDifficulty == AiDifficulty.IMPLACAVEL) 1.18f else 1.12f
-                sqrt((aLatMax * gripBoost) / k).coerceIn(16.5f, maxStraightSpeed)
+                val bankBoost = if (!s.isLoop && abs(s.bankingRad) > 0.14f) 1f + abs(s.bankingRad) * 0.85f else 1f
+                sqrt((aLatMax * gripBoost * bankBoost) / k).coerceIn(16.5f, maxStraightSpeed)
             }
             val reachable = sqrt(cornerSpeed * cornerSpeed + 2f * effectiveBrake * distAccum)
             if (reachable < bestAllowed) bestAllowed = reachable
@@ -318,6 +319,17 @@ class RaceAiController(
             val personalStraightBias = ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.68f) + dynamicRoam
             var desiredLane = baseLine * (0.65f + cornerTightness * 0.35f) +
                 (personalStraightBias + rival.targetLane * 0.30f) * (1f - cornerTightness * 0.62f)
+
+            val isSteepBank = abs(ms.bankingRad) > 0.16f && !ms.isLoop
+            if (isSteepBank) {
+                // On steep banked bowls, -sign(bankingRad) points toward the LOWER inside groove
+                // (e.g., bankingRad < 0 tilts RIGHT down / LEFT up). Carve cleanly mid-to-lower!
+                val bankStrength = ((abs(ms.bankingRad) - 0.14f) / 0.34f).coerceIn(0f, 1f)
+                val grooveTarget = -sign(ms.bankingRad) * usableHalfW * 0.24f +
+                    ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.26f)
+                val grooveBlend = 0.58f + bankStrength * 0.32f
+                desiredLane = desiredLane * (1f - grooveBlend) + grooveTarget * grooveBlend
+            }
 
             // Desynchronized human mistakes — amplified dynamically on FACIL when the player is losing!
             val effectiveMistakeRate = (aiDifficulty.mistakeRate + easyEmpathy * 0.38f).coerceIn(0.01f, 0.78f)
@@ -500,7 +512,8 @@ class RaceAiController(
                 }
             }
 
-            desiredLane = desiredLane.coerceIn(-usableHalfW, usableHalfW)
+            val maxAllowedLane = if (isSteepBank) usableHalfW * 0.58f else usableHalfW
+            desiredLane = desiredLane.coerceIn(-maxAllowedLane, maxAllowedLane)
 
             // Smooth, confident lane slew rate (fast enough to pass cleanly, smooth enough to never twitch!)
             val maxLaneRate = if (cornerTightness > 0.55f) 3.4f else 5.2f
@@ -570,7 +583,9 @@ class RaceAiController(
             val lookProg = (proj.progress + lookAheadM * invTrackLen) % 1f
             val lookIdx = track.sampleIndexForProgress(lookProg)
             track.sampleInto(lookProg, lookSample)
-            val aimLane = rival.plannedLane.coerceIn(-(lookSample.halfWidth - 4.6f), lookSample.halfWidth - 4.6f)
+            val lookSteepBank = abs(lookSample.bankingRad) > 0.16f && !lookSample.isLoop
+            val lookLimit = if (lookSteepBank) (lookSample.halfWidth - 4.6f) * 0.60f else (lookSample.halfWidth - 4.6f)
+            val aimLane = rival.plannedLane.coerceIn(-lookLimit, lookLimit)
             val aimX = lookSample.posX + lookSample.rightX * aimLane
             val aimZ = lookSample.posZ + lookSample.rightZ * aimLane
 
@@ -741,10 +756,14 @@ class RaceAiController(
             var nextZ = rival.position.z + rival.velZ * dt
 
             // EXACT same 4-corner guardrail/fence barrier containment as player (NO fake kerb wall!)
-            val wallFaceDist = RacePhysicsEngine.barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome)
+            val wallFaceDist = RacePhysicsEngine.barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isSteepBank)
             val botHalfW = (car.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)
             val botHalfL = 2.26f
-            val centerLat = (nextX - ms.posX) * ms.rightX + (nextZ - ms.posZ) * ms.rightZ
+            val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
+            val flatRightX = -ms.fwdZ / fLenWall
+            val flatRightZ = ms.fwdX / fLenWall
+            val wallCosInv = if (isSteepBank) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
+            val centerLat = ((nextX - ms.posX) * flatRightX + (nextZ - ms.posZ) * flatRightZ) * wallCosInv
             var maxPen = 0f
             var hitSide = 0f
             for (cIdx in 0 until 4) {
@@ -752,7 +771,7 @@ class RaceAiController(
                 val lz = if (cIdx < 2) botHalfL else -botHalfL
                 val rx = nrX * lx + nfX * lz
                 val rz = nrZ * lx + nfZ * lz
-                val cornerLat = centerLat + (rx * ms.rightX + rz * ms.rightZ)
+                val cornerLat = centerLat + (rx * flatRightX + rz * flatRightZ) * wallCosInv
                 if (abs(cornerLat) > wallFaceDist) {
                     val pen = abs(cornerLat) - wallFaceDist
                     if (pen > maxPen) {

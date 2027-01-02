@@ -8,6 +8,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * Sampled 3D cross-section frame along any closed circuit spline.
@@ -544,9 +545,23 @@ class InterlagosTrack(val trackId: String = "austin") {
         val interp = interpolateSamples(s0, s1, bestT)
 
         val delta = pos - interp.position
-        val lateral = delta.x * interp.right.x + delta.y * interp.right.y + delta.z * interp.right.z
-        val groundPoint = interp.position + interp.right * lateral
-        val groundY = if (interp.isLoop) groundPoint.y else interp.position.y + lateral * sin(interp.bankingRad)
+        val lateral: Float
+        val groundY: Float
+        val groundPoint: Vec3
+        if (interp.isLoop) {
+            lateral = delta.x * interp.right.x + delta.y * interp.right.y + delta.z * interp.right.z
+            groundPoint = interp.position + interp.right * lateral
+            groundY = groundPoint.y
+        } else {
+            val fLen = sqrt(interp.forward.x * interp.forward.x + interp.forward.z * interp.forward.z).coerceAtLeast(1e-4f)
+            val flatRightX = -interp.forward.z / fLen
+            val flatRightZ = interp.forward.x / fLen
+            val horizLat = delta.x * flatRightX + delta.z * flatRightZ
+            val cosB = cos(interp.bankingRad).coerceAtLeast(0.75f)
+            lateral = horizLat / cosB
+            groundY = interp.position.y + horizLat * tan(interp.bankingRad)
+            groundPoint = interp.position + interp.right * lateral
+        }
 
         val segDist = if (bestIdx < count - 1) {
             s0.distance + (s1.distance - s0.distance) * bestT
@@ -656,11 +671,19 @@ class InterlagosTrack(val trackId: String = "austin") {
         val ms = out.sample
         interpolateInto(s0, s1, bestT, ms)
 
-        val lateral = (posX - ms.posX) * ms.rightX + (posY - ms.posY) * ms.rightY + (posZ - ms.posZ) * ms.rightZ
-        val groundY = if (ms.isLoop) {
-            ms.posY + lateral * ms.rightY
+        val lateral: Float
+        val groundY: Float
+        if (ms.isLoop) {
+            lateral = (posX - ms.posX) * ms.rightX + (posY - ms.posY) * ms.rightY + (posZ - ms.posZ) * ms.rightZ
+            groundY = ms.posY + lateral * ms.rightY
         } else {
-            ms.posY + lateral * sin(ms.bankingRad)
+            val fLen = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
+            val flatRightX = -ms.fwdZ / fLen
+            val flatRightZ = ms.fwdX / fLen
+            val horizLat = (posX - ms.posX) * flatRightX + (posZ - ms.posZ) * flatRightZ
+            val cosB = cos(ms.bankingRad).coerceAtLeast(0.75f)
+            lateral = horizLat / cosB
+            groundY = ms.posY + horizLat * tan(ms.bankingRad)
         }
         val segDist = if (bestIdx < count - 1) {
             s0.distance + (s1.distance - s0.distance) * bestT
