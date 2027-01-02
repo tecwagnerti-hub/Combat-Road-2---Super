@@ -155,6 +155,7 @@ fun RaceHudOverlay(
     onSteerLeftChanged: (Boolean) -> Unit,
     onSteerRightChanged: (Boolean) -> Unit,
     onBrakeChanged: (Boolean) -> Unit,
+    onGasChanged: (Boolean) -> Unit = {},
     onDriftChanged: (Boolean) -> Unit = {},
     onToggleAutoThrottle: () -> Unit,
     onNitroTap: () -> Unit,
@@ -400,27 +401,32 @@ fun RaceHudOverlay(
                 )
             }
 
-            // Flanking Camera circle button (right of mirror)
+            // Camera circle button tucked cleanly between mirror right edge and top-right position readout
+            val camBtnSize = 48.dp
+            val mirrorRightDp = mirrorLeftDp + mirrorWidthDp
+            val rightClusterStartDp = maxWidth - 196.dp
+            val camGapCenterX = ((mirrorRightDp + rightClusterStartDp) * 0.5f - camBtnSize * 0.5f)
+                .coerceIn(mirrorRightDp + 8.dp, (maxWidth - 178.dp).coerceAtLeast(mirrorRightDp + 8.dp))
             IconButton(
                 onClick = onSwitchCamera,
                 modifier = Modifier
-                    .offset(x = mirrorLeftDp + mirrorWidthDp + 12.dp, y = mirrorTopDp + (mirrorHeightDp * 0.14f))
-                    .size(54.dp)
+                    .offset(x = camGapCenterX, y = mirrorTopDp + (mirrorHeightDp * 0.08f))
+                    .size(48.dp)
                     .testTag("race_camera_button")
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
-                        .background(Color(0x5520242A))
-                        .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                        .background(Color(0x6620242A))
+                        .border(1.2.dp, Color.White.copy(alpha = 0.50f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Videocam,
                         contentDescription = stringResource(R.string.cd_switch_camera),
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -769,96 +775,128 @@ fun RaceHudOverlay(
             }
         }
 
-        // 6. BOTTOM-RIGHT: Symmetrical Combat Power-Up Diamond Cluster + Aligned Pedals & Nitro
+        // 6. BOTTOM-RIGHT: Clean Aligned Grid (Power-Up Squares + Gas + Cycle + Brake/Handbrake/Nitro)
         if (!isPaused && !hud.isFinished && !hud.isCrashing) {
-            Box(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 14.dp, bottom = 10.dp)
-                    .size(width = 240.dp, height = 216.dp)
+                    .padding(end = 12.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (hud.isCombatMode) {
-                    // UP / Fire Forward (cyan) — top vertex of diamond
-                    GlowingCircleActionButton(
-                        tint = Color(0xFF38E8F8),
-                        onClick = { onFirePowerUp(true) },
-                        contentDescription = "Disparar à frente",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 74.dp, top = 0.dp)
-                            .size(56.dp)
-                            .testTag("combat_fire_forward_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.KeyboardDoubleArrowUp,
-                            contentDescription = null,
-                            tint = Color(0xFF9DF6FF),
-                            modifier = Modifier.size(30.dp)
-                        )
+                // Upper 2-row block: [Cycle] + [FireUp / Discard] over [FireDown / Gas Pedal]
+                // end padding 11.dp aligns right column center directly over the 76.dp Nitro circle center
+                Box(
+                    modifier = Modifier.padding(end = 11.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    if (hud.isCombatMode) {
+                        // CYCLE / Swap Power-Up Slot — circle centered vertically to the left of the squares
+                        GlowingCircleActionButton(
+                            tint = Color(0xFF94A3B8),
+                            onClick = { onCycleBagSlot(1) },
+                            contentDescription = "Trocar power-up",
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 128.dp)
+                                .size(48.dp)
+                                .testTag("combat_cycle_slot_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.94f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
 
-                    // DOWN / Fire Backward (orange) — left vertex of diamond
-                    GlowingCircleActionButton(
-                        tint = Color(0xFFF59E0B),
-                        onClick = { onFirePowerUp(false) },
-                        contentDescription = "Disparar atrás",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 132.dp, top = 52.dp)
-                            .size(54.dp)
-                            .testTag("combat_fire_back_btn")
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.KeyboardDoubleArrowDown,
-                            contentDescription = null,
-                            tint = Color(0xFFFDE68A),
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
+                        if (hud.isCombatMode) {
+                            // Row 1: Fire Forward (cyan rounded square) + Discard (red rounded square)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                GlowingSquareActionButton(
+                                    tint = Color(0xFF38E8F8),
+                                    onClick = { onFirePowerUp(true) },
+                                    contentDescription = "Disparar à frente",
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .testTag("combat_fire_forward_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardDoubleArrowUp,
+                                        contentDescription = null,
+                                        tint = Color(0xFF9DF6FF),
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
 
-                    // DISCARD / Drop selected Power-Up (red) — right vertex of diamond
-                    GlowingCircleActionButton(
-                        tint = Color(0xFFFF4D5A),
-                        onClick = onDiscardPowerUp,
-                        contentDescription = "Descartar power-up",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 22.dp, top = 55.dp)
-                            .size(48.dp)
-                            .testTag("combat_discard_slot_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = Color(0xFFFFCDD2),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                                GlowingSquareActionButton(
+                                    tint = Color(0xFFFF4D5A),
+                                    onClick = onDiscardPowerUp,
+                                    contentDescription = "Descartar power-up",
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .testTag("combat_discard_slot_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFCDD2),
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                        }
 
-                    // CYCLE / Swap Power-Up Slot (blue-cyan) — bottom vertex of diamond
-                    GlowingCircleActionButton(
-                        tint = Color(0xFF60A5FA),
-                        onClick = { onCycleBagSlot(1) },
-                        contentDescription = "Trocar power-up",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 77.dp, top = 91.dp)
-                            .size(50.dp)
-                            .testTag("combat_cycle_slot_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwapHoriz,
-                            contentDescription = null,
-                            tint = Color(0xFFE0F2FE),
-                            modifier = Modifier.size(25.dp)
-                        )
+                        // Row 2: Fire Backward (amber rounded square) + Gas Pedal (rounded square directly above Nitro)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hud.isCombatMode) {
+                                GlowingSquareActionButton(
+                                    tint = Color(0xFFF59E0B),
+                                    onClick = { onFirePowerUp(false) },
+                                    contentDescription = "Disparar atrás",
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .testTag("combat_fire_back_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardDoubleArrowDown,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFDE68A),
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+
+                            HoldControlSquareButton(
+                                contentDescription = "Acelerador",
+                                onHeldChanged = onGasChanged,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .testTag("race_gas_button")
+                            ) { active ->
+                                GasPedalGlyph(
+                                    color = if (active) SignalCyan else Color.White.copy(alpha = 0.95f),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Bottom baseline row: Brake Pedal + Handbrake Lever + Circular Nitro Button
+                // Row 3 (bottom baseline): Brake Pedal + Handbrake Lever + Circular Nitro Button
                 Row(
-                    modifier = Modifier.align(Alignment.BottomEnd),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -866,7 +904,7 @@ fun RaceHudOverlay(
                         contentDescription = "Freio",
                         onHeldChanged = onBrakeChanged,
                         modifier = Modifier
-                            .size(width = 52.dp, height = 50.dp)
+                            .size(52.dp)
                             .testTag("race_brake_button")
                     ) { active ->
                         BrakePedalGlyph(
@@ -879,7 +917,7 @@ fun RaceHudOverlay(
                         contentDescription = "Freio de mão",
                         onHeldChanged = onDriftChanged,
                         modifier = Modifier
-                            .size(width = 52.dp, height = 50.dp)
+                            .size(52.dp)
                             .testTag("race_handbrake_button")
                     ) { active ->
                         HandbrakeLeverGlyph(
@@ -895,7 +933,7 @@ fun RaceHudOverlay(
                         onClick = onNitroTap,
                         onHeldChanged = onNitroHeldChanged,
                         modifier = Modifier
-                            .padding(start = 2.dp)
+                            .size(76.dp)
                             .testTag("race_nitro_button")
                     )
                 }
@@ -1634,6 +1672,69 @@ private fun GlowingCircleActionButton(
         contentAlignment = Alignment.Center
     ) {
         content()
+    }
+}
+
+@Composable
+private fun GlowingSquareActionButton(
+    tint: Color,
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(tint.copy(alpha = 0.24f), tint.copy(alpha = 0.14f), Color(0x700E131A))
+                )
+            )
+            .border(1.8.dp, tint.copy(alpha = 0.90f), shape)
+            .clickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun GasPedalGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val pedalPath = Path().apply {
+            moveTo(w * 0.24f, h * 0.10f)
+            lineTo(w * 0.62f, h * 0.10f)
+            lineTo(w * 0.80f, h * 0.88f)
+            lineTo(w * 0.30f, h * 0.88f)
+            close()
+        }
+        drawPath(pedalPath, color = color)
+        val dotColor = Color(0xFF1F2630)
+        val rows = 5
+        for (r in 0 until rows) {
+            val t = (r + 0.7f) / (rows + 0.4f)
+            val cy = h * (0.14f + t * 0.70f)
+            val leftX = w * (0.25f + t * 0.06f)
+            val rightX = w * (0.62f + t * 0.15f)
+            val cols = 3
+            for (c in 0 until cols) {
+                val u = (c + 0.5f) / cols
+                val cx = leftX + (rightX - leftX) * u
+                drawCircle(
+                    color = dotColor,
+                    radius = w * 0.042f,
+                    center = Offset(cx, cy)
+                )
+            }
+        }
     }
 }
 

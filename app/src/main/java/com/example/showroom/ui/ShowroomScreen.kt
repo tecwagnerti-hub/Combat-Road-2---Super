@@ -756,6 +756,7 @@ fun ShowroomScreen(
                 onSteerLeftChanged = { held -> gameHostView.setHudSteerLeftHeld(held) },
                 onSteerRightChanged = { held -> gameHostView.setHudSteerRightHeld(held) },
                 onBrakeChanged = { held -> gameHostView.setHudBrakeHeld(held) },
+                onGasChanged = { held -> gameHostView.setHudGasHeld(held) },
                 onDriftChanged = { held -> gameHostView.setHudHandbrakeHeld(held) },
                 onToggleAutoThrottle = {
                     gameHostView.setAutoThrottle(!raceHudSnapshot.autoThrottle)

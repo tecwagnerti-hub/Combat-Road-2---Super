@@ -125,6 +125,7 @@ class RaceGLView(
     private var hudSteerLeft = false
     private var hudSteerRight = false
     private var hudBrakeHeld = false
+    private var hudGasHeld = false
     private var hudHandbrakeHeld = false
     private var hudNitroHeld = false
     private var autoThrottleEnabled = true
@@ -216,6 +217,12 @@ class RaceGLView(
     fun setHudBrakeHeld(held: Boolean) {
         activeSource = ActiveInputSource.TOUCH_AUTO
         hudBrakeHeld = held
+        pushInput()
+    }
+
+    fun setHudGasHeld(held: Boolean) {
+        activeSource = ActiveInputSource.TOUCH_AUTO
+        hudGasHeld = held
         pushInput()
     }
 
@@ -607,7 +614,7 @@ class RaceGLView(
 
         val manualThrottle = maxOf(
             gamepadThrottle,
-            if (gamepadR2Btn || keyThrottle) 1f else 0f
+            if (gamepadR2Btn || keyThrottle || hudGasHeld) 1f else 0f
         )
 
         val brake = maxOf(
