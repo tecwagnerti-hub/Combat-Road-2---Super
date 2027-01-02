@@ -254,6 +254,8 @@ class RaceAiController(
             }
             if (rival.laneCommitTimer > 0f) rival.laneCommitTimer = (rival.laneCommitTimer - dt).coerceAtLeast(0f)
             if (rival.defenseTimer > 0f) rival.defenseTimer = (rival.defenseTimer - dt).coerceAtLeast(0f)
+            if (rival.collisionYieldTimer > 0f) rival.collisionYieldTimer = (rival.collisionYieldTimer - dt).coerceAtLeast(0f)
+            if (rival.collisionYieldTimer <= 0f) rival.collisionDodgeBias *= exp(-dt * 5.0).toFloat()
             if (rival.boostPadCooldown > 0f) rival.boostPadCooldown = (rival.boostPadCooldown - dt).coerceAtLeast(0f)
             if (rival.loopExitGraceTimer > 0f) rival.loopExitGraceTimer = (rival.loopExitGraceTimer - dt).coerceAtLeast(0f)
             if (rival.nitroCooldownTimer > 0f) rival.nitroCooldownTimer = (rival.nitroCooldownTimer - dt).coerceAtLeast(0f)
@@ -322,13 +324,21 @@ class RaceAiController(
 
             val isSteepBank = abs(ms.bankingRad) > 0.16f && !ms.isLoop
             if (isSteepBank) {
-                // On steep banked bowls, -sign(bankingRad) points toward the LOWER inside groove
-                // (e.g., bankingRad < 0 tilts RIGHT down / LEFT up). Carve cleanly mid-to-lower!
-                val bankStrength = ((abs(ms.bankingRad) - 0.14f) / 0.34f).coerceIn(0f, 1f)
-                val grooveTarget = -sign(ms.bankingRad) * usableHalfW * 0.24f +
-                    ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.26f)
-                val grooveBlend = 0.58f + bankStrength * 0.32f
-                desiredLane = desiredLane * (1f - grooveBlend) + grooveTarget * grooveBlend
+                if (InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)) {
+                    // Half-banked bowl: bots pick cleanly between the flat right lane and mid-lower curved left bowl!
+                    val grooveTarget = ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.55f) + usableHalfW * 0.08f
+                    desiredLane = desiredLane * 0.35f + grooveTarget * 0.65f
+                } else {
+                    val bankStrength = ((abs(ms.bankingRad) - 0.14f) / 0.34f).coerceIn(0f, 1f)
+                    val grooveTarget = -sign(ms.bankingRad) * usableHalfW * 0.24f +
+                        ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.26f)
+                    val grooveBlend = 0.58f + bankStrength * 0.32f
+                    desiredLane = desiredLane * (1f - grooveBlend) + grooveTarget * grooveBlend
+                }
+            }
+            if (abs(rival.collisionDodgeBias) > 0.1f) {
+                val dodgeW = if (rival.collisionYieldTimer > 0f) 1f else 0.35f
+                desiredLane += rival.collisionDodgeBias * dodgeW
             }
 
             // Desynchronized human mistakes — amplified dynamically on FACIL when the player is losing!
@@ -680,9 +690,36 @@ class RaceAiController(
             steerTargetSpeed = min(lookTargetSpeed, trafficSpeedCap) * offTrackFactor * oilFactor * blastDragFactor
 
             val speedDiff = steerTargetSpeed - speedNow
-            accelCmd = if (speedDiff > 0.15f) (speedDiff / 2.2f).coerceIn(0f, 1f) else 0f
+            var rawAccel = if (speedDiff > 0.15f) (speedDiff / 2.2f).coerceIn(0f, 1f) else 0f
             // Only brake when genuinely overspeeding into a tight corner — lift off throttle on gentle sweepers!
-            brakeCmd = if (speedDiff < -6.8f) ((-speedDiff - 6.8f) / 9.2f).coerceIn(0f, 1f) else 0f
+            var rawBrake = if (speedDiff < -6.8f) ((-speedDiff - 6.8f) / 9.2f).coerceIn(0f, 1f) else 0f
+
+            // Track wedged/stuck state after collision so bots smoothly back off and clear out instead of pushing forever!
+            if (isRaceStarted && speedNow < 5.5f && rival.respawnTimer <= 0f) {
+                rival.collisionStuckTimer += dt
+            } else {
+                rival.collisionStuckTimer = (rival.collisionStuckTimer - dt * 2.5f).coerceAtLeast(0f)
+            }
+            if (rival.collisionYieldTimer > 0f) {
+                rawAccel *= 0.22f
+                if (speedNow < 14f) rawBrake = maxOf(rawBrake, 0.36f)
+            }
+            if (rival.collisionStuckTimer > 0.70f) {
+                // Gently kick away laterally toward open lane and clear jam cleanly
+                val escapeSide = if (rival.lateralOffset > 0f) -1f else 1f
+                rival.plannedLane = (rival.lateralOffset + escapeSide * 4.5f).coerceIn(-usableHalfW, usableHalfW)
+                rival.collisionDodgeBias = escapeSide * 4.5f
+                rival.collisionYieldTimer = maxOf(rival.collisionYieldTimer, 0.35f)
+                rival.velX += ms.rightX * escapeSide * 5.2f * dt
+                rival.velZ += ms.rightZ * escapeSide * 5.2f * dt
+                if (rival.collisionStuckTimer > 2.2f) {
+                    resetRivalOnTrack(rival)
+                    rival.collisionStuckTimer = 0f
+                    continue
+                }
+            }
+            accelCmd = rawAccel
+            brakeCmd = rawBrake
             rival.isBraking = brakeCmd > 0.18f
 
             var fwdSpeed = rival.velX * fwdX + rival.velZ * fwdZ
@@ -702,7 +739,10 @@ class RaceAiController(
             val rBrakeDecel = brakeCmd * carBrakeMs2 * 1.10f
             fwdSpeed += (accelCmd * rPowerAccel + rNitroAccel - rBrakeDecel - rAeroDecel - rRollDecel) * dt
             fwdSpeed += -ms.fwdY * 9.81f * dt
-            if (isRaceStarted && fwdSpeed < 4.5f && accelCmd > 0.2f) fwdSpeed += (7.2f * accelCmd) * dt
+            // Do NOT blindly shove forward at low speed while yielding from a collision!
+            if (isRaceStarted && fwdSpeed < 4.5f && accelCmd > 0.2f && rival.collisionYieldTimer <= 0f) {
+                fwdSpeed += (7.2f * accelCmd) * dt
+            }
             fwdSpeed = fwdSpeed.coerceIn(0f, maxOf(effTopSpeed * 1.05f, 25f))
 
             // Expressive controlled power-slide drifting through corners instead of riding on rails!
@@ -762,7 +802,8 @@ class RaceAiController(
             val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
             val flatRightX = -ms.fwdZ / fLenWall
             val flatRightZ = ms.fwdX / fLenWall
-            val wallCosInv = if (isSteepBank) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
+            val isMsHalfBowl = InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)
+            val wallCosInv = if (isSteepBank && !isMsHalfBowl) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
             val centerLat = ((nextX - ms.posX) * flatRightX + (nextZ - ms.posZ) * flatRightZ) * wallCosInv
             var maxPen = 0f
             var hitSide = 0f
@@ -842,7 +883,10 @@ class RaceAiController(
             rival.position = Vec3(nextX, proj.groundY + 0.03f + rival.airY, nextZ)
             rival.yawDeg = rival.headingYawDeg + rival.spinAngleDeg
             rival.roadPitchDeg = -asin(ms.fwdY.coerceIn(-0.45f, 0.45f)) * RAD_TO_DEG
-            rival.roadBankDeg = -ms.bankingRad * RAD_TO_DEG
+            val localBankRad = if (isMsHalfBowl) {
+                InterlagosTrack.halfBowlSlopeRad(rival.lateralOffset, ms.halfWidth, ms.bankingRad)
+            } else ms.bankingRad
+            rival.roadBankDeg = -localBankRad * RAD_TO_DEG
             val bodyPitch = (if (rival.isBraking) 1.6f else if (accelCmd > 0.4f) -1.0f else 0f)
             val bodyRoll = -rival.omegaRad * (speedNow / 55f).coerceIn(0f, 1.3f) * 2.1f
             rival.pitchDeg += (rival.roadPitchDeg + bodyPitch + rival.flipPitchDeg - rival.pitchDeg) * suspDamp
@@ -929,13 +973,30 @@ class RaceAiController(
                 if (hit) {
                     val prevOA = a.omegaRad
                     val prevOB = b.omegaRad
-                    a.position = Vec3(aiColBuf[0], a.position.y, aiColBuf[1])
+                    val nx = aiColBuf[12]
+                    val nz = aiColBuf[13]
+                    val antiWedge = if (aiColBuf[14] < 4.0f || min(a.speedMs, b.speedMs) < 10f) 0.055f else 0.0f
+                    a.position = Vec3(aiColBuf[0] + nx * antiWedge, a.position.y, aiColBuf[1] + nz * antiWedge)
                     a.velX = aiColBuf[2]; a.velZ = aiColBuf[3]; a.omegaRad = aiColBuf[4].coerceIn(-2.2f, 2.2f)
-                    b.position = Vec3(aiColBuf[5], b.position.y, aiColBuf[6])
+                    b.position = Vec3(aiColBuf[5] - nx * antiWedge, b.position.y, aiColBuf[6] - nz * antiWedge)
                     b.velX = aiColBuf[7]; b.velZ = aiColBuf[8]; b.omegaRad = aiColBuf[9].coerceIn(-2.2f, 2.2f)
                     val closingSpeed = aiColBuf[14]
                     val dOA = abs(a.omegaRad - prevOA)
                     val dOB = abs(b.omegaRad - prevOB)
+
+                    // Split colliding bots sideways cleanly and yield the trailing car so they NEVER lock together!
+                    val aDotRight = (nx * a.trackRightX + nz * a.trackRightZ)
+                    val splitSign = if (aDotRight >= 0f) 1f else -1f
+                    a.collisionDodgeBias = splitSign * 3.8f
+                    b.collisionDodgeBias = -splitSign * 3.8f
+                    val aFwdDot = (b.position.x - a.position.x) * a.trackFwdX + (b.position.z - a.position.z) * a.trackFwdZ
+                    if (aFwdDot >= 0f) {
+                        a.collisionYieldTimer = maxOf(a.collisionYieldTimer, 0.58f)
+                        b.collisionYieldTimer = maxOf(b.collisionYieldTimer, 0.22f)
+                    } else {
+                        b.collisionYieldTimer = maxOf(b.collisionYieldTimer, 0.58f)
+                        a.collisionYieldTimer = maxOf(a.collisionYieldTimer, 0.22f)
+                    }
                     if (dOA > 0.24f || closingSpeed > 3.2f) {
                         a.wobbleTimer = maxOf(a.wobbleTimer, (0.18f + dOA * 0.28f + closingSpeed * 0.02f).coerceIn(0.18f, 0.55f))
                     }

@@ -314,16 +314,24 @@ class InterlagosTrack(val trackId: String = "austin") {
                     (curvature * 0.16f).coerceIn(-0.075f, 0.075f)
                 }
                 bankingRad = rawBank
-                val maxRightY = if (overrideB != null) 0.58f else 0.14f
-                val bankedRight = Vec3(
-                    flatRight.x,
-                    (flatRight.y + sin(bankingRad)).coerceIn(-maxRightY, maxRightY),
-                    flatRight.z
-                ).normalized()
-                val bankedUp = bankedRight.cross(fwd).normalized()
-                right = bankedRight
-                up = bankedUp
-                prevUp = bankedUp
+                if (isHalfBankedBowl(bankingRad, curr.isLoop)) {
+                    // Asymmetric half-banked bowl: keep centerline frame flat/horizontal so the right lane stays level
+                    // while the left half curves smoothly upward via halfBowlRise()!
+                    right = flatRight
+                    up = Vec3.UP
+                    prevUp = Vec3.UP
+                } else {
+                    val maxRightY = if (overrideB != null) 0.58f else 0.14f
+                    val bankedRight = Vec3(
+                        flatRight.x,
+                        (flatRight.y + sin(bankingRad)).coerceIn(-maxRightY, maxRightY),
+                        flatRight.z
+                    ).normalized()
+                    val bankedUp = bankedRight.cross(fwd).normalized()
+                    right = bankedRight
+                    up = bankedUp
+                    prevUp = bankedUp
+                }
             }
 
             val absCurv = abs(curvature)
@@ -557,10 +565,16 @@ class InterlagosTrack(val trackId: String = "austin") {
             val flatRightX = -interp.forward.z / fLen
             val flatRightZ = interp.forward.x / fLen
             val horizLat = delta.x * flatRightX + delta.z * flatRightZ
-            val cosB = cos(interp.bankingRad).coerceAtLeast(0.75f)
-            lateral = horizLat / cosB
-            groundY = interp.position.y + horizLat * tan(interp.bankingRad)
-            groundPoint = interp.position + interp.right * lateral
+            if (isHalfBankedBowl(interp.bankingRad, false)) {
+                lateral = horizLat
+                groundY = interp.position.y + halfBowlRise(horizLat, interp.halfWidth, interp.bankingRad)
+                groundPoint = Vec3(interp.position.x + flatRightX * horizLat, groundY, interp.position.z + flatRightZ * horizLat)
+            } else {
+                val cosB = cos(interp.bankingRad).coerceAtLeast(0.75f)
+                lateral = horizLat / cosB
+                groundY = interp.position.y + horizLat * tan(interp.bankingRad)
+                groundPoint = interp.position + interp.right * lateral
+            }
         }
 
         val segDist = if (bestIdx < count - 1) {
@@ -681,9 +695,14 @@ class InterlagosTrack(val trackId: String = "austin") {
             val flatRightX = -ms.fwdZ / fLen
             val flatRightZ = ms.fwdX / fLen
             val horizLat = (posX - ms.posX) * flatRightX + (posZ - ms.posZ) * flatRightZ
-            val cosB = cos(ms.bankingRad).coerceAtLeast(0.75f)
-            lateral = horizLat / cosB
-            groundY = ms.posY + horizLat * tan(ms.bankingRad)
+            if (isHalfBankedBowl(ms.bankingRad, false)) {
+                lateral = horizLat
+                groundY = ms.posY + halfBowlRise(horizLat, ms.halfWidth, ms.bankingRad)
+            } else {
+                val cosB = cos(ms.bankingRad).coerceAtLeast(0.75f)
+                lateral = horizLat / cosB
+                groundY = ms.posY + horizLat * tan(ms.bankingRad)
+            }
         }
         val segDist = if (bestIdx < count - 1) {
             s0.distance + (s1.distance - s0.distance) * bestT
@@ -799,5 +818,35 @@ class InterlagosTrack(val trackId: String = "austin") {
             (2f * p0.z - 5f * p1.z + 4f * p2.z - p3.z) * t2 +
             (-p0.z + 3f * p1.z - 3f * p2.z + p3.z) * t3)
         return Vec3(x, y, z)
+    }
+
+    companion object {
+        /** True when a track section uses the asymmetric half-banked bowl (flat right lane + curved left wall). */
+        fun isHalfBankedBowl(bankingRad: Float, isLoop: Boolean): Boolean =
+            !isLoop && bankingRad <= -0.16f
+
+        private fun halfBowlMaxRise(halfWidth: Float, bankingRad: Float): Float {
+            val ramp = ((abs(bankingRad) - 0.16f) / 0.10f).coerceIn(0f, 1f)
+            if (ramp <= 0f || halfWidth <= 0.1f) return 0f
+            val smooth = ramp * ramp * (3f - 2f * ramp)
+            val fullRise = (halfWidth * tan(abs(bankingRad).coerceAtMost(0.56f)) * 0.72f).coerceIn(2.0f, 8.8f)
+            return fullRise * smooth
+        }
+
+        /** Exact vertical rise above centerline Y for the asymmetric half-banked bowl. Right half stays flat at 0m! */
+        fun halfBowlRise(horizLat: Float, halfWidth: Float, bankingRad: Float): Float {
+            if (horizLat >= 0f || halfWidth <= 0.1f) return 0f
+            val u = (-horizLat / halfWidth).coerceIn(0f, 1.15f)
+            return halfBowlMaxRise(halfWidth, bankingRad) * u * u
+        }
+
+        /** Exact local roll angle in radians (negative = tilts LEFT UP) matching halfBowlRise() tangent. */
+        fun halfBowlSlopeRad(horizLat: Float, halfWidth: Float, bankingRad: Float): Float {
+            if (horizLat >= 0f || halfWidth <= 0.1f) return 0f
+            val u = (-horizLat / halfWidth).coerceIn(0f, 1.15f)
+            val maxRise = halfBowlMaxRise(halfWidth, bankingRad)
+            val slope = (2f * maxRise * u) / halfWidth
+            return -atan2(slope, 1f)
+        }
     }
 }

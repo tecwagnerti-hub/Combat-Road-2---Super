@@ -120,7 +120,17 @@ class CombatEngine(
             }
             for (l in laneOffsets.indices) {
                 val lat = laneOffsets[l]
-                val gy = rs.posY + lat * sin(rs.bankingRad)
+                val gy = if (InterlagosTrack.isHalfBankedBowl(rs.bankingRad, rs.isLoop)) {
+                    rs.posY + InterlagosTrack.halfBowlRise(lat, rs.halfWidth, rs.bankingRad)
+                } else {
+                    rs.posY + lat * sin(rs.bankingRad)
+                }
+                val pYawDeg = atan2(rs.fwdX, rs.fwdZ) * (180f / PI.toFloat())
+                val pBankDeg = if (InterlagosTrack.isHalfBankedBowl(rs.bankingRad, rs.isLoop)) {
+                    InterlagosTrack.halfBowlSlopeRad(lat, rs.halfWidth, rs.bankingRad) * (180f / PI.toFloat())
+                } else {
+                    rs.bankingRad * (180f / PI.toFloat())
+                }
                 pickups.add(
                     TrackPickup(
                         id = id++,
@@ -131,7 +141,9 @@ class CombatEngine(
                             rs.posX + rs.rightX * lat,
                             gy + 1.05f,
                             rs.posZ + rs.rightZ * lat
-                        )
+                        ),
+                        yawDeg = pYawDeg,
+                        bankDeg = pBankDeg
                     )
                 )
             }
@@ -972,7 +984,11 @@ class CombatEngine(
                         )
                     } else {
                         pr.lateralOffset += (tLat - pr.lateralOffset) * (dt * 2.5f).coerceAtMost(1f)
-                        val gy = tempSample2.posY + pr.lateralOffset * sin(tempSample2.bankingRad)
+                        val gy = if (InterlagosTrack.isHalfBankedBowl(tempSample2.bankingRad, tempSample2.isLoop)) {
+                            tempSample2.posY + InterlagosTrack.halfBowlRise(pr.lateralOffset, tempSample2.halfWidth, tempSample2.bankingRad)
+                        } else {
+                            tempSample2.posY + pr.lateralOffset * sin(tempSample2.bankingRad)
+                        }
                         pr.position = Vec3(
                             tempSample2.posX + tempSample2.rightX * pr.lateralOffset,
                             gy + 1.25f,
@@ -982,7 +998,11 @@ class CombatEngine(
                         pr.velZ = tempSample2.fwdZ * pr.speedMs
                     }
                 } else {
-                    val gy = tempSample2.posY + pr.lateralOffset * sin(tempSample2.bankingRad)
+                    val gy = if (InterlagosTrack.isHalfBankedBowl(tempSample2.bankingRad, tempSample2.isLoop)) {
+                        tempSample2.posY + InterlagosTrack.halfBowlRise(pr.lateralOffset, tempSample2.halfWidth, tempSample2.bankingRad)
+                    } else {
+                        tempSample2.posY + pr.lateralOffset * sin(tempSample2.bankingRad)
+                    }
                     pr.position = Vec3(
                         tempSample2.posX + tempSample2.rightX * pr.lateralOffset,
                         gy + 1.25f,

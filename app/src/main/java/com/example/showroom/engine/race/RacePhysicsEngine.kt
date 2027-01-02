@@ -102,6 +102,9 @@ data class AiRivalState(
     var committedPassSide: Int = 0,
     var defenseTimer: Float = 0f,
     var defenseLane: Float = 0f,
+    var collisionYieldTimer: Float = 0f,
+    var collisionDodgeBias: Float = 0f,
+    var collisionStuckTimer: Float = 0f,
     var nitroCharge: Float = 0f,
     var nitroActiveTimer: Float = 0f,
     var boostPadCooldown: Float = 0f,
@@ -1206,17 +1209,21 @@ class RacePhysicsEngine(
         val speedRatio = (abs(vFwd) / maxSpeedMs).coerceIn(0f, 1.35f)
         val downforceFactor = 1f + wingGripBonus * (speedRatio * speedRatio).coerceAtMost(1.3f)
 
-        // Slope gravity along car forward & right
+        // Slope gravity along car forward & right (exact local slope on asymmetric half-banked bowls!)
         val slopeSin = ms.fwdY.coerceIn(-0.22f, 0.22f)
-        val bankSin = sin(ms.bankingRad)
+        val isHalfBowl = InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)
+        val localBankRad = if (isHalfBowl) {
+            InterlagosTrack.halfBowlSlopeRad(playerProj.lateralOffset, ms.halfWidth, ms.bankingRad)
+        } else ms.bankingRad
+        val bankSin = sin(localBankRad)
         val fwdSlopeAlign = fwdX * ms.fwdX + fwdZ * ms.fwdZ
         val rightSlopeAlign = rightX * ms.fwdX + rightZ * ms.fwdZ
         val fwdBankAlign = fwdX * ms.rightX + fwdZ * ms.rightZ
         val rightBankAlign = rightX * ms.rightX + rightZ * ms.rightZ
 
-        val isSteepBank = abs(ms.bankingRad) > 0.16f && !ms.isLoop
-        val bankHighSpeedEase = if (isSteepBank) (1f - ((abs(vFwd) - 18f) / 38f).coerceIn(0f, 0.82f)) else 1f
-        val effectiveBankSin = if (isSteepBank) bankSin * 0.50f * bankHighSpeedEase else bankSin
+        val isSteepBank = abs(localBankRad) > 0.14f && !ms.isLoop
+        val bankHighSpeedEase = if (isSteepBank) (1f - ((abs(vFwd) - 16f) / 36f).coerceIn(0f, 0.84f)) else 1f
+        val effectiveBankSin = if (isSteepBank) bankSin * 0.48f * bankHighSpeedEase else bankSin
         val gravFwdAccel = -gravity * (slopeSin * fwdSlopeAlign + effectiveBankSin * fwdBankAlign)
         val gravRightAccel = -gravity * (slopeSin * rightSlopeAlign + effectiveBankSin * rightBankAlign)
 
@@ -1436,11 +1443,12 @@ class RacePhysicsEngine(
         currentSectorName = ms.sectorName
 
         val isMsBankedBowl = abs(ms.bankingRad) > 0.16f && !ms.isLoop
+        val isMsHalfBowl = InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)
         val wallFaceDist = barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isMsBankedBowl)
         val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
         val sampleRX = -ms.fwdZ / fLenWall
         val sampleRZ = ms.fwdX / fLenWall
-        val wallCosInv = if (isMsBankedBowl) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
+        val wallCosInv = if (isMsBankedBowl && !isMsHalfBowl) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
 
         var maxPen = 0f
         var hitSide = 0f
@@ -1682,17 +1690,28 @@ class RacePhysicsEngine(
                         impactSlideSeverity = maxOf(impactSlideSeverity, pSev)
                     }
 
-                    // Rival gets matching subtle lane yield & realistic slide recovery
+                    // Extra anti-wedge normal clearance so low-speed contacts separate cleanly without locking bumpers!
+                    if (closingRaw < 3.5f || speedAbs < 10f) {
+                        val pushX = colBuf[12] * 0.045f
+                        val pushZ = colBuf[13] * 0.045f
+                        position = Vec3(position.x + pushX, position.y, position.z + pushZ)
+                        rival.position = Vec3(rival.position.x - pushX, rival.position.y, rival.position.z - pushZ)
+                    }
+
+                    // Rival gets matching lane yield, throttle lift-off & sideways dodge so it NEVER keeps shoving the player!
                     val sepTrackDot = (-nx * ms.rightX - nz * ms.rightZ)
+                    val dodgeSide = if (sepTrackDot >= 0f) 1f else -1f
                     val rivalRoadLane = (ms.halfWidth - 2.6f).coerceAtLeast(3.0f)
                     val rivalWallLat = (barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isMsBankedBowl) - (rival.carId.trackHalfWidth + 0.08f).coerceIn(0.95f, 1.18f)).coerceAtLeast(3.0f)
-                    val laneShift = sepTrackDot * (0.14f + closingSpeed * 0.045f + dOmegaR * 0.25f).coerceAtMost(1.35f)
+                    val laneShift = dodgeSide * (0.95f + closingSpeed * 0.08f + dOmegaR * 0.35f).coerceAtMost(2.8f)
                     rival.plannedLane = (rival.plannedLane + laneShift).coerceIn(-rivalRoadLane, rivalRoadLane)
-                    rival.lateralOffset = (rival.lateralOffset + sepTrackDot * 0.03f).coerceIn(-rivalWallLat, rivalWallLat)
+                    rival.lateralOffset = (rival.lateralOffset + sepTrackDot * 0.05f).coerceIn(-rivalWallLat, rivalWallLat)
+                    rival.collisionYieldTimer = maxOf(rival.collisionYieldTimer, if (closingSpeed < 6.0f || speedAbs < 12f) 0.72f else 0.48f)
+                    rival.collisionDodgeBias = dodgeSide * 4.4f
                     if (dOmegaR > 0.22f || closingSpeed > 3.6f) {
                         val rSev = ((dOmegaR / 2.0f) * 0.55f + (closingSpeed / 20f) * 0.45f).coerceIn(0.16f, 0.80f)
                         rival.wobbleTimer = maxOf(rival.wobbleTimer, (0.20f + rSev * 0.42f).coerceIn(0.20f, 0.62f))
-                        rival.laneCommitTimer = maxOf(rival.laneCommitTimer, 0.35f)
+                        rival.laneCommitTimer = maxOf(rival.laneCommitTimer, 0.55f)
                     }
 
                     // Smooth metallic scrape audio & sparks whenever rubbing side-by-side (separate from thud!)
@@ -1757,7 +1776,7 @@ class RacePhysicsEngine(
         val fwdBankAlignRoad = nFwdX * ms.rightX + nFwdZ * ms.rightZ
         val rightBankAlignRoad = nRightX * ms.rightX + nRightZ * ms.rightZ
         val baseSlopeDeg = -asin(ms.fwdY.coerceIn(-0.35f, 0.35f)) * RAD_TO_DEG
-        val baseBankDeg = -ms.bankingRad * RAD_TO_DEG
+        val baseBankDeg = -(if (isHalfBowl) localBankRad else ms.bankingRad) * RAD_TO_DEG
         roadPitchDeg = baseSlopeDeg * fwdRoadAlign + baseBankDeg * fwdBankAlignRoad
         roadBankDeg = baseBankDeg * rightBankAlignRoad + baseSlopeDeg * rightRoadAlign
 

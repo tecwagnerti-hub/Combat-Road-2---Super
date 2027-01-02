@@ -30,6 +30,7 @@ class CombatEffects3D(playerPaintHex: Long) {
     private var billboardQuadBuffer: GlMeshBuffer? = null
     private var groundQuadBuffer: GlMeshBuffer? = null
     private var pickupGlyphBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
+    private var pickupRimBuffers: Map<PowerUpType, GlMeshBuffer> = emptyMap()
     private var pickupTextures: Map<PowerUpType, Int> = emptyMap()
     private var debrisBuffers: Array<GlMeshBuffer?> = arrayOfNulls(4)
 
@@ -71,10 +72,12 @@ class CombatEffects3D(playerPaintHex: Long) {
 
         if (enableCombatAssets) {
             val glyphs = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
+            val rims = HashMap<PowerUpType, GlMeshBuffer>(PowerUpType.entries.size)
             val texMap = HashMap<PowerUpType, Int>(PowerUpType.entries.size)
             val expectedBytes = ICON_TEX_SIZE * ICON_TEX_SIZE * 4
             for (type in PowerUpType.entries) {
                 val col = Color4.fromHex(type.colorHex)
+                rims[type] = GlMeshBuffer(buildPickupSlabRimMesh(col))
                 val rawBytes = try {
                     iconRgbaLoader?.invoke(type)
                         ?: CombatEffects3D::class.java.getResourceAsStream("/${iconRawName(type)}.rgba")?.use { it.readBytes() }
@@ -90,9 +93,11 @@ class CombatEffects3D(playerPaintHex: Long) {
             }
             pickupTextures = texMap
             pickupGlyphBuffers = glyphs
+            pickupRimBuffers = rims
         } else {
             pickupTextures = emptyMap()
             pickupGlyphBuffers = emptyMap()
+            pickupRimBuffers = emptyMap()
         }
 
         // Real painted car body / carbon / glass / hot ember debris shards for crashes
@@ -108,6 +113,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         billboardQuadBuffer?.release()
         groundQuadBuffer?.release()
         pickupGlyphBuffers.values.forEach { it.release() }
+        pickupRimBuffers.values.forEach { it.release() }
         if (pickupTextures.isNotEmpty()) {
             val ids = pickupTextures.values.toIntArray()
             GLES20.glDeleteTextures(ids.size, ids, 0)
@@ -123,6 +129,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         billboardQuadBuffer = null
         groundQuadBuffer = null
         pickupGlyphBuffers = emptyMap()
+        pickupRimBuffers = emptyMap()
         pickupTextures = emptyMap()
         debrisBuffers = arrayOfNulls(4)
     }
@@ -311,60 +318,92 @@ class CombatEffects3D(playerPaintHex: Long) {
                 }
             }
 
-            // 3b. Upright camera-facing Blur translucent glowing rounded-square holographic cards
-            // (smooth gentle vertical bobbing + subtle pulse, NO ugly edge-on spinning slabs!)
+            // 3b. STATIC 3D translucent glowing rounded-square Power-Up slabs!
+            // Fixed world orientation facing down the track (NO billboarding!), thin yet clearly 3D
+            // depth when driving past or orbiting around them, semi-transparent glass sides + dual faces!
             if (combat.pickupsVisible) {
+                val slabScale = 1.40f
+                val slabHalfThick = 0.14f // scaled by 1.40f -> ~0.39m total 3D depth vs ~2.13m height
                 if (vfxShader.uVfxTex >= 0) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glUniform1i(vfxShader.uVfxTex, 0)
                 }
-                // Pass 1: soft additive colored aura halo behind each card (distance-culled)
+
+                // Pass 1: subtle static colored aura halo lying inside the slab plane (NOT camera-facing!)
                 if (!isMirror) {
                     setVfxMode(vfxShader, 9f)
                     for (p in combat.pickups) {
                         if (p.respawnTimer > 0f) continue
                         val dx = p.position.x - camPos.x
                         val dz = p.position.z - camPos.z
-                        val distSq = dx * dx + dz * dz
-                        if (distSq > 160f * 160f) continue
+                        if (dx * dx + dz * dz > 160f * 160f) continue
                         if (dx * fwdX + dz * fwdZ < -4f) continue
                         val col = cachedPickupColors[p.type] ?: continue
-                        val bob = sin(elapsedTime * 3.1f + p.id * 1.1f) * 0.12f
+                        val bob = sin(elapsedTime * 2.8f + p.id * 1.1f) * 0.10f
                         val py = p.position.y + 0.40f + bob
-                        val pulse = 0.96f + 0.05f * sin(elapsedTime * 4.2f + p.id * 0.67f)
-                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 0.44f * pulse, 0f)
-                        setVfxColors(vfxShader, col.r, col.g, col.b, 0.72f, 1f, 1f, 1f, 1f)
-                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 2.02f * pulse, 2.02f * pulse)
+                        val pulse = 0.97f + 0.04f * sin(elapsedTime * 4.0f + p.id * 0.67f)
+                        setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 0.34f * pulse, 0f)
+                        setVfxColors(vfxShader, col.r, col.g, col.b, 0.58f, 1f, 1f, 1f, 1f)
+                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.bankDeg, 0f, false, 2.00f * pulse, 2.00f * pulse)
                     }
                 }
 
-                // Pass 2: crisp upright translucent glowing Blur card + luminous white-core icon strokes
+                // Pass 2: semi-transparent 3D extruded rounded-square side rim & glowing bevels
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glUseProgram(sceneShader.programId)
+                for (p in combat.pickups) {
+                    if (p.respawnTimer > 0f) continue
+                    val dx = p.position.x - camPos.x
+                    val dz = p.position.z - camPos.z
+                    if (dx * dx + dz * dz > maxPickupDist * maxPickupDist) continue
+                    if (dx * fwdX + dz * fwdZ < -4f) continue
+                    val rimBuf = pickupRimBuffers[p.type] ?: continue
+                    val bob = sin(elapsedTime * 2.8f + p.id * 1.1f) * 0.10f
+                    val py = p.position.y + 0.40f + bob
+                    val pulse = 0.97f + 0.04f * sin(elapsedTime * 4.0f + p.id * 0.67f)
+                    val s = slabScale * pulse
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
+                    Matrix.rotateM(modelMatrix, 0, p.yawDeg, 0f, 1f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, p.bankDeg, 0f, 0f, 1f)
+                    Matrix.scaleM(modelMatrix, 0, s, s, s)
+                    upload(sceneShader, vpMatrix)
+                    rimBuf.draw(sceneShader)
+                }
+
+                // Pass 3: static front (+Z) & back (-Z, un-mirrored) semi-transparent glowing Blur card faces!
+                GLES20.glUseProgram(vfxShader.programId)
                 setVfxMode(vfxShader, 11f)
                 for (p in combat.pickups) {
                     if (p.respawnTimer > 0f) continue
                     val dx = p.position.x - camPos.x
                     val dz = p.position.z - camPos.z
-                    val distSq = dx * dx + dz * dz
-                    if (distSq > maxPickupDist * maxPickupDist) continue
+                    if (dx * dx + dz * dz > maxPickupDist * maxPickupDist) continue
                     if (dx * fwdX + dz * fwdZ < -4f) continue
                     val col = cachedPickupColors[p.type] ?: continue
-                    val bob = sin(elapsedTime * 3.1f + p.id * 1.1f) * 0.12f
+                    val bob = sin(elapsedTime * 2.8f + p.id * 1.1f) * 0.10f
                     val py = p.position.y + 0.40f + bob
-                    val pulse = 0.96f + 0.05f * sin(elapsedTime * 4.2f + p.id * 0.67f)
+                    val pulse = 0.97f + 0.04f * sin(elapsedTime * 4.0f + p.id * 0.67f)
                     val texId = pickupTextures[p.type]
+                    val cardW = slabScale * pulse
+                    val zHalf = slabHalfThick * cardW
 
                     if (texId != null && texId != 0) {
                         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
                         setVfxColors(vfxShader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
-                        setVfxParams(vfxShader, 0f, 0f, 1.0f, 0f)
-                        drawBillboard(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, 1.40f * pulse, 1.40f * pulse)
+                        setVfxParams(vfxShader, 0f, 0f, 0.94f, 0f)
+                        // Front face (+Z)
+                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.bankDeg, zHalf, false, cardW, cardW)
+                        // Back face (-Z rotated 180 deg around Y so icon is never mirrored!)
+                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.bankDeg, -zHalf, true, cardW, cardW)
                     } else {
                         val glyph = pickupGlyphBuffers[p.type]
                         if (glyph != null) {
                             GLES20.glUseProgram(sceneShader.programId)
                             Matrix.setIdentityM(modelMatrix, 0)
                             Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
+                            Matrix.rotateM(modelMatrix, 0, p.yawDeg, 0f, 1f, 0f)
+                            Matrix.rotateM(modelMatrix, 0, p.bankDeg, 0f, 0f, 1f)
                             Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
                             upload(sceneShader, vpMatrix)
                             glyph.draw(sceneShader)
@@ -894,6 +933,116 @@ class CombatEffects3D(playerPaintHex: Long) {
             addDoubleSidedQuad(p0, p1, p2, p3, color, mat)
         }
     }
+
+    private fun drawStaticPickupQuad(
+        shader: ShaderProgram,
+        vpMatrix: FloatArray,
+        mesh: GlMeshBuffer,
+        px: Float,
+        py: Float,
+        pz: Float,
+        yawDeg: Float,
+        bankDeg: Float,
+        zOffset: Float,
+        flipY180: Boolean,
+        sx: Float,
+        sy: Float
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, px, py, pz)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, bankDeg, 0f, 0f, 1f)
+        if (zOffset != 0f) {
+            Matrix.translateM(modelMatrix, 0, 0f, 0f, zOffset)
+        }
+        if (flipY180) {
+            Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
+        }
+        Matrix.scaleM(modelMatrix, 0, sx, sy, 1f)
+        upload(shader, vpMatrix)
+        mesh.draw(shader)
+    }
+
+    /**
+     * Translucent 3D rounded-square acrylic rim matching `sdRoundedBox(uv, vec2(0.76, 0.76), 0.18)`.
+     * Features semi-transparent colored side walls, bright chamfered front/back bevel rims, and a
+     * glowing inner center seam so orbiting slowly around a pickup clearly reveals its 3D depth!
+     */
+    private fun buildPickupSlabRimMesh(color: Color4) = MeshBuilder().apply {
+        val halfS = 0.76f
+        val r = 0.18f
+        val halfThick = 0.14f
+        val arcSteps = 5
+        val contour = ArrayList<Pair<Float, Float>>(4 * (arcSteps + 1))
+        val corners = arrayOf(
+            Triple(halfS - r, halfS - r, 0f),
+            Triple(-halfS + r, halfS - r, (PI * 0.5).toFloat()),
+            Triple(-halfS + r, -halfS + r, PI.toFloat()),
+            Triple(halfS - r, -halfS + r, (PI * 1.5).toFloat())
+        )
+        for ((cx, cy, startA) in corners) {
+            for (k in 0..arcSteps) {
+                val a = startA + (PI * 0.5).toFloat() * (k.toFloat() / arcSteps)
+                contour.add((cx + cos(a) * r) to (cy + sin(a) * r))
+            }
+        }
+
+        val sideMat = VertexMaterial(0.20f, 0.18f, emissive = 1.65f, clearCoat = 0.45f)
+        val bevelMat = VertexMaterial(0.10f, 0.12f, emissive = 2.65f, clearCoat = 0.65f)
+        val sideCol = color.brighten(1.06f).withAlpha(0.42f)
+        val bevelCol = Color4(
+            r = (color.r * 0.35f + 0.65f).coerceIn(0f, 1f),
+            g = (color.g * 0.35f + 0.65f).coerceIn(0f, 1f),
+            b = (color.b * 0.35f + 0.65f).coerceIn(0f, 1f),
+            a = 0.78f
+        )
+        val seamCol = bevelCol.withAlpha(0.68f)
+
+        val bevelIn = 0.96f
+        val bevelZ = halfThick * 0.86f
+        val n = contour.size
+        for (i in 0 until n) {
+            val (x0, y0) = contour[i]
+            val (x1, y1) = contour[(i + 1) % n]
+
+            // Main translucent acrylic side wall
+            addDoubleSidedQuad(
+                Vec3(x0, y0, -bevelZ),
+                Vec3(x1, y1, -bevelZ),
+                Vec3(x1, y1, bevelZ),
+                Vec3(x0, y0, bevelZ),
+                sideCol,
+                sideMat
+            )
+            // Front luminous chamfer bevel connecting side wall cleanly to front face
+            addDoubleSidedQuad(
+                Vec3(x0, y0, bevelZ),
+                Vec3(x1, y1, bevelZ),
+                Vec3(x1 * bevelIn, y1 * bevelIn, halfThick),
+                Vec3(x0 * bevelIn, y0 * bevelIn, halfThick),
+                bevelCol,
+                bevelMat
+            )
+            // Rear luminous chamfer bevel connecting side wall cleanly to rear face
+            addDoubleSidedQuad(
+                Vec3(x0 * bevelIn, y0 * bevelIn, -halfThick),
+                Vec3(x1 * bevelIn, y1 * bevelIn, -halfThick),
+                Vec3(x1, y1, -bevelZ),
+                Vec3(x0, y0, -bevelZ),
+                bevelCol,
+                bevelMat
+            )
+            // Subtle crisp mid-core glowing line running along the center of the side thickness
+            addDoubleSidedQuad(
+                Vec3(x0 * 1.005f, y0 * 1.005f, -0.016f),
+                Vec3(x1 * 1.005f, y1 * 1.005f, -0.016f),
+                Vec3(x1 * 1.005f, y1 * 1.005f, 0.016f),
+                Vec3(x0 * 1.005f, y0 * 1.005f, 0.016f),
+                seamCol,
+                bevelMat
+            )
+        }
+    }.build()
 
     private fun buildDebrisShardMesh(color: Color4, material: VertexMaterial) = MeshBuilder().apply {
         val p0 = Vec3(-0.22f, -0.04f, -0.18f)

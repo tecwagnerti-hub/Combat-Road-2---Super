@@ -1205,7 +1205,7 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
                     vec3 glyphCol = mix(mix(uVfxColor.rgb, vec3(1.0), 0.72), vec3(1.0), smoothstep(0.42, 0.82, lum)) * glyphAlpha * 1.18;
 
                     vec3 rgb = (cardCol + rimCol + haloCol + glyphCol) * intensity;
-                    float alpha = clamp(max(max(cardMask * 0.64, innerRim * 0.96), max(glyphAlpha * 1.0, outerHalo * 0.58)) * intensity, 0.0, 1.0);
+                    float alpha = clamp(max(max(cardMask * 0.46, innerRim * 0.92), max(glyphAlpha * 0.96, outerHalo * 0.42)) * intensity, 0.0, 1.0);
                     if (alpha < 0.01) discard;
                     return vec4(clamp(rgb, 0.0, 1.25), alpha);
                 }

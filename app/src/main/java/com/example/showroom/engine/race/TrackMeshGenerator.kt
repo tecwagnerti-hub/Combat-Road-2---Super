@@ -189,63 +189,139 @@ object TrackMeshGenerator {
             val d0 = s0.distance
             val d1 = if (s1.distance < s0.distance) track.totalLength else s1.distance
 
-            // On 360° loops & elevated bridges use double-sided asphalt so underside stays clean
-            if (s0.isLoop || s0.isBridge) {
-                mbAsphalt.addQuadUv(p0LL, p1LL, p1IL, p0IL, -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0, baseCol, roadMat)
-                mbAsphalt.addQuadUv(p0IL, p1IL, p1IR, p0IR, -inner0, d0, -inner1, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
-                mbAsphalt.addQuadUv(p0IR, p1IR, p1RR, p0RR, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
-            } else {
-                mbAsphalt.addQuadUv(p0LL, p1LL, p1IL, p0IL, -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0, baseCol, roadMat)
-                mbAsphalt.addQuadUv(p0IL, p1IL, p1IR, p0IR, -inner0, d0, -inner1, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
-                mbAsphalt.addQuadUv(p0IR, p1IR, p1RR, p0RR, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
-            }
+            val isHalfBowl0 = InterlagosTrack.isHalfBankedBowl(s0.bankingRad, s0.isLoop)
+            val isHalfBowl1 = InterlagosTrack.isHalfBankedBowl(s1.bankingRad, s1.isLoop)
+            val isHalfBowl = isHalfBowl0 || isHalfBowl1
+            val isBankedBowl = !isHalfBowl && (abs(s0.bankingRad) > 0.16f || abs(s1.bankingRad) > 0.16f)
 
-            // Road edge lines oriented along local UP vector (works upside-down in 360° loop!)
             val off0 = u0 * 0.016f
             val off1 = u1 * 0.016f
             val edgeLineCol = if (biome == TrackBiome.SILVERSTONE_METRO) accentCol else asphaltLine
-            mbDetails.addQuad(
-                p0LL + off0, p1LL + off1,
-                s1.position - r1 * (hw1 - lineW) + off1,
-                s0.position - r0 * (hw0 - lineW) + off0,
-                edgeLineCol, kerbMat
-            )
-            mbDetails.addQuad(
-                s0.position + r0 * (hw0 - lineW) + off0,
-                s1.position + r1 * (hw1 - lineW) + off1,
-                p1RR + off1, p0RR + off0,
-                edgeLineCol, kerbMat
-            )
 
-            // Extra sweeping white lane lines on steep parabolic banked bowls (Blur LA Docks style!)
-            val isBankedBowl = abs(s0.bankingRad) > 0.16f || abs(s1.bankingRad) > 0.16f
-            if (isBankedBowl) {
-                val laneFracs = floatArrayOf(-0.62f, -0.22f, 0.22f, 0.58f)
-                val bLineW = 0.20f
-                for (lf in laneFracs) {
-                    mbDetails.addQuad(
-                        s0.position + r0 * (hw0 * lf - bLineW) + off0,
-                        s1.position + r1 * (hw1 * lf - bLineW) + off1,
-                        s1.position + r1 * (hw1 * lf + bLineW) + off1,
-                        s0.position + r0 * (hw0 * lf + bLineW) + off0,
-                        asphaltLine, kerbMat
+            if (isHalfBowl) {
+                // Asymmetric Blur LA Docks half-banked bowl:
+                // LEFT half (-hw..0): smooth uniform dark concrete curving UP (~37 deg) with clean longitudinal lane lines (no floor squares!)
+                // RIGHT half (0..+hw): FLAT lighter-grey level asphalt lane (y = s.position.y)!
+                val bowlDark = Color4.fromHex(0x282E37)
+                val flatLightCol = Color4.fromHex(0x757E88)
+                val bowlMat = VertexMaterial(0f, 0.90f, emissive = 0f, clearCoat = 0.06f)
+                val flatMat = VertexMaterial(0f, 0.86f, emissive = 0f, clearCoat = 0.08f)
+                val gridLineCol = Color4.fromHex(0xEEF2F6)
+                val gridMat = VertexMaterial(0f, 0.72f, emissive = 0.04f, clearCoat = 0f)
+
+                fun bowlPt(s: TrackSample, isH: Boolean, lat: Float, lift: Float = 0f): Vec3 {
+                    val rise = if (isH) InterlagosTrack.halfBowlRise(lat, s.halfWidth, s.bankingRad) else 0f
+                    return Vec3(
+                        s.position.x + s.right.x * lat,
+                        s.position.y + rise + lift,
+                        s.position.z + s.right.z * lat
                     )
                 }
-            }
 
-            // Dashed centerline markers
-            if (!isBankedBowl && i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
-                val dashHW = if (s0.isLoop) 0.24f else 0.16f
-                val dOff0 = u0 * 0.017f
-                val dOff1 = u1 * 0.017f
-                val dashCol = if (s0.isLoop) glowSecondary else centerDash
-                mbDetails.addQuad(
-                    s0.position - r0 * dashHW + dOff0,
-                    s1.position - r1 * dashHW + dOff1,
-                    s1.position + r1 * dashHW + dOff1,
-                    s0.position + r0 * dashHW + dOff0,
-                    dashCol, kerbMat
+                val subL = 6
+                for (k in 0 until subL) {
+                    val uA = (k.toFloat() / subL)
+                    val uB = ((k + 1).toFloat() / subL)
+                    val lat0A = -hw0 * (1f - uA)
+                    val lat0B = -hw0 * (1f - uB)
+                    val lat1A = -hw1 * (1f - uA)
+                    val lat1B = -hw1 * (1f - uB)
+                    val a0 = bowlPt(s0, isHalfBowl0, lat0A)
+                    val b0 = bowlPt(s0, isHalfBowl0, lat0B)
+                    val a1 = bowlPt(s1, isHalfBowl1, lat1A)
+                    val b1 = bowlPt(s1, isHalfBowl1, lat1B)
+                    mbAsphalt.addQuadUv(a0, a1, b1, b0, lat0A, d0, lat1A, d1, lat1B, d1, lat0B, d0, bowlDark, bowlMat)
+                }
+
+                // Clean continuous white longitudinal lane guide lines along the curved left wall
+                val longFracs = floatArrayOf(0.96f, 0.66f, 0.34f)
+                val gHalfW = 0.13f
+                for (uf in longFracs) {
+                    val l0a = bowlPt(s0, isHalfBowl0, -hw0 * uf - gHalfW, 0.032f)
+                    val l0b = bowlPt(s0, isHalfBowl0, -hw0 * uf + gHalfW, 0.032f)
+                    val l1a = bowlPt(s1, isHalfBowl1, -hw1 * uf - gHalfW, 0.032f)
+                    val l1b = bowlPt(s1, isHalfBowl1, -hw1 * uf + gHalfW, 0.032f)
+                    mbDetails.addDoubleSidedQuad(l0a, l1a, l1b, l0b, gridLineCol, gridMat)
+                }
+
+                // RIGHT HALF (0..+hw): flat lighter-grey level asphalt lane (0 degrees!)
+                val c0 = bowlPt(s0, isHalfBowl0, 0f)
+                val c1 = bowlPt(s1, isHalfBowl1, 0f)
+                val rr0 = bowlPt(s0, isHalfBowl0, hw0)
+                val rr1 = bowlPt(s1, isHalfBowl1, hw1)
+                mbAsphalt.addQuadUv(c0, c1, rr1, rr0, 0f, d0, 0f, d1, hw1, d1, hw0, d0, flatLightCol, flatMat)
+
+                // Crisp center seam line separating dark curved bowl & flat light lane
+                mbDetails.addDoubleSidedQuad(
+                    bowlPt(s0, isHalfBowl0, -0.18f, 0.024f),
+                    bowlPt(s1, isHalfBowl1, -0.18f, 0.024f),
+                    bowlPt(s1, isHalfBowl1, 0.18f, 0.024f),
+                    bowlPt(s0, isHalfBowl0, 0.18f, 0.024f),
+                    gridLineCol, kerbMat
                 )
+                // Right white edge line along the flat lane
+                mbDetails.addQuad(
+                    bowlPt(s0, isHalfBowl0, hw0 - lineW, 0.020f),
+                    bowlPt(s1, isHalfBowl1, hw1 - lineW, 0.020f),
+                    bowlPt(s1, isHalfBowl1, hw1, 0.020f),
+                    bowlPt(s0, isHalfBowl0, hw0, 0.020f),
+                    asphaltLine, kerbMat
+                )
+            } else {
+                // Standard road quad (symmetric flat or loop/bridge)
+                if (s0.isLoop || s0.isBridge) {
+                    mbAsphalt.addQuadUv(p0LL, p1LL, p1IL, p0IL, -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0, baseCol, roadMat)
+                    mbAsphalt.addQuadUv(p0IL, p1IL, p1IR, p0IR, -inner0, d0, -inner1, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
+                    mbAsphalt.addQuadUv(p0IR, p1IR, p1RR, p0RR, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
+                } else {
+                    mbAsphalt.addQuadUv(p0LL, p1LL, p1IL, p0IL, -hw0, d0, -hw1, d1, -inner1, d1, -inner0, d0, baseCol, roadMat)
+                    mbAsphalt.addQuadUv(p0IL, p1IL, p1IR, p0IR, -inner0, d0, -inner1, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
+                    mbAsphalt.addQuadUv(p0IR, p1IR, p1RR, p0RR, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
+                }
+
+                // Road edge lines oriented along local UP vector (works upside-down in 360° loop!)
+                mbDetails.addQuad(
+                    p0LL + off0, p1LL + off1,
+                    s1.position - r1 * (hw1 - lineW) + off1,
+                    s0.position - r0 * (hw0 - lineW) + off0,
+                    edgeLineCol, kerbMat
+                )
+                mbDetails.addQuad(
+                    s0.position + r0 * (hw0 - lineW) + off0,
+                    s1.position + r1 * (hw1 - lineW) + off1,
+                    p1RR + off1, p0RR + off0,
+                    edgeLineCol, kerbMat
+                )
+
+                // Extra sweeping white lane lines on steep symmetric banked bowls
+                if (isBankedBowl) {
+                    val laneFracs = floatArrayOf(-0.62f, -0.22f, 0.22f, 0.58f)
+                    val bLineW = 0.20f
+                    for (lf in laneFracs) {
+                        mbDetails.addQuad(
+                            s0.position + r0 * (hw0 * lf - bLineW) + off0,
+                            s1.position + r1 * (hw1 * lf - bLineW) + off1,
+                            s1.position + r1 * (hw1 * lf + bLineW) + off1,
+                            s0.position + r0 * (hw0 * lf + bLineW) + off0,
+                            asphaltLine, kerbMat
+                        )
+                    }
+                }
+
+                // Dashed centerline markers
+                if (!isBankedBowl && i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
+                    val dashHW = if (s0.isLoop) 0.24f else 0.16f
+                    val dOff0 = u0 * 0.017f
+                    val dOff1 = u1 * 0.017f
+                    val dashCol = if (s0.isLoop) glowSecondary else centerDash
+                    mbDetails.addQuad(
+                        s0.position - r0 * dashHW + dOff0,
+                        s1.position - r1 * dashHW + dOff1,
+                        s1.position + r1 * dashHW + dOff1,
+                        s0.position + r0 * dashHW + dOff0,
+                        dashCol, kerbMat
+                    )
+                }
             }
 
             // Start / Finish checkered strip
@@ -281,115 +357,138 @@ object TrackMeshGenerator {
                 TrackPropsBuilder.buildTunnelArchSegment(mbProps, mbEmissives, s0, s1, i, theme, track)
             }
 
-            // Kerbs tinted per circuit (flush along local normal u0/u1 on steep banked bowls!)
-            val kerbW = 1.55f
-            val kerbLift0 = if (isBankedBowl) u0 * 0.036f else Vec3(0f, 0.036f, 0f)
-            val kerbLift1 = if (isBankedBowl) u1 * 0.036f else Vec3(0f, 0.036f, 0f)
-            val kColor = if (isBankedBowl) {
-                if ((i / 2) % 2 == 0) Color4.fromHex(0xDC2626) else Color4.fromHex(0xF8FAFC)
+            // Kerbs & barriers along half-banked bowl (clean dark concrete crest parapet, no yellow pillars!)
+            if (isHalfBowl) {
+                val kerbW = 1.45f
+                val riseL0 = if (isHalfBowl0) InterlagosTrack.halfBowlRise(-hw0, hw0, s0.bankingRad) else 0f
+                val riseL1 = if (isHalfBowl1) InterlagosTrack.halfBowlRise(-hw1, hw1, s1.bankingRad) else 0f
+                val rimEdgeL0 = Vec3(s0.position.x - r0.x * hw0, s0.position.y + riseL0, s0.position.z - r0.z * hw0)
+                val rimEdgeL1 = Vec3(s1.position.x - r1.x * hw1, s1.position.y + riseL1, s1.position.z - r1.z * hw1)
+                val rimOutL0 = Vec3(s0.position.x - r0.x * (hw0 + kerbW), s0.position.y + riseL0 + 0.35f, s0.position.z - r0.z * (hw0 + kerbW))
+                val rimOutL1 = Vec3(s1.position.x - r1.x * (hw1 + kerbW), s1.position.y + riseL1 + 0.35f, s1.position.z - r1.z * (hw1 + kerbW))
+                val parapetH = 2.4f
+                val parapetTop0 = rimOutL0 + Vec3(0f, parapetH, 0f)
+                val parapetTop1 = rimOutL1 + Vec3(0f, parapetH, 0f)
+                val darkWallCol = Color4.fromHex(0x2B323B)
+                val skirtCol = Color4.fromHex(0x1E242C)
+
+                // Dark concrete rim ledge & upright parapet along top of left bowl wall
+                mbDetails.addDoubleSidedQuad(rimEdgeL0, rimEdgeL1, rimOutL1, rimOutL0, darkWallCol, roadMat)
+                mbDetails.addDoubleSidedQuad(rimOutL0, rimOutL1, parapetTop1, parapetTop0, darkWallCol, railMat)
+                // Grounded backing concrete skirt hiding underside from outer ocean side
+                mbDetails.addDoubleSidedQuad(
+                    parapetTop0, parapetTop1,
+                    Vec3(parapetTop1.x, VALLEY_Y - 1.5f, parapetTop1.z),
+                    Vec3(parapetTop0.x, VALLEY_Y - 1.5f, parapetTop0.z),
+                    skirtCol, roadMat
+                )
+
+                // Right edge of the FLAT grey lane: crisp low red-and-white vertical-striped barrier blocks!
+                val blockDist0 = hw0 + 0.45f
+                val blockDist1 = hw1 + 0.45f
+                val rwCol = if ((i / 2) % 2 == 0) Color4.fromHex(0xE11D24) else Color4.fromHex(0xF8FAFC)
+                val b0Bot = s0.position + r0 * blockDist0
+                val b1Bot = s1.position + r1 * blockDist1
+                val b0Top = b0Bot + Vec3(0f, 1.35f, 0f)
+                val b1Top = b1Bot + Vec3(0f, 1.35f, 0f)
+                val b0OutBot = s0.position + r0 * (blockDist0 + 1.1f)
+                val b1OutBot = s1.position + r1 * (blockDist1 + 1.1f)
+                val b0OutTop = b0OutBot + Vec3(0f, 1.35f, 0f)
+                val b1OutTop = b1OutBot + Vec3(0f, 1.35f, 0f)
+                mbDetails.addDoubleSidedQuad(b0Bot, b1Bot, b1Top, b0Top, rwCol, kerbMat)
+                mbDetails.addDoubleSidedQuad(b0Top, b1Top, b1OutTop, b0OutTop, rwCol, kerbMat)
+                mbDetails.addDoubleSidedQuad(b0OutBot, b1OutBot, b1OutTop, b0OutTop, rwCol, kerbMat)
             } else {
-                when (i % 3) {
-                    0 -> kerbColA
-                    1 -> kerbColB
-                    else -> kerbWhite
+                // Kerbs tinted per circuit (flush along local normal u0/u1 on steep symmetric banked bowls!)
+                val kerbW = 1.55f
+                val kerbLift0 = if (isBankedBowl) u0 * 0.036f else Vec3(0f, 0.036f, 0f)
+                val kerbLift1 = if (isBankedBowl) u1 * 0.036f else Vec3(0f, 0.036f, 0f)
+                val kColor = if (isBankedBowl) {
+                    if ((i / 2) % 2 == 0) Color4.fromHex(0xDC2626) else Color4.fromHex(0xF8FAFC)
+                } else {
+                    when (i % 3) {
+                        0 -> kerbColA
+                        1 -> kerbColB
+                        else -> kerbWhite
+                    }
+                }
+                if (s0.kerbLeft || isBankedBowl) {
+                    mbDetails.addQuad(
+                        s0.position - r0 * (hw0 + kerbW) + kerbLift0,
+                        s1.position - r1 * (hw1 + kerbW) + kerbLift1,
+                        p1LL, p0LL, kColor, kerbMat
+                    )
+                }
+                if (s0.kerbRight || isBankedBowl) {
+                    mbDetails.addQuad(
+                        p0RR, p1RR,
+                        s1.position + r1 * (hw1 + kerbW) + kerbLift1,
+                        s0.position + r0 * (hw0 + kerbW) + kerbLift0,
+                        kColor, kerbMat
+                    )
+                }
+
+                // Guardrails along outer runoff edges (perpendicular to wall on banked bowls!)
+                val railDist0 = hw0 + (if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
+                val railDist1 = hw1 + (if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
+                val railUp0 = if (isBankedBowl) u0 else Vec3.UP
+                val railUp1 = if (isBankedBowl) u1 else Vec3.UP
+                val railHTop = if (isBankedBowl) 2.45f else 1.25f
+                val rH0a = railUp0 * 0.25f
+                val rH1a = railUp0 * railHTop
+                val rH0b = railUp1 * 0.25f
+                val rH1b = railUp1 * railHTop
+                val rlB0 = s0.position - r0 * railDist0 + rH0a
+                val rlT0 = s0.position - r0 * railDist0 + rH1a
+                val rlB1 = s1.position - r1 * railDist1 + rH0b
+                val rlT1 = s1.position - r1 * railDist1 + rH1b
+                val rrB0 = s0.position + r0 * railDist0 + rH0a
+                val rrT0 = s0.position + r0 * railDist0 + rH1a
+                val rrB1 = s1.position + r1 * railDist1 + rH0b
+                val rrT1 = s1.position + r1 * railDist1 + rH1b
+
+                val bowlStripeCol = if ((i / 2) % 2 == 0) Color4.fromHex(0xDC2626) else Color4.fromHex(0xF8FAFC)
+                val outerWallColL = if (isBankedBowl && s0.bankingRad < 0f) Color4.fromHex(0x2D333B) else if (isBankedBowl) bowlStripeCol else if (biome == TrackBiome.INDUSTRIAL_DOCKS && abs(s0.curvature) > 0.011f) bowlStripeCol else (if ((i / 2) % 2 == 0) barrierTop else barrierDark)
+                val outerWallColR = if (isBankedBowl && s0.bankingRad > 0f) Color4.fromHex(0x2D333B) else if (isBankedBowl) bowlStripeCol else if (biome == TrackBiome.INDUSTRIAL_DOCKS && abs(s0.curvature) > 0.011f) bowlStripeCol else (if ((i / 2) % 2 == 0) barrierTop else barrierDark)
+                mbDetails.addDoubleSidedQuad(rlB0, rlB1, rlT1, rlT0, outerWallColL, railMat)
+                mbDetails.addDoubleSidedQuad(rrB0, rrB1, rrT1, rrT0, outerWallColR, railMat)
+
+                // Opaque ground contact AO strip hugging the base of each barrier (zero alpha overdraw!)
+                val aoMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
+                val aoCol = darkenOrLift(barrierDark, 0.34f)
+                val aoLift0 = u0 * 0.012f
+                val aoLift1 = u1 * 0.012f
+                val aoW = 0.95f
+                mbDetails.addQuad(
+                    s0.position - r0 * railDist0 + aoLift0,
+                    s1.position - r1 * railDist1 + aoLift1,
+                    s1.position - r1 * (railDist1 - aoW) + aoLift1,
+                    s0.position - r0 * (railDist0 - aoW) + aoLift0,
+                    aoCol, aoMat
+                )
+                mbDetails.addQuad(
+                    s0.position + r0 * (railDist0 - aoW) + aoLift0,
+                    s1.position + r1 * (railDist1 - aoW) + aoLift1,
+                    s1.position + r1 * railDist1 + aoLift1,
+                    s0.position + r0 * railDist0 + aoLift0,
+                    aoCol, aoMat
+                )
+
+                if (i % 3 == 0) {
+                    mbDetails.addStrut(s0.position - r0 * railDist0, rlT0, 0.10f, 4, barrierDark, railMat)
+                    mbDetails.addStrut(s0.position + r0 * railDist0, rrT0, 0.10f, 4, barrierDark, railMat)
+                }
+
+                // Neon guardrail top strip for Silverstone Metro night visibility
+                if (biome == TrackBiome.SILVERSTONE_METRO) {
+                    val stripCol = if ((i / 4) % 2 == 0) accentCol else glowSecondary
+                    mbEmissives.addDoubleSidedQuad(rlT0, rlT1, rlT1 + Vec3(0f, 0.18f, 0f), rlT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
+                    mbEmissives.addDoubleSidedQuad(rrT0, rrT1, rrT1 + Vec3(0f, 0.18f, 0f), rrT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
                 }
             }
-            if (s0.kerbLeft || isBankedBowl) {
-                mbDetails.addQuad(
-                    s0.position - r0 * (hw0 + kerbW) + kerbLift0,
-                    s1.position - r1 * (hw1 + kerbW) + kerbLift1,
-                    p1LL, p0LL, kColor, kerbMat
-                )
-            }
-            if (s0.kerbRight || isBankedBowl) {
-                mbDetails.addQuad(
-                    p0RR, p1RR,
-                    s1.position + r1 * (hw1 + kerbW) + kerbLift1,
-                    s0.position + r0 * (hw0 + kerbW) + kerbLift0,
-                    kColor, kerbMat
-                )
-            }
 
-            // Guardrails along outer runoff edges (perpendicular to wall on banked bowls!)
-            val railDist0 = hw0 + (if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
-            val railDist1 = hw1 + (if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
-            val railUp0 = if (isBankedBowl) u0 else Vec3.UP
-            val railUp1 = if (isBankedBowl) u1 else Vec3.UP
-            val railHTop = if (isBankedBowl) 2.45f else 1.25f
-            val rH0a = railUp0 * 0.25f
-            val rH1a = railUp0 * railHTop
-            val rH0b = railUp1 * 0.25f
-            val rH1b = railUp1 * railHTop
-            val rlB0 = s0.position - r0 * railDist0 + rH0a
-            val rlT0 = s0.position - r0 * railDist0 + rH1a
-            val rlB1 = s1.position - r1 * railDist1 + rH0b
-            val rlT1 = s1.position - r1 * railDist1 + rH1b
-            val rrB0 = s0.position + r0 * railDist0 + rH0a
-            val rrT0 = s0.position + r0 * railDist0 + rH1a
-            val rrB1 = s1.position + r1 * railDist1 + rH0b
-            val rrT1 = s1.position + r1 * railDist1 + rH1b
-
-            val bowlStripeCol = if ((i / 2) % 2 == 0) Color4.fromHex(0xDC2626) else Color4.fromHex(0xF8FAFC)
-            val outerWallColL = if (isBankedBowl && s0.bankingRad < 0f) Color4.fromHex(0x2D333B) else if (isBankedBowl) bowlStripeCol else (if ((i / 2) % 2 == 0) barrierTop else barrierDark)
-            val outerWallColR = if (isBankedBowl && s0.bankingRad > 0f) Color4.fromHex(0x2D333B) else if (isBankedBowl) bowlStripeCol else (if ((i / 2) % 2 == 0) barrierTop else barrierDark)
-            mbDetails.addDoubleSidedQuad(rlB0, rlB1, rlT1, rlT0, outerWallColL, railMat)
-            mbDetails.addDoubleSidedQuad(rrB0, rrB1, rrT1, rrT0, outerWallColR, railMat)
-
-            // Signature Blur LA Docks high banked bowl concrete skirt + bold YELLOW chevron arches along the top rim!
-            if (isBankedBowl) {
-                val highSide = if (s0.bankingRad < 0f) -1f else 1f
-                val crest0 = s0.position + r0 * (highSide * railDist0) + railUp0 * railHTop
-                val crest1 = s1.position + r1 * (highSide * railDist1) + railUp1 * railHTop
-                val groundBack0 = Vec3(crest0.x, VALLEY_Y - 1.5f, crest0.z)
-                val groundBack1 = Vec3(crest1.x, VALLEY_Y - 1.5f, crest1.z)
-                val skirtCol = Color4.fromHex(0x2A3139)
-                mbDetails.addDoubleSidedQuad(crest0, crest1, groundBack1, groundBack0, skirtCol, roadMat)
-                // Bold painted yellow upper-rim warning band & rhythmic circular/chevron blocks
-                if ((i / 2) % 2 == 0) {
-                    val yBandCol = Color4.fromHex(0xFACC15)
-                    val ybBot0 = s0.position + r0 * (highSide * (railDist0 - 0.12f)) + railUp0 * (railHTop * 0.42f)
-                    val ybTop0 = s0.position + r0 * (highSide * (railDist0 - 0.12f)) + railUp0 * (railHTop * 0.96f)
-                    val ybBot1 = s1.position + r1 * (highSide * (railDist1 - 0.12f)) + railUp1 * (railHTop * 0.42f)
-                    val ybTop1 = s1.position + r1 * (highSide * (railDist1 - 0.12f)) + railUp1 * (railHTop * 0.96f)
-                    mbDetails.addDoubleSidedQuad(ybBot0, ybBot1, ybTop1, ybTop0, yBandCol, kerbMat)
-                }
-            }
-
-            // Opaque ground contact AO strip hugging the base of each barrier (zero alpha overdraw!)
-            val aoMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
-            val aoCol = darkenOrLift(barrierDark, 0.34f)
-            val aoLift0 = u0 * 0.012f
-            val aoLift1 = u1 * 0.012f
-            val aoW = 0.95f
-            mbDetails.addQuad(
-                s0.position - r0 * railDist0 + aoLift0,
-                s1.position - r1 * railDist1 + aoLift1,
-                s1.position - r1 * (railDist1 - aoW) + aoLift1,
-                s0.position - r0 * (railDist0 - aoW) + aoLift0,
-                aoCol, aoMat
-            )
-            mbDetails.addQuad(
-                s0.position + r0 * (railDist0 - aoW) + aoLift0,
-                s1.position + r1 * (railDist1 - aoW) + aoLift1,
-                s1.position + r1 * railDist1 + aoLift1,
-                s0.position + r0 * railDist0 + aoLift0,
-                aoCol, aoMat
-            )
-
-            if (i % 3 == 0) {
-                mbDetails.addStrut(s0.position - r0 * railDist0, rlT0, 0.10f, 4, barrierDark, railMat)
-                mbDetails.addStrut(s0.position + r0 * railDist0, rrT0, 0.10f, 4, barrierDark, railMat)
-            }
-
-            // Neon guardrail top strip for Silverstone Metro night visibility
-            if (biome == TrackBiome.SILVERSTONE_METRO) {
-                val stripCol = if ((i / 4) % 2 == 0) accentCol else glowSecondary
-                mbEmissives.addDoubleSidedQuad(rlT0, rlT1, rlT1 + Vec3(0f, 0.18f, 0f), rlT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
-                mbEmissives.addDoubleSidedQuad(rrT0, rrT1, rrT1 + Vec3(0f, 0.18f, 0f), rrT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
-            }
-
-            // Skip ground aprons and canyon terrain banks when elevated on a bridge, inside a tunnel, or on steep banked bowls!
-            if (!s0.isBridge && !s1.isBridge && !s0.isTunnel && !s1.isTunnel && !isBankedBowl) {
+            // Skip ground aprons and canyon terrain banks when elevated on a bridge, inside a tunnel, or on banked bowls!
+            if (!s0.isBridge && !s1.isBridge && !s0.isTunnel && !s1.isTunnel && !isBankedBowl && !isHalfBowl) {
                 val apronW = if (biome == TrackBiome.MONACO_HARBOR) 3.4f else 6.8f
                 val yApron = Vec3(0f, -0.01f, 0f)
                 val shoulderCol = when {
@@ -565,8 +664,8 @@ object TrackMeshGenerator {
             }
 
             // Guardrail reflector tabs
-            if (i % bollardStep == 0 && !s0.isTunnel) {
-                val bDist = railDist0
+            if (i % bollardStep == 0 && !s0.isTunnel && !isHalfBowl) {
+                val bDist = hw0 + (if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
                 val postCol = if ((i / bollardStep) % 2 == 0) accentCol else asphaltLine
                 val yawB = atan2(s0.forward.x, s0.forward.z)
                 val bollardMat = VertexMaterial(0f, 0.45f, emissive = 1.05f, clearCoat = 0f)
@@ -576,9 +675,9 @@ object TrackMeshGenerator {
                 mbEmissives.addChamferedPrism(bR, 0.09f, 0.13f, 0.22f, 0.02f, postCol, bollardMat, rotY = yawB)
             }
 
-            // Biome-styled Floodlights / Street Lamps
+            // Biome-styled Floodlights / Street Lamps (on flat right side only along half-banked bowl!)
             if (i % floodlightStep == 0 && !s0.isTunnel && !s0.isBridge) {
-                val side = if ((i / floodlightStep) % 2 == 0) 1f else -1f
+                val side = if (isHalfBowl) 1f else if ((i / floodlightStep) % 2 == 0) 1f else -1f
                 val base = s0.position + r0 * (side * (hw0 + FLOODLIGHT_OFFSET))
                 TrackBiomeStructures.buildFloodlight(mbProps, mbEmissives, base, glowLamp, biome, mbPropShadows)
             }
@@ -677,27 +776,144 @@ object TrackMeshGenerator {
                         }
                     }
                 }
-                // Iconic bold RED steel overpass gantry bridge spanning right across the banked bowl exit!
+                // Large directional curve chevron warning sign barriers (`<<<` / `>>>`) on outer apexes!
+                if (!s0.isTunnel && !s0.isBridge && !isHalfBowl && i % 3 == 0) {
+                    val isNearRedBridge = s0.sectorName == "PONTE VERMELHA" || (s0.sectorName == "CAIS SHORELINE" && (i < startFinishIdx || i > n - 28))
+                    if (abs(s0.curvature) > 0.010f || isNearRedBridge) {
+                        val outerSide = if (isNearRedBridge) 1f else if (s0.curvature > 0f) -1f else 1f
+                        val boardDist = hw0 + 5.4f
+                        val boardPos = s0.position + r0 * (outerSide * boardDist)
+                        val boardMat = VertexMaterial(0f, 0.65f, emissive = 0.06f, clearCoat = 0.12f)
+                        val signBlack = Color4.fromHex(0x11151B)
+                        val signWhite = Color4.fromHex(0xF8FAFC)
+                        val poleIron = Color4.fromHex(0x374151)
+                        // Twin steel mounting posts grounded below curb height
+                        mbProps.addStrut(boardPos + s0.forward * (-1.1f), boardPos + s0.forward * (-1.1f) + Vec3(0f, 3.1f, 0f), 0.11f, 4, poleIron, railMat)
+                        mbProps.addStrut(boardPos + s0.forward * 1.1f, boardPos + s0.forward * 1.1f + Vec3(0f, 3.1f, 0f), 0.11f, 4, poleIron, railMat)
+                        // Crisp tall black signboard oriented along track tangent facing drivers
+                        val sFwd = s0.forward
+                        val sIn = r0 * (-outerSide * 0.14f)
+                        val halfLen = 1.65f
+                        val botY = 1.18f
+                        val topY = 3.45f
+                        val pBL = boardPos - sFwd * halfLen + Vec3(0f, botY, 0f) + sIn
+                        val pBR = boardPos + sFwd * halfLen + Vec3(0f, botY, 0f) + sIn
+                        val pTR = boardPos + sFwd * halfLen + Vec3(0f, topY, 0f) + sIn
+                        val pTL = boardPos - sFwd * halfLen + Vec3(0f, topY, 0f) + sIn
+                        mbProps.addDoubleSidedQuad(pBL, pBR, pTR, pTL, signBlack, boardMat)
+                        // Bold thick painted WHITE chevron arrow pointing into the turn direction!
+                        val turnDir = if (outerSide < 0f) 1f else -1f
+                        val midY = (botY + topY) * 0.5f
+                        val tipOff = sFwd * (0.95f * turnDir)
+                        val tailOff = sFwd * (-0.85f * turnDir)
+                        val arrowLift = sIn * 1.45f
+                        val thick = 0.52f
+                        // Upper chevron diagonal bar
+                        mbProps.addDoubleSidedQuad(
+                            boardPos + tipOff + Vec3(0f, midY + 0.02f, 0f) + arrowLift,
+                            boardPos + tipOff + Vec3(0f, midY + thick, 0f) + arrowLift,
+                            boardPos + tailOff + Vec3(0f, topY - 0.14f, 0f) + arrowLift,
+                            boardPos + tailOff + Vec3(0f, topY - 0.14f - thick, 0f) + arrowLift,
+                            signWhite, boardMat
+                        )
+                        // Lower chevron diagonal bar
+                        mbProps.addDoubleSidedQuad(
+                            boardPos + tipOff + Vec3(0f, midY - thick, 0f) + arrowLift,
+                            boardPos + tipOff + Vec3(0f, midY - 0.02f, 0f) + arrowLift,
+                            boardPos + tailOff + Vec3(0f, botY + 0.14f + thick, 0f) + arrowLift,
+                            boardPos + tailOff + Vec3(0f, botY + 0.14f, 0f) + arrowLift,
+                            signWhite, boardMat
+                        )
+                    }
+                }
+                // Heavy reflective metallic IRON red overpass bridge ("PONTE VERMELHA") matching reference!
                 if (s0.sectorName == "PONTE VERMELHA" && sPrevSectorDiff(samples, i, n)) {
                     val bYaw = atan2(s0.forward.x, s0.forward.z)
-                    val redSteel = Color4.fromHex(0xB91C1C)
-                    val redDark = Color4.fromHex(0x7F1D1D)
-                    val bridgeMat = VertexMaterial(metallic = 0.42f, roughness = 0.44f, emissive = 0f, clearCoat = 0.18f)
-                    val spanHalf = hw0 + 9.5f
-                    val clearH = 10.6f
-                    // Overhead bold red steel box girder spanning cleanly across the banked bowl
+                    val redSteel = Color4.fromHex(0xB41E24)
+                    val redDeep = Color4.fromHex(0x7A1217)
+                    val darkIron = Color4.fromHex(0x3B0C11)
+                    val railIron = Color4.fromHex(0x1E242B)
+                    val bridgeMat = VertexMaterial(metallic = 0.58f, roughness = 0.28f, emissive = 0f, clearCoat = 0.36f)
+                    val flangeMat = VertexMaterial(metallic = 0.68f, roughness = 0.26f, emissive = 0f, clearCoat = 0.28f)
+                    val spanHalf = hw0 + 10.6f
+                    val clearH = 11.4f
+                    val deckDepth = 6.2f
+                    val deckHalfH = 1.65f
                     val deckCenter = s0.position + Vec3(0f, clearH, 0f)
-                    mbProps.addChamferedPrism(deckCenter, spanHalf + 2.5f, 1.55f, 5.2f, 0.22f, redSteel, bridgeMat, rotY = bYaw)
-                    // Twin bold red tapered outer support piers grounded below VALLEY_Y
+
+                    // 1) Main heavy crimson metallic steel box girder
+                    mbProps.addChamferedPrism(deckCenter, spanHalf + 3.2f, deckHalfH, deckDepth, 0.20f, redSteel, bridgeMat, rotY = bYaw)
+                    // 2) Dark shadowed underside soffit plate
+                    mbProps.addChamferedPrism(deckCenter + Vec3(0f, -deckHalfH + 0.08f, 0f), spanHalf + 2.8f, 0.24f, deckDepth - 0.5f, 0.05f, darkIron, flangeMat, rotY = bYaw)
+                    // 3) Protruding dark-iron top & bottom I-beam flanges along front & rear faces
+                    val fwdBridge = s0.forward
+                    for (faceSign in floatArrayOf(-1f, 1f)) {
+                        val fOff = fwdBridge * (faceSign * (deckDepth * 0.5f + 0.24f))
+                        mbProps.addChamferedPrism(deckCenter + fOff + Vec3(0f, deckHalfH - 0.22f, 0f), spanHalf + 3.4f, 0.26f, 0.42f, 0.05f, redDeep, flangeMat, rotY = bYaw)
+                        mbProps.addChamferedPrism(deckCenter + fOff + Vec3(0f, -deckHalfH + 0.24f, 0f), spanHalf + 3.4f, 0.28f, 0.44f, 0.05f, darkIron, flangeMat, rotY = bYaw)
+                        // Vertical iron web stiffener ribs across the span
+                        var ribLat = -spanHalf + 2.5f
+                        while (ribLat <= spanHalf - 2.0f) {
+                            val rPos = deckCenter + r0 * ribLat + fOff
+                            mbProps.addChamferedPrism(rPos, 0.22f, deckHalfH - 0.28f, 0.36f, 0.04f, darkIron, flangeMat, rotY = bYaw)
+                            ribLat += 5.4f
+                        }
+                    }
+                    // 4) Top dark steel bridge guardrail parapet
+                    mbProps.addChamferedPrism(deckCenter + fwdBridge * (deckDepth * 0.48f) + Vec3(0f, deckHalfH + 0.65f, 0f), spanHalf + 3.2f, 0.14f, 0.18f, 0.03f, railIron, flangeMat, rotY = bYaw)
+                    mbProps.addChamferedPrism(deckCenter - fwdBridge * (deckDepth * 0.48f) + Vec3(0f, deckHalfH + 0.65f, 0f), spanHalf + 3.2f, 0.14f, 0.18f, 0.03f, railIron, flangeMat, rotY = bYaw)
+
+                    // 5) Massive FLARED TRAPEZOIDAL red right abutment pier (exact monument silhouette from reference!)
                     val pierBaseY = VALLEY_Y - 2.0f
-                    val pierH = (clearH + s0.position.y - pierBaseY) * 0.5f
+                    val pierTopY = deckCenter.y - deckHalfH + 0.35f
+                    val rPierCenter = s0.position + r0 * (hw0 + 6.4f)
+                    val topHalfW = 2.65f
+                    val botHalfW = 4.15f
+                    val topHalfD = 3.10f
+                    val botHalfD = 4.35f
+                    val pBotRing = listOf(
+                        Vec3(rPierCenter.x - r0.x * botHalfW - fwdBridge.x * botHalfD, pierBaseY, rPierCenter.z - r0.z * botHalfW - fwdBridge.z * botHalfD),
+                        Vec3(rPierCenter.x + r0.x * botHalfW - fwdBridge.x * botHalfD, pierBaseY, rPierCenter.z + r0.z * botHalfW - fwdBridge.z * botHalfD),
+                        Vec3(rPierCenter.x + r0.x * botHalfW + fwdBridge.x * botHalfD, pierBaseY, rPierCenter.z + r0.z * botHalfW + fwdBridge.z * botHalfD),
+                        Vec3(rPierCenter.x - r0.x * botHalfW + fwdBridge.x * botHalfD, pierBaseY, rPierCenter.z - r0.z * botHalfW + fwdBridge.z * botHalfD)
+                    )
+                    val pTopRing = listOf(
+                        Vec3(rPierCenter.x - r0.x * topHalfW - fwdBridge.x * topHalfD, pierTopY, rPierCenter.z - r0.z * topHalfW - fwdBridge.z * topHalfD),
+                        Vec3(rPierCenter.x + r0.x * topHalfW - fwdBridge.x * topHalfD, pierTopY, rPierCenter.z + r0.z * topHalfW - fwdBridge.z * topHalfD),
+                        Vec3(rPierCenter.x + r0.x * topHalfW + fwdBridge.x * topHalfD, pierTopY, rPierCenter.z + r0.z * topHalfW + fwdBridge.z * topHalfD),
+                        Vec3(rPierCenter.x - r0.x * topHalfW + fwdBridge.x * topHalfD, pierTopY, rPierCenter.z - r0.z * topHalfW + fwdBridge.z * topHalfD)
+                    )
+                    mbProps.addLoft(listOf(pBotRing, pTopRing), redDeep, bridgeMat, closedRing = true, capStart = true, capEnd = true)
+
+                    // 6) Heavy left crimson buttress pier anchored firmly behind the yellow bowl crest
+                    val pierH = (pierTopY - pierBaseY) * 0.5f
                     val pierMidY = pierBaseY + pierH
-                    val lPier = s0.position - r0 * (hw0 + 6.8f)
-                    val rPier = s0.position + r0 * (hw0 + 6.8f)
-                    mbProps.addChamferedPrism(Vec3(lPier.x, pierMidY, lPier.z), 2.8f, pierH, 4.8f, 0.2f, redSteel, bridgeMat, rotY = bYaw)
-                    mbProps.addChamferedPrism(Vec3(rPier.x, pierMidY, rPier.z), 2.8f, pierH, 4.8f, 0.2f, redDark, bridgeMat, rotY = bYaw)
-                    // Slim hazard amber strip lining the bridge soffit rim
-                    mbEmissives.addChamferedPrism(deckCenter + Vec3(0f, -1.55f, 0f), spanHalf - 1f, 0.14f, 0.35f, 0.04f, Color4.fromHex(0xFACC15), VertexMaterial.EMISSIVE_STRONG, rotY = bYaw)
+                    val lPier = s0.position - r0 * (hw0 + 6.4f)
+                    mbProps.addChamferedPrism(Vec3(lPier.x, pierMidY, lPier.z), 3.1f, pierH, 5.4f, 0.22f, redSteel, bridgeMat, rotY = bYaw)
+
+                    // 7) Subtle slim amber warning accent under soffit edge
+                    mbEmissives.addChamferedPrism(deckCenter + Vec3(0f, -deckHalfH - 0.08f, 0f), spanHalf - 1.5f, 0.09f, 0.24f, 0.03f, Color4.fromHex(0xFACC15), VertexMaterial.EMISSIVE_STRONG, rotY = bYaw)
+
+                    // 8) Opaque cast shadow strip hugging the exact asymmetric bowl + flat road profile right beneath the deck!
+                    val shMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
+                    val shCol = Color4.fromHex(0x0D1117, 1f)
+                    val shHalfD = 3.8f
+                    val shSteps = 8
+                    for (sk in 0 until shSteps) {
+                        val la = -hw0 + (2f * hw0) * (sk.toFloat() / shSteps)
+                        val lb = -hw0 + (2f * hw0) * ((sk + 1).toFloat() / shSteps)
+                        val ya = s0.position.y + (if (isHalfBowl0) InterlagosTrack.halfBowlRise(la, hw0, s0.bankingRad) else 0f) + 0.045f
+                        val yb = s0.position.y + (if (isHalfBowl0) InterlagosTrack.halfBowlRise(lb, hw0, s0.bankingRad) else 0f) + 0.045f
+                        val sa = Vec3(s0.position.x + r0.x * la, ya, s0.position.z + r0.z * la)
+                        val sb = Vec3(s0.position.x + r0.x * lb, yb, s0.position.z + r0.z * lb)
+                        mbPropShadows.addDoubleSidedQuad(
+                            sa - fwdBridge * shHalfD,
+                            sa + fwdBridge * shHalfD,
+                            sb + fwdBridge * shHalfD,
+                            sb - fwdBridge * shHalfD,
+                            shCol, shMat
+                        )
+                    }
                 }
             } else if (i % treeStep == 0 && !s0.isBridge && !s0.isTunnel && s0.sectorName != gridSector) {
                 val pSamp = samples[(i - 2 + n) % n]

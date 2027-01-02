@@ -34,6 +34,8 @@ data class TrackPickup(
     val progress: Float,
     val lateralOffset: Float,
     val position: Vec3,
+    val yawDeg: Float = 0f,
+    val bankDeg: Float = 0f,
     var respawnTimer: Float = 0f
 )
 

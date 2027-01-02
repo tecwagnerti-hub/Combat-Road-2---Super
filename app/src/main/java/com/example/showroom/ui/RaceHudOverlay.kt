@@ -1774,7 +1774,7 @@ private fun TrapezoidMirrorFrame(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Subtle crisp outline tracing the exact GL stencil-masked trapezoid mirror
+        // Sleek rounded-rectangle black-framed rear-view mirror matching the GL stencil mask
         Canvas(
             modifier = Modifier
                 .width(mirrorWidthDp)
@@ -1782,66 +1782,99 @@ private fun TrapezoidMirrorFrame(
         ) {
             val w = size.width
             val h = size.height
-            val trapPath = Path().apply {
-                moveTo(w * 0.08f, h * 0.02f)
-                lineTo(w * 0.92f, h * 0.02f)
-                lineTo(w * 0.99f, h * 0.98f)
-                lineTo(w * 0.01f, h * 0.98f)
-                close()
-            }
-            drawPath(trapPath, color = Color(0xAA0D1116), style = Stroke(width = 2.2.dp.toPx()))
-            drawPath(trapPath, color = Color.White.copy(alpha = 0.58f), style = Stroke(width = 1.0.dp.toPx()))
+            val padX = w * 0.008f
+            val padY = h * 0.02f
+            val radX = w * 0.044f
+            val radY = h * 0.142f
+            val corner = CornerRadius(radX, radY)
+            // Outer thick black mirror casing bezel
+            drawRoundRect(
+                color = Color(0xFF0A0D12),
+                topLeft = Offset(padX, padY),
+                size = Size(w - padX * 2f, h - padY * 2f),
+                cornerRadius = corner,
+                style = Stroke(width = 4.2.dp.toPx())
+            )
+            // Subtle crisp inner glass rim glint
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.42f),
+                topLeft = Offset(padX + 2.dp.toPx(), padY + 2.dp.toPx()),
+                size = Size(w - (padX + 2.dp.toPx()) * 2f, h - (padY + 2.dp.toPx()) * 2f),
+                cornerRadius = CornerRadius((radX - 2.dp.toPx()).coerceAtLeast(2f), (radY - 2.dp.toPx()).coerceAtLeast(2f)),
+                style = Stroke(width = 0.9.dp.toPx())
+            )
         }
 
-        // Tapered 10-segment bright emerald-green Integrity Bar directly below mirror (no label!)
+        // Compact black pill pod fused directly beneath mirror rim with 5 glowing vertical green bars!
         if (showIntegrityBar) {
-            Spacer(modifier = Modifier.height(6.dp))
-            val segs = 10
+            val segs = 5
             val activeCount = ((health / 100f).coerceIn(0f, 1f) * segs).let { raw ->
                 if (health > 1f) kotlin.math.ceil(raw).toInt().coerceIn(1, segs) else 0
             }
             val fillCol = when {
                 repairAuraActive -> Color(0xFF4ADE80)
-                activeCount >= 5 -> Color(0xFF1EE846)
-                activeCount >= 3 -> Color(0xFFFACC15)
+                activeCount >= 3 -> Color(0xFF22E553)
+                activeCount == 2 -> Color(0xFFFACC15)
                 else -> Color(0xFFFF3B4E)
             }
+            val glowCol = fillCol.copy(alpha = 0.38f)
             Canvas(
                 modifier = Modifier
-                    .width(mirrorWidthDp * 0.62f)
+                    .offset(y = (-3).dp)
+                    .width((mirrorWidthDp * 0.24f).coerceAtLeast(62.dp))
                     .height(17.dp)
                     .testTag("mirror_health_leds")
             ) {
                 val w = size.width
                 val h = size.height
-                val inset = w * 0.035f
-                val bezel = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w - inset, h)
-                    lineTo(inset, h)
-                    close()
-                }
-                drawPath(bezel, color = Color(0xD820262E))
-                val padX = inset + 3f
+                val pillCorner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                drawRoundRect(
+                    color = Color(0xFF0A0D12),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = pillCorner
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.16f),
+                    topLeft = Offset(0.6.dp.toPx(), 0.6.dp.toPx()),
+                    size = Size(w - 1.2.dp.toPx(), h - 1.2.dp.toPx()),
+                    cornerRadius = CornerRadius(5.5.dp.toPx(), 5.5.dp.toPx()),
+                    style = Stroke(width = 0.7.dp.toPx())
+                )
+                val padX = w * 0.11f
+                val padY = h * 0.22f
                 val innerW = w - padX * 2f
                 val step = innerW / segs
-                val gap = step * 0.14f
-                val skew = 1.8f
+                val gap = step * 0.24f
+                val barW = step - gap
+                val barH = h - padY * 2f
+                val barCorner = CornerRadius(barW * 0.32f, barW * 0.32f)
                 for (i in 0 until segs) {
                     val x0 = padX + i * step + gap * 0.5f
-                    val x1 = x0 + step - gap
-                    val seg = Path().apply {
-                        moveTo(x0, 3.2f)
-                        lineTo(x1, 3.2f)
-                        lineTo(x1 - skew, h - 3.2f)
-                        lineTo(x0 - skew, h - 3.2f)
-                        close()
+                    val isLit = i < activeCount
+                    if (isLit) {
+                        drawRoundRect(
+                            color = glowCol,
+                            topLeft = Offset(x0 - 1.5.dp.toPx(), padY - 1.5.dp.toPx()),
+                            size = Size(barW + 3.dp.toPx(), barH + 3.dp.toPx()),
+                            cornerRadius = CornerRadius(barW * 0.48f, barW * 0.48f)
+                        )
                     }
-                    drawPath(seg, color = if (i < activeCount) fillCol else Color(0x55334155))
+                    drawRoundRect(
+                        color = if (isLit) fillCol else Color(0xFF1F2722),
+                        topLeft = Offset(x0, padY),
+                        size = Size(barW, barH),
+                        cornerRadius = barCorner
+                    )
+                    if (isLit) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.38f),
+                            topLeft = Offset(x0 + barW * 0.2f, padY + barH * 0.12f),
+                            size = Size(barW * 0.35f, barH * 0.28f),
+                            cornerRadius = CornerRadius(barW * 0.18f, barW * 0.18f)
+                        )
+                    }
                 }
-                drawPath(bezel, color = Color(0xFF0A0D12), style = Stroke(width = 1.6.dp.toPx()))
-                drawPath(bezel, color = Color.White.copy(alpha = 0.72f), style = Stroke(width = 0.9.dp.toPx()))
             }
         }
     }

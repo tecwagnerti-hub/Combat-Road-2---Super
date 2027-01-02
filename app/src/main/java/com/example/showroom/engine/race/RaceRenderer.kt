@@ -1028,7 +1028,7 @@ class RaceRenderer(
         GLES20.glClearStencil(0)
         GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
 
-        // Stamp sleek trapezoid mask directly into stencil buffer (zero rectangular corners!)
+        // Stamp sleek rounded-rectangle mask directly into stencil buffer (matches reference bezel!)
         val maskBuf = mirrorMaskBuffer
         if (maskBuf != null) {
             Matrix.setIdentityM(mvpMatrix, 0)
@@ -1133,12 +1133,31 @@ class RaceRenderer(
     private fun buildMirrorTrapezoidMaskMesh() = MeshBuilder().apply {
         val mat = VertexMaterial(0f, 0f, emissive = 1f, clearCoat = 0f)
         val white = Color4.fromHex(0xFFFFFF, 1f)
-        // NDC quad tapered inward along the top edge (mirrors exact reference screenshot!)
-        val bl = Vec3(-0.98f, -0.96f, 0f)
-        val br = Vec3(0.98f, -0.96f, 0f)
-        val tr = Vec3(0.84f, 0.96f, 0f)
-        val tl = Vec3(-0.84f, 0.96f, 0f)
-        addDoubleSidedQuad(bl, br, tr, tl, white, mat)
+        // Smooth rounded-rectangle fan mask in NDC (corner radii compensated for wide ~3.4:1 mirror aspect!)
+        val halfW = 0.985f
+        val halfH = 0.96f
+        val rx = 0.088f
+        val ry = 0.285f
+        val arcSteps = 7
+        val ring = ArrayList<Vec3>(4 * (arcSteps + 1))
+        val corners = arrayOf(
+            Triple(halfW - rx, halfH - ry, 0f),                      // top-right
+            Triple(-halfW + rx, halfH - ry, (PI * 0.5).toFloat()),   // top-left
+            Triple(-halfW + rx, -halfH + ry, PI.toFloat()),          // bottom-left
+            Triple(halfW - rx, -halfH + ry, (PI * 1.5).toFloat())    // bottom-right
+        )
+        for ((cx, cy, startAng) in corners) {
+            for (k in 0..arcSteps) {
+                val a = startAng + (PI * 0.5).toFloat() * (k.toFloat() / arcSteps)
+                ring.add(Vec3(cx + kotlin.math.cos(a) * rx, cy + sin(a) * ry, 0f))
+            }
+        }
+        val center = Vec3(0f, 0f, 0f)
+        for (idx in ring.indices) {
+            val a = ring[idx]
+            val b = ring[(idx + 1) % ring.size]
+            addDoubleSidedQuad(center, a, b, center, white, mat)
+        }
     }.build()
 
     private fun uploadMirrorMatrices(model: FloatArray, uploadNormals: Boolean = true) {
@@ -2595,9 +2614,9 @@ class RaceRenderer(
         private const val SKID_LIFETIME_SEC = 30.0f
         private const val SKID_FADE_START_SEC = 22.0f
         private const val GL_KEEP_VAL = GLES20.GL_KEEP
-        const val MIRROR_LEFT_FRAC = 0.340f
-        const val MIRROR_WIDTH_FRAC = 0.320f
+        const val MIRROR_LEFT_FRAC = 0.305f
+        const val MIRROR_WIDTH_FRAC = 0.390f
         const val MIRROR_TOP_FRAC = 0.022f
-        const val MIRROR_HEIGHT_FRAC = 0.125f
+        const val MIRROR_HEIGHT_FRAC = 0.114f
     }
 }
