@@ -108,7 +108,8 @@ class InterlagosTrack(val trackId: String = "austin") {
         val isLoop: Boolean,
         val loopAngleRad: Float,
         val overrideFwd: Vec3? = null,
-        val overrideUp: Vec3? = null
+        val overrideUp: Vec3? = null,
+        val overrideBankRad: Float? = null
     )
 
     init {
@@ -244,7 +245,17 @@ class InterlagosTrack(val trackId: String = "austin") {
                 val bridge = if (t < 0.5f) c0.isBridge else c1.isBridge
                 val tunnel = if (t < 0.5f) c0.isTunnel else c1.isTunnel
                 val sector = c0.sector
-                rawNodes.add(RawNode(pos, hw, sector, bridge, tunnel, false, 0f))
+                val bank0 = c0.bankingOverride
+                val bank1 = c1.bankingOverride
+                val overrideBank = if (bank0 != null || bank1 != null) {
+                    val b0 = bank0 ?: 0f
+                    val b1 = bank1 ?: 0f
+                    val ease = t * t * (3f - 2f * t)
+                    b0 + (b1 - b0) * ease
+                } else {
+                    null
+                }
+                rawNodes.add(RawNode(pos, hw, sector, bridge, tunnel, false, 0f, overrideBankRad = overrideBank))
             }
         }
 
@@ -293,15 +304,19 @@ class InterlagosTrack(val trackId: String = "austin") {
             } else {
                 // Parallel-transport smooth up fallback blended softly toward world UP outside loops
                 val flatRight = fwd.cross(Vec3.UP).normalized()
-                val rawBank = if (curr.isTunnel || curr.isBridge) {
+                val overrideB = curr.overrideBankRad
+                val rawBank = if (overrideB != null) {
+                    overrideB.coerceIn(-0.56f, 0.56f)
+                } else if (curr.isTunnel || curr.isBridge) {
                     (curvature * 0.08f).coerceIn(-0.04f, 0.04f)
                 } else {
                     (curvature * 0.16f).coerceIn(-0.075f, 0.075f)
                 }
                 bankingRad = rawBank
+                val maxRightY = if (overrideB != null) 0.58f else 0.14f
                 val bankedRight = Vec3(
                     flatRight.x,
-                    (flatRight.y + sin(bankingRad)).coerceIn(-0.14f, 0.14f),
+                    (flatRight.y + sin(bankingRad)).coerceIn(-maxRightY, maxRightY),
                     flatRight.z
                 ).normalized()
                 val bankedUp = bankedRight.cross(fwd).normalized()

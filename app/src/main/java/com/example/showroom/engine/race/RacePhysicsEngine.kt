@@ -72,6 +72,8 @@ data class AiRivalState(
     var spinAngleDeg: Float = 0f,
     var flipPitchDeg: Float = 0f,
     var flipRollDeg: Float = 0f,
+    var flipAngVelPitchDeg: Float = 0f,
+    var flipAngVelRollDeg: Float = 0f,
     var respawnTimer: Float = 0f,
     var velX: Float = 0f,
     var velZ: Float = 0f,
@@ -292,6 +294,9 @@ class RacePhysicsEngine(
         private set
     var airSpinRollDeg: Float = 0f
         private set
+    private var airAngVelYawDeg: Float = 0f
+    private var airAngVelPitchDeg: Float = 0f
+    private var airAngVelRollDeg: Float = 0f
 
     // Dramatic Wreckfest/Burnout-style Crash-Cam & 3D Rollover physics state
     var isCrashing: Boolean = false
@@ -599,6 +604,9 @@ class RacePhysicsEngine(
         airSpinYawDeg = 0f
         airSpinPitchDeg = 0f
         airSpinRollDeg = 0f
+        airAngVelYawDeg = 0f
+        airAngVelPitchDeg = 0f
+        airAngVelRollDeg = 0f
         isCrashing = false
         crashRealTimer = 0f
         crashReason = ""
@@ -690,6 +698,8 @@ class RacePhysicsEngine(
             rival.spinAngleDeg = 0f
             rival.flipPitchDeg = 0f
             rival.flipRollDeg = 0f
+            rival.flipAngVelPitchDeg = 0f
+            rival.flipAngVelRollDeg = 0f
             rival.respawnTimer = 0f
             rival.velX = 0f
             rival.velZ = 0f
@@ -1772,24 +1782,74 @@ class RacePhysicsEngine(
         suspRollVel += (-rollK * (suspRollDeg - targetRollOffset) - rollC * suspRollVel) * dt
         suspRollDeg = (suspRollDeg + suspRollVel * dt).coerceIn(-1.85f, 1.85f)
 
-        // Airborne hop / launch physics (from mines, energy bolts, explosions)
-        if (airY > 0.001f || airVelY > 0.05f) {
-            airVelY -= 20.5f * dt
-            airY += airVelY * dt
-            if (airY <= 0f) {
-                airY = 0f
-                if (airVelY < -3.2f) {
-                    collisionCameraShake = maxOf(collisionCameraShake, (-airVelY / 14f).coerceIn(0.2f, 0.72f))
-                    suspVelY = -0.35f
-                    airVelY = -airVelY * 0.24f
-                } else {
-                    airVelY = 0f
+        // Realistic airborne tumble / bounce physics (from mines, energy bolts, hard collisions!)
+        val isTiltedAir = abs(airSpinPitchDeg) > 10f || abs(airSpinRollDeg) > 10f ||
+            abs(airAngVelPitchDeg) > 8f || abs(airAngVelRollDeg) > 8f
+        if (airY > 0.001f || airVelY > 0.05f || isTiltedAir) {
+            if (airY > 0.001f || airVelY > 0.05f) {
+                airVelY -= 20.5f * dt
+                airY += airVelY * dt
+            }
+            // Integrate real angular momentum instead of instant teleporting angles!
+            airSpinPitchDeg += airAngVelPitchDeg * dt
+            airSpinRollDeg += airAngVelRollDeg * dt
+            airSpinYawDeg += airAngVelYawDeg * dt
+            airAngVelPitchDeg *= exp(-dt * 0.95).toFloat()
+            airAngVelRollDeg *= exp(-dt * 0.85).toFloat()
+            airAngVelYawDeg *= exp(-dt * 1.4).toFloat()
+
+            // Continuous bumper/underside metallic spark shower when scraping low at a steep angle!
+            val tiltMag = maxOf(abs(airSpinRollDeg), abs(airSpinPitchDeg))
+            if (airY < 0.95f && tiltMag > 16f && speedMs > 8f) {
+                val scrapStrength = ((tiltMag - 16f) / 48f).coerceIn(0.45f, 1.0f)
+                scrapeIntensity = maxOf(scrapeIntensity, scrapStrength)
+                scrapeWorldPos = Vec3(position.x, groundY + 0.16f, position.z)
+                scrapeNormalX = 0f
+                scrapeNormalZ = 1f
+                val spdSafe = speedMs.coerceAtLeast(1f)
+                scrapeTangentX = -velX / spdSafe
+                scrapeTangentZ = -velZ / spdSafe
+                if ((airY * 30f).toInt() != ((airY - airVelY * dt) * 30f).toInt()) {
+                    combat.spawnDebrisBurst(scrapeWorldPos, velX * 0.45f, velZ * 0.45f, 2, 0.55f)
                 }
             }
-            // Gently level out airborne spin/tilt while flying
-            airSpinPitchDeg *= exp(-dt * 1.4).toFloat()
-            airSpinRollDeg *= exp(-dt * 1.4).toFloat()
-            airSpinYawDeg *= exp(-dt * 1.2).toFloat()
+
+            if (airY <= 0f) {
+                airY = 0f
+                if (airVelY < -2.6f) {
+                    val impactFrac = (-airVelY / 12f).coerceIn(0.32f, 1.0f)
+                    collisionCameraShake = maxOf(collisionCameraShake, impactFrac * 0.85f)
+                    suspVelY = -0.45f * impactFrac
+                    airVelY = -airVelY * 0.34f
+                    // Asphalt slam damps rotation while spraying sparks, glass/paint debris & dust!
+                    airAngVelPitchDeg *= 0.60f
+                    airAngVelRollDeg *= 0.62f
+                    airAngVelYawDeg *= 0.65f
+                    val hitPt = Vec3(position.x, groundY + 0.20f, position.z)
+                    scrapeIntensity = 1.0f
+                    scrapeWorldPos = hitPt
+                    scrapeNormalX = 0f
+                    scrapeNormalZ = 1f
+                    val spdSafe = speedMs.coerceAtLeast(1f)
+                    scrapeTangentX = -velX / spdSafe
+                    scrapeTangentZ = -velZ / spdSafe
+                    combat.spawnDebrisBurst(hitPt, velX * 0.45f, velZ * 0.45f, 8 + (impactFrac * 6).toInt(), 0.72f + impactFrac * 0.35f)
+                    combat.spawnSmokeBurst(hitPt, 4, includeFire = false)
+                    crashBounceEventSeq++
+                } else {
+                    airVelY = 0f
+                    // Gently settle angle toward nearest upright 360° multiple after landing
+                    airSpinPitchDeg = wrapAngleDeg(airSpinPitchDeg)
+                    airSpinRollDeg = wrapAngleDeg(airSpinRollDeg)
+                    airSpinYawDeg = wrapAngleDeg(airSpinYawDeg)
+                    airSpinPitchDeg *= exp(-dt * 7.2).toFloat()
+                    airSpinRollDeg *= exp(-dt * 7.2).toFloat()
+                    airSpinYawDeg *= exp(-dt * 6.5).toFloat()
+                    airAngVelPitchDeg *= exp(-dt * 10.0).toFloat()
+                    airAngVelRollDeg *= exp(-dt * 10.0).toFloat()
+                    airAngVelYawDeg *= exp(-dt * 10.0).toFloat()
+                }
+            }
         } else {
             airSpinPitchDeg *= exp(-dt * 9.0).toFloat()
             airSpinRollDeg *= exp(-dt * 9.0).toFloat()
@@ -2138,6 +2198,9 @@ class RacePhysicsEngine(
         airSpinYawDeg = 0f
         airSpinPitchDeg = 0f
         airSpinRollDeg = 0f
+        airAngVelYawDeg = 0f
+        airAngVelPitchDeg = 0f
+        airAngVelRollDeg = 0f
         oilSlipTimer = 0f
         scarletEnergyTimer = 0f
         blastRecoveryTimer = 0f
@@ -2191,16 +2254,22 @@ class RacePhysicsEngine(
                         isExplosive = true
                     )
                 } else {
-                    // Explosive mine blast: real momentum loss, upward launch, pitch/roll destabilization & recovery drag!
+                    // Explosive mine blast: real momentum loss, dramatic launch, angular-velocity tumble, sparks & shards!
                     val speedLoss = (0.45f - (spd / 120f) * 0.09f).coerceIn(0.36f, 0.45f)
-                    airVelY = maxOf(airVelY, launchVel * 1.15f)
-                    airSpinPitchDeg = -34f
-                    airSpinRollDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 42f
-                    airSpinYawDeg = (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 54f
-                    omegaRad += (if ((combat.events.explosionSeq % 2) == 0) 1f else -1f) * 2.8f
+                    val sideSign = if ((combat.events.explosionSeq % 2) == 0) 1f else -1f
+                    airVelY = maxOf(airVelY, (launchVel * 1.32f).coerceIn(7.4f, 10.2f))
+                    airAngVelPitchDeg = -155f
+                    airAngVelRollDeg = sideSign * 315f
+                    airAngVelYawDeg = sideSign * 95f
+                    omegaRad += sideSign * 2.8f
                     velX *= speedLoss
                     velZ *= speedLoss
                     blastRecoveryTimer = maxOf(blastRecoveryTimer, 1.55f)
+                    val hitPt = Vec3(position.x, groundY + 0.35f, position.z)
+                    combat.spawnDebrisBurst(hitPt, velX * 0.45f, velZ * 0.45f, 16, 1.05f)
+                    combat.spawnSmokeBurst(hitPt, 8, includeFire = true)
+                    scrapeIntensity = 1.0f
+                    scrapeWorldPos = hitPt
                     combat.showToast("MINA! -38%", 1.4f)
                 }
             },
@@ -2218,18 +2287,22 @@ class RacePhysicsEngine(
                 if (playerHealth <= 0f) {
                     triggerDramaticCrash("DESTRUÍDO!", impactPos, 0f, -1f, 24f, 65f, -0.5f, 0.6f, 0.5f, true)
                 } else {
-                    // Descarga energy hit: scarlet aura, upward energy launch, rollover destabilization & real speed loss!
+                    // Descarga energy hit: scarlet aura, violent barrel-roll angular velocity, sparks, debris & speed loss!
                     val yawRad = headingYawDeg * DEG_TO_RAD
                     val sideSign = if ((combat.events.explosionSeq % 2) == 0) 1f else -1f
                     scarletEnergyTimer = 1.65f
                     blastRecoveryTimer = maxOf(blastRecoveryTimer, 1.35f)
-                    airVelY = maxOf(airVelY, 6.4f)
-                    airSpinPitchDeg = -28f
-                    airSpinRollDeg = sideSign * 48f
-                    airSpinYawDeg = sideSign * 42f
+                    airVelY = maxOf(airVelY, 7.6f)
+                    airAngVelPitchDeg = -132f
+                    airAngVelRollDeg = sideSign * 355f
+                    airAngVelYawDeg = sideSign * 110f
                     omegaRad += sideSign * 2.5f
                     velX = velX * 0.48f + cos(yawRad) * sideSign * 5.2f
                     velZ = velZ * 0.48f - sin(yawRad) * sideSign * 5.2f
+                    combat.spawnDebrisBurst(impactPos, velX * 0.45f, velZ * 0.45f, 14, 1.0f)
+                    combat.spawnSmokeBurst(impactPos, 6, includeFire = false)
+                    scrapeIntensity = 1.0f
+                    scrapeWorldPos = impactPos
                     combat.showToast("DESCARGA ATINGIU!", 1.4f)
                 }
             },
@@ -2267,20 +2340,24 @@ class RacePhysicsEngine(
                     // Real momentum loss after mine explosion / Descarga flip!
                     val isBoltHit = damage in 34f..38f
                     val speedRetain = if (isBoltHit) 0.48f else 0.40f
+                    val sideSign = if (pushX >= 0f) 1f else -1f
                     rival.velX = rival.velX * speedRetain + pushX
                     rival.velZ = rival.velZ * speedRetain + pushZ
                     rival.speedMs = sqrt(rival.velX * rival.velX + rival.velZ * rival.velZ)
                     rival.spinTimer = maxOf(rival.spinTimer, spinSec * 1.1f)
-                    rival.flipRollDeg = 180f * (if (damage > 36f) 2f else 1f)
-                    rival.flipPitchDeg = if (damage > 36f) 150f else 56f
+                    // Real angular-velocity barrel-roll & pitch flip instead of instant snapping!
+                    rival.flipAngVelRollDeg = sideSign * (if (isBoltHit) 350f else 285f)
+                    rival.flipAngVelPitchDeg = if (isBoltHit) -160f else -128f
                     rival.blastRecoveryTimer = maxOf(rival.blastRecoveryTimer, if (isBoltHit) 1.35f else 1.55f)
+                    combat.spawnDebrisBurst(hitPos, rival.velX * 0.4f, rival.velZ * 0.4f, if (isBoltHit) 14 else 16, 1.0f)
+                    combat.spawnSmokeBurst(hitPos, if (isBoltHit) 6 else 8, includeFire = !isBoltHit)
                     if (isBoltHit) {
                         rival.scarletEnergyTimer = 1.65f
-                        rival.airVelY = maxOf(rival.airVelY, 6.2f)
+                        rival.airVelY = maxOf(rival.airVelY, 7.6f)
                     } else {
-                        rival.airVelY = maxOf(rival.airVelY, launchVelY * 1.15f)
+                        rival.airVelY = maxOf(rival.airVelY, (launchVelY * 1.30f).coerceIn(7.2f, 9.8f))
                     }
-                    rival.omegaRad += (if (pushX >= 0f) 1f else -1f) * 3.8f
+                    rival.omegaRad += sideSign * 3.8f
                 } else {
                     rival.velX += pushX
                     rival.velZ += pushZ

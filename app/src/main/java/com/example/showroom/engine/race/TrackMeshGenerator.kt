@@ -217,8 +217,24 @@ object TrackMeshGenerator {
                 edgeLineCol, kerbMat
             )
 
+            // Extra sweeping white lane lines on steep parabolic banked bowls (Blur LA Docks style!)
+            val isBankedBowl = abs(s0.bankingRad) > 0.16f || abs(s1.bankingRad) > 0.16f
+            if (isBankedBowl) {
+                val laneFracs = floatArrayOf(-0.62f, -0.22f, 0.22f, 0.58f)
+                val bLineW = 0.20f
+                for (lf in laneFracs) {
+                    mbDetails.addQuad(
+                        s0.position + r0 * (hw0 * lf - bLineW) + off0,
+                        s1.position + r1 * (hw1 * lf - bLineW) + off1,
+                        s1.position + r1 * (hw1 * lf + bLineW) + off1,
+                        s0.position + r0 * (hw0 * lf + bLineW) + off0,
+                        asphaltLine, kerbMat
+                    )
+                }
+            }
+
             // Dashed centerline markers
-            if (i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
+            if (!isBankedBowl && i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
                 val dashHW = if (s0.isLoop) 0.24f else 0.16f
                 val dOff0 = u0 * 0.017f
                 val dOff1 = u1 * 0.017f
@@ -265,46 +281,79 @@ object TrackMeshGenerator {
                 TrackPropsBuilder.buildTunnelArchSegment(mbProps, mbEmissives, s0, s1, i, theme, track)
             }
 
-            // Kerbs tinted per circuit (e.g. Monza green/red/white, Catalunya red/yellow, Silverstone cyan/orange!)
+            // Kerbs tinted per circuit (flush along local normal u0/u1 on steep banked bowls!)
             val kerbW = 1.55f
-            val kerbLift = Vec3(0f, 0.036f, 0f)
-            val kColor = when (i % 3) {
-                0 -> kerbColA
-                1 -> kerbColB
-                else -> kerbWhite
+            val kerbLift0 = if (isBankedBowl) u0 * 0.036f else Vec3(0f, 0.036f, 0f)
+            val kerbLift1 = if (isBankedBowl) u1 * 0.036f else Vec3(0f, 0.036f, 0f)
+            val kColor = if (isBankedBowl) {
+                if ((i / 2) % 2 == 0) Color4.fromHex(0xDC2626) else Color4.fromHex(0xF8FAFC)
+            } else {
+                when (i % 3) {
+                    0 -> kerbColA
+                    1 -> kerbColB
+                    else -> kerbWhite
+                }
             }
-            if (s0.kerbLeft) {
+            if (s0.kerbLeft || isBankedBowl) {
                 mbDetails.addQuad(
-                    s0.position - r0 * (hw0 + kerbW) + kerbLift,
-                    s1.position - r1 * (hw1 + kerbW) + kerbLift,
+                    s0.position - r0 * (hw0 + kerbW) + kerbLift0,
+                    s1.position - r1 * (hw1 + kerbW) + kerbLift1,
                     p1LL, p0LL, kColor, kerbMat
                 )
             }
-            if (s0.kerbRight) {
+            if (s0.kerbRight || isBankedBowl) {
                 mbDetails.addQuad(
                     p0RR, p1RR,
-                    s1.position + r1 * (hw1 + kerbW) + kerbLift,
-                    s0.position + r0 * (hw0 + kerbW) + kerbLift,
+                    s1.position + r1 * (hw1 + kerbW) + kerbLift1,
+                    s0.position + r0 * (hw0 + kerbW) + kerbLift0,
                     kColor, kerbMat
                 )
             }
 
-            // Guardrails along outer runoff edges (always built on both ground & elevated bridge decks!)
-            val railDist0 = hw0 + (if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f)
-            val railDist1 = hw1 + (if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else 5.0f)
-            val rH0 = Vec3(0f, 0.30f, 0f)
-            val rH1 = Vec3(0f, 1.25f, 0f)
-            val rlB0 = s0.position - r0 * railDist0 + rH0
-            val rlT0 = s0.position - r0 * railDist0 + rH1
-            val rlB1 = s1.position - r1 * railDist1 + rH0
-            val rlT1 = s1.position - r1 * railDist1 + rH1
-            val rrB0 = s0.position + r0 * railDist0 + rH0
-            val rrT0 = s0.position + r0 * railDist0 + rH1
-            val rrB1 = s1.position + r1 * railDist1 + rH0
-            val rrT1 = s1.position + r1 * railDist1 + rH1
+            // Guardrails along outer runoff edges (perpendicular to wall on banked bowls!)
+            val railDist0 = hw0 + (if (s0.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
+            val railDist1 = hw1 + (if (s1.isBridge || biome == TrackBiome.MONACO_HARBOR) 2.2f else if (isBankedBowl) 1.75f else 5.0f)
+            val railUp0 = if (isBankedBowl) u0 else Vec3.UP
+            val railUp1 = if (isBankedBowl) u1 else Vec3.UP
+            val railHTop = if (isBankedBowl) 2.45f else 1.25f
+            val rH0a = railUp0 * 0.25f
+            val rH1a = railUp0 * railHTop
+            val rH0b = railUp1 * 0.25f
+            val rH1b = railUp1 * railHTop
+            val rlB0 = s0.position - r0 * railDist0 + rH0a
+            val rlT0 = s0.position - r0 * railDist0 + rH1a
+            val rlB1 = s1.position - r1 * railDist1 + rH0b
+            val rlT1 = s1.position - r1 * railDist1 + rH1b
+            val rrB0 = s0.position + r0 * railDist0 + rH0a
+            val rrT0 = s0.position + r0 * railDist0 + rH1a
+            val rrB1 = s1.position + r1 * railDist1 + rH0b
+            val rrT1 = s1.position + r1 * railDist1 + rH1b
 
-            mbDetails.addQuad(rlB0, rlB1, rlT1, rlT0, if ((i / 2) % 2 == 0) barrierTop else barrierDark, railMat)
-            mbDetails.addQuad(rrB0, rrB1, rrT1, rrT0, if ((i / 2) % 2 == 0) barrierTop else barrierDark, railMat)
+            val bowlStripeCol = if ((i / 2) % 2 == 0) Color4.fromHex(0xDC2626) else Color4.fromHex(0xF8FAFC)
+            val outerWallColL = if (isBankedBowl && s0.bankingRad < 0f) Color4.fromHex(0x2D333B) else if (isBankedBowl) bowlStripeCol else (if ((i / 2) % 2 == 0) barrierTop else barrierDark)
+            val outerWallColR = if (isBankedBowl && s0.bankingRad > 0f) Color4.fromHex(0x2D333B) else if (isBankedBowl) bowlStripeCol else (if ((i / 2) % 2 == 0) barrierTop else barrierDark)
+            mbDetails.addDoubleSidedQuad(rlB0, rlB1, rlT1, rlT0, outerWallColL, railMat)
+            mbDetails.addDoubleSidedQuad(rrB0, rrB1, rrT1, rrT0, outerWallColR, railMat)
+
+            // Signature Blur LA Docks high banked bowl concrete skirt + bold YELLOW chevron arches along the top rim!
+            if (isBankedBowl) {
+                val highSide = if (s0.bankingRad < 0f) -1f else 1f
+                val crest0 = s0.position + r0 * (highSide * railDist0) + railUp0 * railHTop
+                val crest1 = s1.position + r1 * (highSide * railDist1) + railUp1 * railHTop
+                val groundBack0 = Vec3(crest0.x, VALLEY_Y - 1.5f, crest0.z)
+                val groundBack1 = Vec3(crest1.x, VALLEY_Y - 1.5f, crest1.z)
+                val skirtCol = Color4.fromHex(0x2A3139)
+                mbDetails.addDoubleSidedQuad(crest0, crest1, groundBack1, groundBack0, skirtCol, roadMat)
+                // Bold painted yellow upper-rim warning band & rhythmic circular/chevron blocks
+                if ((i / 2) % 2 == 0) {
+                    val yBandCol = Color4.fromHex(0xFACC15)
+                    val ybBot0 = s0.position + r0 * (highSide * (railDist0 - 0.12f)) + railUp0 * (railHTop * 0.42f)
+                    val ybTop0 = s0.position + r0 * (highSide * (railDist0 - 0.12f)) + railUp0 * (railHTop * 0.96f)
+                    val ybBot1 = s1.position + r1 * (highSide * (railDist1 - 0.12f)) + railUp1 * (railHTop * 0.42f)
+                    val ybTop1 = s1.position + r1 * (highSide * (railDist1 - 0.12f)) + railUp1 * (railHTop * 0.96f)
+                    mbDetails.addDoubleSidedQuad(ybBot0, ybBot1, ybTop1, ybTop0, yBandCol, kerbMat)
+                }
+            }
 
             // Opaque ground contact AO strip hugging the base of each barrier (zero alpha overdraw!)
             val aoMat = VertexMaterial(0f, 1.0f, emissive = 0f, clearCoat = 0f)
@@ -339,8 +388,8 @@ object TrackMeshGenerator {
                 mbEmissives.addDoubleSidedQuad(rrT0, rrT1, rrT1 + Vec3(0f, 0.18f, 0f), rrT0 + Vec3(0f, 0.18f, 0f), stripCol, VertexMaterial.EMISSIVE_STRONG)
             }
 
-            // Skip ground aprons and canyon terrain banks when elevated on a bridge or inside a tunnel!
-            if (!s0.isBridge && !s1.isBridge && !s0.isTunnel && !s1.isTunnel) {
+            // Skip ground aprons and canyon terrain banks when elevated on a bridge, inside a tunnel, or on steep banked bowls!
+            if (!s0.isBridge && !s1.isBridge && !s0.isTunnel && !s1.isTunnel && !isBankedBowl) {
                 val apronW = if (biome == TrackBiome.MONACO_HARBOR) 3.4f else 6.8f
                 val yApron = Vec3(0f, -0.01f, 0f)
                 val shoulderCol = when {
@@ -380,15 +429,19 @@ object TrackMeshGenerator {
                 val lMid1 = Vec3(s1.position.x - r1.x * (hw1 + midDist), leftMidH1, s1.position.z - r1.z * (hw1 + midDist))
                 val lCrest0 = Vec3(s0.position.x - r0.x * (hw0 + crestDist), leftCrestH0, s0.position.z - r0.z * (hw0 + crestDist))
                 val lCrest1 = Vec3(s1.position.x - r1.x * (hw1 + crestDist), leftCrestH1, s1.position.z - r1.z * (hw1 + crestDist))
-                val lOut0 = Vec3(s0.position.x - r0.x * (hw0 + outerDist), minOf(leftCrestH0 - 4f, VALLEY_Y), s0.position.z - r0.z * (hw0 + outerDist))
-                val lOut1 = Vec3(s1.position.x - r1.x * (hw1 + outerDist), minOf(leftCrestH1 - 4f, VALLEY_Y), s1.position.z - r1.z * (hw1 + outerDist))
+                val outYBaseL = if (biome == TrackBiome.INDUSTRIAL_DOCKS) (VALLEY_Y + 0.05f) else minOf(leftCrestH0 - 4f, VALLEY_Y)
+                val outYBaseL1 = if (biome == TrackBiome.INDUSTRIAL_DOCKS) (VALLEY_Y + 0.05f) else minOf(leftCrestH1 - 4f, VALLEY_Y)
+                val outYBaseR = if (biome == TrackBiome.INDUSTRIAL_DOCKS) (VALLEY_Y + 0.05f) else minOf(rightCrestH0 - 4f, VALLEY_Y)
+                val outYBaseR1 = if (biome == TrackBiome.INDUSTRIAL_DOCKS) (VALLEY_Y + 0.05f) else minOf(rightCrestH1 - 4f, VALLEY_Y)
+                val lOut0 = Vec3(s0.position.x - r0.x * (hw0 + outerDist), outYBaseL, s0.position.z - r0.z * (hw0 + outerDist))
+                val lOut1 = Vec3(s1.position.x - r1.x * (hw1 + outerDist), outYBaseL1, s1.position.z - r1.z * (hw1 + outerDist))
 
                 val rMid0 = Vec3(s0.position.x + r0.x * (hw0 + midDist), rightMidH0, s0.position.z + r0.z * (hw0 + midDist))
                 val rMid1 = Vec3(s1.position.x + r1.x * (hw1 + midDist), rightMidH1, s1.position.z + r1.z * (hw1 + midDist))
                 val rCrest0 = Vec3(s0.position.x + r0.x * (hw0 + crestDist), rightCrestH0, s0.position.z + r0.z * (hw0 + crestDist))
                 val rCrest1 = Vec3(s1.position.x + r1.x * (hw1 + crestDist), rightCrestH1, s1.position.z + r1.z * (hw1 + crestDist))
-                val rOut0 = Vec3(s0.position.x + r0.x * (hw0 + outerDist), minOf(rightCrestH0 - 4f, VALLEY_Y), s0.position.z + r0.z * (hw0 + outerDist))
-                val rOut1 = Vec3(s1.position.x + r1.x * (hw1 + outerDist), minOf(rightCrestH1 - 4f, VALLEY_Y), s1.position.z + r1.z * (hw1 + outerDist))
+                val rOut0 = Vec3(s0.position.x + r0.x * (hw0 + outerDist), outYBaseR, s0.position.z + r0.z * (hw0 + outerDist))
+                val rOut1 = Vec3(s1.position.x + r1.x * (hw1 + outerDist), outYBaseR1, s1.position.z + r1.z * (hw1 + outerDist))
 
                 val sunDotRight = r0.x * theme.sunDirX + r0.z * theme.sunDirZ
                 val shadeL = if (sunDotRight > 0.08f) 1.04f else 0.72f
@@ -509,22 +562,51 @@ object TrackMeshGenerator {
                     }
                 }
             } else if (biome == TrackBiome.INDUSTRIAL_DOCKS) {
-                // Stacked colorful shipping containers & harbor gantry cranes lining the waterfront apron!
+                // Stacked colorful shipping containers & harbor gantry cranes lining BOTH sides of the flat concrete apron!
                 val dockStep = maxOf(buildingStep, 12)
                 if (i % dockStep == 0 && !s0.isTunnel && !s0.isBridge) {
-                    val side = if ((i / dockStep) % 2 == 0) 1f else -1f
-                    val dist = 16.5f + ((i * 5) % 10)
-                    val cPos = Vec3(s0.position.x + r0.x * (side * (hw0 + dist)), s0.position.y - 0.1f, s0.position.z + r0.z * (side * (hw0 + dist)))
-                    if (isClearOfTrack(track, cPos, 14f)) {
-                        val yaw = atan2(s0.forward.x, s0.forward.z) + (if (i % 3 == 0) 0f else 1.57f)
-                        TrackPropsBuilder.buildDockContainerStack(mbProps, cPos, yaw, i, mbPropShadows)
+                    val yawBase = atan2(s0.forward.x, s0.forward.z)
+                    val distL = 14.5f + ((i * 5) % 9)
+                    val distR = 15.0f + ((i * 7) % 10)
+                    val cPosL = Vec3(s0.position.x - r0.x * (hw0 + distL), s0.position.y - 0.14f, s0.position.z - r0.z * (hw0 + distL))
+                    if (isClearOfTrack(track, cPosL, 12.5f)) {
+                        val yawL = yawBase + (if ((i / dockStep) % 2 == 0) 0f else 1.57f)
+                        TrackPropsBuilder.buildDockContainerStack(mbProps, cPosL, yawL, i + 3, mbPropShadows)
+                    }
+                    val cPosR = Vec3(s0.position.x + r0.x * (hw0 + distR), s0.position.y - 0.14f, s0.position.z + r0.z * (hw0 + distR))
+                    if (isClearOfTrack(track, cPosR, 12.5f)) {
+                        val yawR = yawBase + (if ((i / dockStep) % 2 == 0) 1.57f else 0f)
+                        TrackPropsBuilder.buildDockContainerStack(mbProps, cPosR, yawR, i, mbPropShadows)
                     }
                     if (i % (dockStep * 3) == 0) {
-                        val cranePos = Vec3(s0.position.x - r0.x * (side * (hw0 + 34f)), VALLEY_Y, s0.position.z - r0.z * (side * (hw0 + 34f)))
+                        val side = if ((i / (dockStep * 3)) % 2 == 0) -1f else 1f
+                        val cranePos = Vec3(s0.position.x + r0.x * (side * (hw0 + 34f)), s0.position.y - 0.16f, s0.position.z + r0.z * (side * (hw0 + 34f)))
                         if (isClearOfTrack(track, cranePos, 24f)) {
-                            TrackPropsBuilder.buildHarborGantryCrane(mbProps, mbEmissives, cranePos, atan2(s0.forward.x, s0.forward.z), i)
+                            TrackPropsBuilder.buildHarborGantryCrane(mbProps, mbEmissives, cranePos, yawBase, i)
                         }
                     }
+                }
+                // Iconic bold RED steel overpass gantry bridge spanning right across the banked bowl exit!
+                if (s0.sectorName == "PONTE VERMELHA" && sPrevSectorDiff(samples, i, n)) {
+                    val bYaw = atan2(s0.forward.x, s0.forward.z)
+                    val redSteel = Color4.fromHex(0xB91C1C)
+                    val redDark = Color4.fromHex(0x7F1D1D)
+                    val bridgeMat = VertexMaterial(metallic = 0.42f, roughness = 0.44f, emissive = 0f, clearCoat = 0.18f)
+                    val spanHalf = hw0 + 9.5f
+                    val clearH = 10.6f
+                    // Overhead bold red steel box girder spanning cleanly across the banked bowl
+                    val deckCenter = s0.position + Vec3(0f, clearH, 0f)
+                    mbProps.addChamferedPrism(deckCenter, spanHalf + 2.5f, 1.55f, 5.2f, 0.22f, redSteel, bridgeMat, rotY = bYaw)
+                    // Twin bold red tapered outer support piers grounded below VALLEY_Y
+                    val pierBaseY = VALLEY_Y - 2.0f
+                    val pierH = (clearH + s0.position.y - pierBaseY) * 0.5f
+                    val pierMidY = pierBaseY + pierH
+                    val lPier = s0.position - r0 * (hw0 + 6.8f)
+                    val rPier = s0.position + r0 * (hw0 + 6.8f)
+                    mbProps.addChamferedPrism(Vec3(lPier.x, pierMidY, lPier.z), 2.8f, pierH, 4.8f, 0.2f, redSteel, bridgeMat, rotY = bYaw)
+                    mbProps.addChamferedPrism(Vec3(rPier.x, pierMidY, rPier.z), 2.8f, pierH, 4.8f, 0.2f, redDark, bridgeMat, rotY = bYaw)
+                    // Slim hazard amber strip lining the bridge soffit rim
+                    mbEmissives.addChamferedPrism(deckCenter + Vec3(0f, -1.55f, 0f), spanHalf - 1f, 0.14f, 0.35f, 0.04f, Color4.fromHex(0xFACC15), VertexMaterial.EMISSIVE_STRONG, rotY = bYaw)
                 }
             } else if (i % treeStep == 0 && !s0.isBridge && !s0.isTunnel && s0.sectorName != gridSector) {
                 val pSamp = samples[(i - 2 + n) % n]
@@ -607,8 +689,8 @@ object TrackMeshGenerator {
         slopeFrac: Float
     ): Float {
         if (track.theme.biome == TrackBiome.INDUSTRIAL_DOCKS) {
-            // Flat open concrete harbor apron — never hide containers or gantry cranes behind a raised embankment!
-            return if (offsetFromEdge >= 42f) (VALLEY_Y + 0.05f) else (s.position.y - 0.16f)
+            // Completely flat concrete harbor quay out to the pier edge — zero embankments hiding containers or cranes!
+            return s.position.y - 0.16f
         }
         val d = s.distance
         val vx = s.position.x + s.right.x * (side * (s.halfWidth + offsetFromEdge))
@@ -936,6 +1018,11 @@ object TrackMeshGenerator {
         (c.b * factor).coerceIn(0f, 1f),
         c.a
     )
+
+    private fun sPrevSectorDiff(samples: List<TrackSample>, i: Int, n: Int): Boolean {
+        val prev = samples[(i - 1 + n) % n]
+        return prev.sectorName != samples[i].sectorName
+    }
 
     private fun lerpColor(a: Color4, b: Color4, t: Float): Color4 = Color4(
         a.r + (b.r - a.r) * t,

@@ -410,10 +410,10 @@ internal object TrackDefinitionsB {
     )
 
     /**
-     * 10. Long Beach — Docas (Industrial Harbor Docks, California)
-     * Inspired by the famous Long Beach waterfront street circuit & Blur's iconic Dock warehouse:
-     * Shoreline harbor straight, massive covered steel-truss warehouse bay with skylight roof,
-     * stacked container chicanes, gantry cranes, damp reflective concrete apron & sweeping hairpin!
+     * 10. Long Beach — Docas (LA Docks inspired by Blur's Cargo Run & Pacific Reach!)
+     * Waterfront harbor cargo straight, container yard bends, arched steel-truss skylight
+     * warehouse cut-through, and a dramatic steep banked concrete bowl ("BACIA DAS DOCAS")
+     * curving cleanly underneath an iconic bold red steel overpass bridge!
      */
     val LONG_BEACH_DOCKS = TrackDefinition(
         id = "long_beach_docks",
@@ -429,49 +429,49 @@ internal object TrackDefinitionsB {
             fillColorHex = 0x7E96AB,
             rimColorHex = 0xFFAE52,
             fogColorHex = 0x8F9BA6,
-            fogDensity = 0.00052f,
-            ambientStrength = 0.48f,
-            keyIntensity = 1.62f,
+            fogDensity = 0.00050f,
+            ambientStrength = 0.50f,
+            keyIntensity = 1.66f,
             grassNearHex = 0x3D4652, // Damp industrial harbor concrete
             grassFarHex = 0x1B3B54,  // Deep harbor bay water
             cliffHex = 0x475569,
-            kerbPrimaryHex = 0xF59E0B, // Hazard dock amber-yellow & slate kerbs
-            kerbSecondaryHex = 0x1E293B,
+            kerbPrimaryHex = 0xDC2626, // Red & white racing kerbs matching Blur bowl reference!
+            kerbSecondaryHex = 0xF8FAFC,
             barrierHex = 0x94A3B8,
             accentGlowHex = 0xFFB020,
-            secondaryGlowHex = 0x38BDF8,
+            secondaryGlowHex = 0xEF4444,
             asphaltTintHex = 0x1E242C,
             isNightOrDusk = true,
-            gripMultiplier = 0.99f
+            gripMultiplier = 1.00f
         ),
         horizontalScale = 1.88f,
         elevationScale = 1.15f,
-        widthScale = 1.18f,
+        widthScale = 1.20f,
         subdivisionsPerSpan = 28,
         hasTunnel = true,
-        boostPadSpacingMeters = 320f,
-        terrainBankStrength = 0.42f,
+        boostPadSpacingMeters = 300f,
+        terrainBankStrength = 0.35f,
         controlPoints = listOf(
-            // Shoreline Drive waterfront start/finish straight
-            cp(-140f, 3.0f, -155f, 13.0f, "CAIS SHORELINE"),
-            cp(-20f, 3.0f, -155f, 13.2f, "LARGADA / CHEGADA"),
-            cp(105f, 3.0f, -155f, 13.0f, "CAIS SHORELINE"),
-            // Sweeping fountain bend into container yard
-            cp(205f, 3.4f, -135f, 12.6f, "DOCA LESTE"),
-            cp(248f, 3.8f, -68f, 12.6f, "PÁTIO DE CONTÊINERES"),
-            cp(232f, 3.8f, 18f, 12.6f, "PÁTIO DE CONTÊINERES"),
-            // Iconic massive covered steel-truss Warehouse Bay (Blur Doca style!)
-            cp(182f, 3.6f, 88f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
-            cp(95f, 3.4f, 132f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true),
-            cp(-5f, 3.2f, 142f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true),
-            cp(-108f, 3.2f, 138f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true),
-            // Sunlit harbor exit into wide fast Seaside Wharf sweeper
-            cp(-205f, 3.0f, 114f, 13.0f, "SAÍDA DO CAIS"),
-            cp(-260f, 3.2f, 44f, 12.8f, "ESQUINA DOS GUINDASTES"),
-            // Flowing wide container chicane & rounded harbor hairpin (no pinched corners!)
-            cp(-256f, 3.2f, -34f, 12.6f, "CHICANE DAS DOCAS"),
-            cp(-232f, 3.0f, -92f, 12.8f, "CURVA DO PORTO"),
-            cp(-198f, 3.0f, -138f, 13.0f, "CURVA DO PORTO")
+            // Shoreline Cargo Straight (waterfront bay + cranes + containers on both sides)
+            cp(-142f, 3.0f, -158f, 13.0f, "CAIS SHORELINE", bank = 0f),
+            cp(-20f, 3.0f, -158f, 13.2f, "LARGADA / CHEGADA", bank = 0f),
+            cp(105f, 3.0f, -158f, 13.0f, "CAIS SHORELINE", bank = 0f),
+            // Fast East Dockyard sweep into stacked container yard
+            cp(208f, 3.4f, -138f, 12.8f, "DOCA LESTE", bank = -0.06f),
+            cp(254f, 3.8f, -68f, 12.8f, "PÁTIO DE CONTÊINERES", bank = -0.08f),
+            cp(238f, 3.8f, 18f, 12.8f, "PÁTIO DE CONTÊINERES", bank = -0.04f),
+            // Signature Blur LA Docks covered steel-truss Warehouse Bay cut-through
+            cp(186f, 3.6f, 92f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            cp(96f, 3.4f, 134f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            cp(-6f, 3.2f, 144f, 13.4f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            cp(-110f, 3.2f, 140f, 13.2f, "GALPÃO INDUSTRIAL", tunnel = true, bank = 0f),
+            // Sunlit exit sweeping smoothly UP into the steep parabolic Banked Bowl ("BACIA DAS DOCAS")!
+            cp(-192f, 3.4f, 118f, 13.6f, "ENTRADA DA BACIA", bank = -0.18f),
+            cp(-256f, 4.4f, 58f, 14.0f, "BACIA DAS DOCAS", bank = -0.46f),
+            cp(-266f, 4.6f, -20f, 14.2f, "BACIA DAS DOCAS", bank = -0.50f),
+            // Iconic bold RED steel overpass gantry bridge spans across the exit of the banked bowl!
+            cp(-236f, 3.6f, -96f, 13.6f, "PONTE VERMELHA", bank = -0.30f),
+            cp(-196f, 3.1f, -142f, 13.2f, "CURVA DO PORTO", bank = -0.06f)
         )
     )
 }

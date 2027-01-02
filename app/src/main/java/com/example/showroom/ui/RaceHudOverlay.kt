@@ -190,6 +190,14 @@ fun RaceHudOverlay(
     var bagSizePx by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
 
+    DisposableEffect(steeringMode) {
+        onDispose {
+            onAnalogSteerChanged(0f)
+            onSteerLeftChanged(false)
+            onSteerRightChanged(false)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()

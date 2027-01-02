@@ -789,15 +789,31 @@ class RaceAiController(
                 rival.plannedLane = rival.plannedLane.coerceIn(-usableHalfW + 1.2f, usableHalfW - 1.2f)
             }
 
-            // Airborne & flip decay from combat blasts
-            if (rival.airY > 0.001f || rival.airVelY > 0.05f) {
-                rival.airVelY -= 19.5f * dt
-                rival.airY += rival.airVelY * dt
-                rival.flipRollDeg *= exp(-dt * 1.1).toFloat()
-                rival.flipPitchDeg *= exp(-dt * 1.1).toFloat()
+            // Realistic airborne tumble & bounce from combat blasts (real angular velocity!)
+            val rivalTilted = abs(rival.flipRollDeg) > 10f || abs(rival.flipPitchDeg) > 10f ||
+                abs(rival.flipAngVelRollDeg) > 8f || abs(rival.flipAngVelPitchDeg) > 8f
+            if (rival.airY > 0.001f || rival.airVelY > 0.05f || rivalTilted) {
+                if (rival.airY > 0.001f || rival.airVelY > 0.05f) {
+                    rival.airVelY -= 19.8f * dt
+                    rival.airY += rival.airVelY * dt
+                }
+                rival.flipRollDeg += rival.flipAngVelRollDeg * dt
+                rival.flipPitchDeg += rival.flipAngVelPitchDeg * dt
+                rival.flipAngVelRollDeg *= exp(-dt * 0.85).toFloat()
+                rival.flipAngVelPitchDeg *= exp(-dt * 0.95).toFloat()
                 if (rival.airY <= 0f) {
                     rival.airY = 0f
-                    rival.airVelY = if (rival.airVelY < -3f) -rival.airVelY * 0.25f else 0f
+                    if (rival.airVelY < -2.6f) {
+                        rival.airVelY = -rival.airVelY * 0.34f
+                        rival.flipAngVelRollDeg *= 0.60f
+                        rival.flipAngVelPitchDeg *= 0.58f
+                    } else {
+                        rival.airVelY = 0f
+                        rival.flipRollDeg = wrapAngleDeg(rival.flipRollDeg) * exp(-dt * 7.2).toFloat()
+                        rival.flipPitchDeg = wrapAngleDeg(rival.flipPitchDeg) * exp(-dt * 7.2).toFloat()
+                        rival.flipAngVelRollDeg *= exp(-dt * 10.0).toFloat()
+                        rival.flipAngVelPitchDeg *= exp(-dt * 10.0).toFloat()
+                    }
                 }
             } else {
                 rival.flipRollDeg *= exp(-dt * 8.0).toFloat()
@@ -941,6 +957,8 @@ class RaceAiController(
         rival.airVelY = 0f
         rival.flipPitchDeg = 0f
         rival.flipRollDeg = 0f
+        rival.flipAngVelPitchDeg = 0f
+        rival.flipAngVelRollDeg = 0f
         rival.spinAngleDeg = 0f
         rival.wobbleTimer = 0f
         rival.oilSlipTimer = 0f
