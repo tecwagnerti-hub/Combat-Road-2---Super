@@ -303,6 +303,7 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
             uniform vec2 uBrakeFwd2;
             uniform vec2 uBrakeFwd3;
             uniform float uNitroActive;    // 1.0 when player Nitro is active
+            uniform float uSpeedNorm;      // normalized vehicle speed (0..1.35) for road streaking
             uniform float uHeadlightStrength; // 1.0 on night/dusk tracks or inside tunnels
             uniform HP vec3 uSunDir;       // normalized world direction to sun/moon
             uniform vec4 uWeatherParams;   // x=rainIntensity, y=isNight, z=cloudCoverage, w=wetness
@@ -562,27 +563,41 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
                 if (uRoadPass > 0.5) {
                     HP vec2 uv = vTrackUV;
                     float roadWet = clamp(clearCoat * 1.18, 0.0, 1.0);
-                    float distFadeDetail = 1.0 - smoothstep(32.0, 125.0, distToCam);
-                    float distFadeMicro = 1.0 - smoothstep(14.0, 52.0, distToCam);
+                    float distFadeDetail = 1.0 - smoothstep(42.0, 165.0, distToCam);
+                    float distFadeMicro = 1.0 - smoothstep(18.0, 68.0, distToCam);
 
-                    float macroPatch = valueNoise2D(vec2(uv.x * 0.065, uv.y * 0.024) + vec2(2.4, -1.7));
+                    float speedStretch = clamp(uSpeedNorm * 0.85, 0.0, 1.15);
+                    float grainFreqY = mix(0.88, 0.28, clamp(speedStretch * 0.65, 0.0, 0.72));
+                    float macroPatch = valueNoise2D(vec2(uv.x * 0.085, uv.y * 0.042) + vec2(2.4, -1.7));
                     float medGrain = distFadeDetail > 0.02
-                        ? valueNoise2D(vec2(uv.x * 0.95, uv.y * 0.48) + vec2(9.1, 4.3))
+                        ? valueNoise2D(vec2(uv.x * 1.15, uv.y * grainFreqY) + vec2(9.1, 4.3))
+                        : 0.5;
+                    float streakGrain = (speedStretch > 0.12 && distFadeDetail > 0.02)
+                        ? valueNoise2D(vec2(uv.x * 2.6, uv.y * 0.095) + vec2(-3.7, 7.2))
                         : 0.5;
                     float patchNoise = distFadeDetail > 0.04
-                        ? valueNoise2D(vec2(uv.x * 0.16, uv.y * 0.055) + vec2(-6.3, 12.1))
+                        ? valueNoise2D(vec2(uv.x * 0.18, uv.y * 0.075) + vec2(-6.3, 12.1))
                         : 0.5;
-                    float repairPatch = smoothstep(0.68, 0.72, patchNoise) * distFadeDetail;
-                    float aggregateTone = (macroPatch - 0.5) * 0.036 + (medGrain - 0.5) * 0.028 * distFadeDetail - repairPatch * 0.026;
+                    float repairPatch = smoothstep(0.64, 0.70, patchNoise) * distFadeDetail;
+                    float aggregateTone =
+                        (macroPatch - 0.5) * 0.052 +
+                        (medGrain - 0.5) * 0.056 * distFadeDetail +
+                        (streakGrain - 0.5) * 0.070 * speedStretch * distFadeDetail -
+                        repairPatch * 0.036;
 
-                    float txL = (uv.x + 2.95) * 0.42;
-                    float txR = (uv.x - 2.95) * 0.42;
+                    float txL = (uv.x + 2.75) * 0.44;
+                    float txR = (uv.x - 2.75) * 0.44;
                     float tireGroove = clamp(exp(-txL * txL) + exp(-txR * txR), 0.0, 1.0);
-                    float edgeShade = smoothstep(5.4, 11.4, abs(uv.x));
-                    float grooveTone = -tireGroove * 0.042 + edgeShade * 0.024;
+                    float edgeShade = smoothstep(5.0, 10.6, abs(uv.x));
+                    float grooveTone = -tireGroove * 0.048 + edgeShade * 0.028;
 
-                    float slabPhase = fract(uv.y * 0.055);
-                    float slabJoint = (1.0 - smoothstep(0.0, 0.040, min(slabPhase, 1.0 - slabPhase))) * -0.018;
+                    // Crisp frequent transverse asphalt/concrete expansion joints every ~4.5m for strong speed rhythm!
+                    float slabPhase = fract(uv.y * 0.22);
+                    float slabJoint = (1.0 - smoothstep(0.0, 0.075, min(slabPhase, 1.0 - slabPhase))) * -0.046;
+                    // Subtle rapid shoulder rumble ticks near outer road margins for peripheral optic flow
+                    float edgeTickMask = smoothstep(7.4, 9.6, abs(uv.x));
+                    float tickPhase = fract(uv.y * 0.52);
+                    float edgeTick = edgeTickMask * smoothstep(0.45, 0.65, tickPhase) * 0.036 * distFadeDetail;
 
                     float puddleMask = 0.0;
                     if (roadWet > 0.02 && distToCam < 140.0) {
@@ -594,16 +609,16 @@ class ShaderProgram(val variant: Variant = Variant.SCENE) {
                     if (distFadeMicro > 0.05 && puddleMask < 0.75) {
                         float nxG = valueNoise2D(vec2(uv.x * 1.95 + 0.14, uv.y * 1.05) + vec2(9.1, 4.3));
                         float nzG = valueNoise2D(vec2(uv.x * 1.95, uv.y * 1.05 + 0.14) + vec2(9.1, 4.3));
-                        float bumpStrength = 0.095 * distFadeMicro * (1.0 - puddleMask * 0.85);
+                        float bumpStrength = 0.11 * distFadeMicro * (1.0 - puddleMask * 0.85);
                         N = normalize(N + vec3((nxG - medGrain) * bumpStrength, 0.0, (nzG - medGrain) * bumpStrength));
                     }
 
                     vec3 asphaltBase = max(baseColor * vec3(1.04, 1.06, 1.12), vec3(0.088, 0.096, 0.116));
                     asphaltBase *= (1.0 - roadWet * 0.24 - puddleMask * 0.16);
                     vec3 asphaltCol = clamp(
-                        asphaltBase + vec3(aggregateTone + grooveTone + slabJoint * distFadeDetail),
-                        vec3(0.032, 0.036, 0.048),
-                        vec3(0.32, 0.34, 0.38)
+                        asphaltBase + vec3(aggregateTone + grooveTone + slabJoint * distFadeDetail + edgeTick),
+                        vec3(0.028, 0.032, 0.044),
+                        vec3(0.36, 0.38, 0.42)
                     );
 
                     float dryRough = clamp(

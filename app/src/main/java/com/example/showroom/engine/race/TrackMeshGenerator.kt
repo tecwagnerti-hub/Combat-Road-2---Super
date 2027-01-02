@@ -46,7 +46,7 @@ object TrackMeshGenerator {
     const val NUM_CHUNKS = 20
 
     private const val VALLEY_Y = -2.0f
-    private const val FLOODLIGHT_OFFSET = 10.6f
+    private const val FLOODLIGHT_OFFSET = 6.1f
 
     fun computeChunkBounds(
         track: InterlagosTrack,
@@ -105,8 +105,8 @@ object TrackMeshGenerator {
 
         val density = detailDensity.coerceIn(0.35f, 1.45f)
         val treeStep = (11f / density).toInt().coerceIn(6, 26)
-        val floodlightStep = (26f / density).toInt().coerceIn(16, 48)
-        val bollardStep = if (density >= 0.70f) 8 else 14
+        val floodlightStep = (10f / density).toInt().coerceIn(7, 20)
+        val bollardStep = if (density >= 0.70f) 3 else 6
         val buildingStep = (11f / density).toInt().coerceIn(6, 22)
 
         val mbAsphalt = MeshBuilder()
@@ -292,16 +292,19 @@ object TrackMeshGenerator {
                     }
                 }
 
-                // Dashed centerline markers
-                if (!isBankedBowl && i % 4 < 2 && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
+                // Crisp highway-rhythm short centerline dashes (2.8m dash per segment for real optic flow!)
+                if (!isBankedBowl && i != startFinishIdx && i != (startFinishIdx + 1) % n) {
                     val dashHW = if (s0.isLoop) 0.24f else 0.16f
                     val dOff0 = u0 * 0.017f
-                    val dOff1 = u1 * 0.017f
+                    val dEndPos = s0.position + (s1.position - s0.position) * 0.38f
+                    val dEndRight = (r0 + r1).normalized()
+                    val dEndUp = (u0 + u1).normalized()
+                    val dOff1 = dEndUp * 0.017f
                     val dashCol = if (s0.isLoop) glowSecondary else centerDash
                     mbDetails.addQuad(
                         s0.position - r0 * dashHW + dOff0,
-                        s1.position - r1 * dashHW + dOff1,
-                        s1.position + r1 * dashHW + dOff1,
+                        dEndPos - dEndRight * dashHW + dOff1,
+                        dEndPos + dEndRight * dashHW + dOff1,
                         s0.position + r0 * dashHW + dOff0,
                         dashCol, kerbMat
                     )

@@ -446,7 +446,7 @@ internal object TrackDefinitionsB {
         ),
         horizontalScale = 2.38f,
         elevationScale = 1.15f,
-        widthScale = 1.22f,
+        widthScale = 0.94f,
         subdivisionsPerSpan = 24,
         hasTunnel = true,
         boostPadSpacingMeters = 0f,

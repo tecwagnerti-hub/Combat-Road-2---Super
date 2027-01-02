@@ -180,8 +180,8 @@ class RaceRenderer(
     private val bagClipPos = FloatArray(4)
     private val bagCarMat = FloatArray(16)
     private val bagMvpMat = FloatArray(16)
-    private val bagLocalLeft = floatArrayOf(0.88f, 0.68f, -1.96f, 1.0f)
-    private val bagLocalRight = floatArrayOf(-0.88f, 0.68f, -1.96f, 1.0f)
+    private val bagLocalLeft = floatArrayOf(0.86f, 0.34f, -2.26f, 1.0f)
+    private val bagLocalRight = floatArrayOf(-0.86f, 0.34f, -2.26f, 1.0f)
     private val bagClipLeft = FloatArray(4)
     private val bagClipRight = FloatArray(4)
     private val mirrorProjMatrix = FloatArray(16)
@@ -201,6 +201,8 @@ class RaceRenderer(
     private var sparkShardBuffer: GlMeshBuffer? = null
     private var tireSmokeQuadBuffer: GlMeshBuffer? = null
     private var rainStreaksBuffer: GlMeshBuffer? = null
+    private var speedStreaksBuffer: GlMeshBuffer? = null
+    private var speedStreakDist: Float = 0f
     private var scratchDecalBuffer: GlMeshBuffer? = null
     private var mirrorMaskBuffer: GlMeshBuffer? = null
     private var playerCarBundle: GlCarBundle? = null
@@ -385,10 +387,10 @@ class RaceRenderer(
 
     private var camPos = Vec3(0f, 18f, 40f)
     private var camLook = Vec3(0f, 15f, 65f)
-    private var camFov = 54f
+    private var camFov = 42f
     private var camYawSmoothed = 0f
-    private var camDistSmoothed = 6.95f
-    private var camHeightSmoothed = 2.68f
+    private var camDistSmoothed = 5.10f
+    private var camHeightSmoothed = 1.56f
     private var camSlopeSmoothed = 0f
     private var camDtSmoothed = 1f / 60f
     private var hasInitializedCam = false
@@ -516,6 +518,8 @@ class RaceRenderer(
         sparkShardBuffer = null
         tireSmokeQuadBuffer = null
         rainStreaksBuffer = null
+        speedStreaksBuffer = null
+        speedStreakDist = 0f
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
         playerCarBundle = null
@@ -569,6 +573,7 @@ class RaceRenderer(
             }
             physics.step(rawDt, stepInput)
             elapsedTime += physics.lastScaledDt
+            speedStreakDist += (physics.speedMs + if (physics.nitroActive) 34f else 0f) * physics.lastScaledDt
             if (physics.crashBounceEventSeq != lastCrashBounceSeq) {
                 lastCrashBounceSeq = physics.crashBounceEventSeq
                 spawnSparkBurst(physics.scrapeWorldPos, 18)
@@ -605,6 +610,7 @@ class RaceRenderer(
         sparkShardBuffer?.release()
         tireSmokeQuadBuffer?.release()
         rainStreaksBuffer?.release()
+        speedStreaksBuffer?.release()
         scratchDecalBuffer?.release()
         mirrorMaskBuffer?.release()
         horizonBuffer = null
@@ -614,6 +620,7 @@ class RaceRenderer(
         sparkShardBuffer = null
         tireSmokeQuadBuffer = null
         rainStreaksBuffer = null
+        speedStreaksBuffer = null
         scratchDecalBuffer = null
         mirrorMaskBuffer = null
         if (skidVboId != 0) {
@@ -718,6 +725,7 @@ class RaceRenderer(
             rainStreaksBuffer = if (theme.weather.rainIntensity > 0.05f) {
                 GlMeshBuffer(buildRainStreaksMesh(theme.weather.rainIntensity))
             } else null
+            speedStreaksBuffer = GlMeshBuffer(buildSpeedStreaksMesh())
             scratchDecalBuffer = GlMeshBuffer(buildScratchDecalMesh())
             mirrorMaskBuffer = GlMeshBuffer(buildMirrorTrapezoidMaskMesh())
             initSkidVbo()
@@ -947,12 +955,17 @@ class RaceRenderer(
             drawRainStreaks()
         }
 
-        // 6b. Project BOTH 3D rear-bumper corners so the floating bag matches car angle & FOV zoom 1:1!
+        // 6a2. True 3D world-space rushing speed streaks flanking the car at 1:1+ car speed
+        if (!physics.isCrashing && !physics.isFinished && (physics.speedMs > 30f || physics.nitroActive)) {
+            drawSpeedStreaks()
+        }
+
+        // 6b. Project BOTH 3D rear-bumper corners so the floating bag sits dead-level with the bumper & matches car angle/FOV zoom 1:1!
         if (physics.isCombatMode) {
             if (cameraMode == RaceCameraMode.HOOD) {
                 bagScreenX += (0.50f - bagScreenX) * 0.35f
-                bagScreenY += (0.76f - bagScreenY) * 0.35f
-                val hoodZoom = (66f / camFov.coerceAtLeast(50f)).coerceIn(0.55f, 1.15f)
+                bagScreenY += (0.82f - bagScreenY) * 0.35f
+                val hoodZoom = (54f / camFov.coerceAtLeast(42f)).coerceIn(0.65f, 1.15f)
                 bagScale += (hoodZoom - bagScale) * 0.35f
                 bagRollDeg += (physics.renderRollDeg.coerceIn(-48f, 48f) - bagRollDeg) * 0.45f
                 bagScreenVisible = true
@@ -973,7 +986,7 @@ class RaceRenderer(
                     val sxR = (bagClipRight[0] / bagClipRight[3] + 1f) * 0.5f
                     val syR = (1f - bagClipRight[1] / bagClipRight[3]) * 0.5f
                     val targetX = ((sxL + sxR) * 0.5f).coerceIn(0.28f, 0.72f)
-                    val targetY = ((syL + syR) * 0.5f).coerceIn(0.48f, 0.82f)
+                    val targetY = ((syL + syR) * 0.5f).coerceIn(0.50f, 0.88f)
                     val wPx = surfaceWidth.coerceAtLeast(1).toFloat()
                     val hPx = surfaceHeight.coerceAtLeast(1).toFloat()
                     val dxPx = (sxR - sxL) * wPx
@@ -982,15 +995,15 @@ class RaceRenderer(
                     val targetRoll = rawRoll.coerceIn(-48f, 48f)
                     val bumperSpan = kotlin.math.sqrt(dxPx * dxPx + dyPx * dyPx) / hPx
                     val refSpan = when (cameraMode) {
-                        RaceCameraMode.HELI -> 0.145f
-                        RaceCameraMode.CHASE_DYNAMIC -> 0.30f
-                        else -> 0.36f
+                        RaceCameraMode.HELI -> 0.17f
+                        RaceCameraMode.CHASE_DYNAMIC -> 0.42f
+                        else -> 0.48f
                     }
-                    val targetScale = (bumperSpan / refSpan).coerceIn(0.36f, 1.45f)
-                    bagScreenX += (targetX - bagScreenX) * 0.62f
-                    bagScreenY += (targetY - bagScreenY) * 0.62f
-                    bagScale += (targetScale - bagScale) * 0.48f
-                    bagRollDeg += (targetRoll - bagRollDeg) * 0.58f
+                    val targetScale = (bumperSpan / refSpan).coerceIn(0.45f, 1.35f)
+                    bagScreenX += (targetX - bagScreenX) * 0.65f
+                    bagScreenY += (targetY - bagScreenY) * 0.65f
+                    bagScale += (targetScale - bagScale) * 0.52f
+                    bagRollDeg += (targetRoll - bagRollDeg) * 0.60f
                     bagScreenVisible = true
                 } else {
                     bagScreenVisible = false
@@ -1365,32 +1378,32 @@ class RaceRenderer(
         val desiredFov: Float
         when (cameraMode) {
             RaceCameraMode.CHASE_DYNAMIC -> {
-                targetDist = 7.45f + speedWarp * 0.65f + nitroSurge * 2.15f
-                targetHeight = 2.68f - speedWarp * 0.32f - nitroSurge * 0.44f
-                targetLookDist = 15.6f + nitroSurge * 14.0f
-                targetLookY = 0.88f - nitroSurge * 0.08f
-                desiredFov = 54f + speedWarp * 24.0f + nitroSurge * 34.0f
+                targetDist = 5.95f + speedWarp * 0.22f - nitroSurge * 0.16f
+                targetHeight = 1.84f - speedWarp * 0.20f - nitroSurge * 0.20f
+                targetLookDist = 17.5f + nitroSurge * 3.5f
+                targetLookY = 0.78f - nitroSurge * 0.06f
+                desiredFov = 44f + speedWarp * 5.5f + nitroSurge * 5.5f
             }
             RaceCameraMode.CHASE_CLOSE -> {
-                targetDist = 6.25f + speedWarp * 0.55f + nitroSurge * 1.95f
-                targetHeight = 2.26f - speedWarp * 0.28f - nitroSurge * 0.40f
-                targetLookDist = 15.8f + nitroSurge * 13.5f
-                targetLookY = 0.84f - nitroSurge * 0.08f
-                desiredFov = 55f + speedWarp * 23.0f + nitroSurge * 34.0f
+                targetDist = 5.10f + speedWarp * 0.18f - nitroSurge * 0.18f
+                targetHeight = 1.56f - speedWarp * 0.18f - nitroSurge * 0.18f
+                targetLookDist = 17.0f + nitroSurge * 3.5f
+                targetLookY = 0.72f - nitroSurge * 0.06f
+                desiredFov = 42f + speedWarp * 5.5f + nitroSurge * 5.5f
             }
             RaceCameraMode.HOOD -> {
                 targetDist = -0.62f
-                targetHeight = 1.18f - nitroSurge * 0.08f
-                targetLookDist = 25.0f + nitroSurge * 14.0f
-                targetLookY = 1.02f
-                desiredFov = 66f + speedWarp * 18.0f + nitroSurge * 26.0f
+                targetHeight = 1.06f - nitroSurge * 0.06f
+                targetLookDist = 24.0f + nitroSurge * 4.5f
+                targetLookY = 0.94f
+                desiredFov = 54f + speedWarp * 5.5f + nitroSurge * 5.5f
             }
             RaceCameraMode.HELI -> {
-                targetDist = 12.6f
-                targetHeight = 11.2f
+                targetDist = 11.4f
+                targetHeight = 10.2f
                 targetLookDist = 6.5f
                 targetLookY = 0.6f
-                desiredFov = 50f + speedWarp * 10f + nitroSurge * 20.0f
+                desiredFov = 42f + speedWarp * 3.5f + nitroSurge * 3.5f
             }
         }
 
@@ -1414,8 +1427,8 @@ class RaceRenderer(
             camDistSmoothed += (targetDist - camDistSmoothed) * relDamp
             camHeightSmoothed += (targetHeight - camHeightSmoothed) * relDamp
             camSlopeSmoothed += (targetSlope - camSlopeSmoothed) * relDamp
-            val fovRate = if (physics.nitroActive) 13.5 else 7.2
-            camFov += (desiredFov.coerceIn(50f, 118f) - camFov) * (1f - kotlin.math.exp(-dt * fovRate)).toFloat()
+            val fovRate = if (physics.nitroActive) 11.0 else 7.2
+            camFov += (desiredFov.coerceIn(40f, 68f) - camFov) * (1f - kotlin.math.exp(-dt * fovRate)).toFloat()
         }
 
         val yawRad = camYawSmoothed * (PI.toFloat() / 180f)
@@ -1468,7 +1481,7 @@ class RaceRenderer(
                 camPos = Vec3.lerp(groundCamPos, camPos, loopCamBlend) + groundShakePos * 0.35f
                 camLook = Vec3.lerp(groundCamLook, camLook, loopCamBlend) + groundShakeLook * 0.35f
                 camUp = Vec3.lerp(groundBaseUp, camUp, loopCamBlend).normalized()
-                camFov += (desiredFov.coerceIn(50f, 118f) + colShakeAmt * 3.2f - camFov) * (1f - kotlin.math.exp(-dt * 6.5)).toFloat()
+                camFov += (desiredFov.coerceIn(40f, 68f) + colShakeAmt * 2.8f - camFov) * (1f - kotlin.math.exp(-dt * 6.5)).toFloat()
             }
             return
         }
@@ -1478,7 +1491,7 @@ class RaceRenderer(
         camLook = groundCamLook
         camUp = groundBaseUp
         if (colShakeAmt > 0.01f) {
-            camFov = (camFov + colShakeAmt * 2.2f).coerceIn(50f, 122f)
+            camFov = (camFov + colShakeAmt * 2.0f).coerceIn(40f, 72f)
         }
     }
 
@@ -2176,6 +2189,77 @@ class RaceRenderer(
             val zOff = if (layer == 1) 5.5f else 0f
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, camPos.x + xOff, camPos.y + yOff, camPos.z + zOff)
+            uploadMatrices(modelMatrix, uploadNormals = false)
+            buf.draw(shader)
+        }
+
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(true)
+    }
+
+    /**
+     * Low-altitude & flank 3D aerodynamic slipstream/asphalt-rush streaks anchored in world space
+     * so objects physically tear past the camera at 1:1+ car speed without fish-eye FOV distortion!
+     */
+    private fun buildSpeedStreaksMesh(): MeshData = MeshBuilder().apply {
+        val count = 132
+        val spanZ = 42f
+        val mat = VertexMaterial(0f, 0.1f, emissive = 1.65f, clearCoat = 0f)
+        val tailCol = Color4(0.86f, 0.96f, 1.0f, 0.0f)
+        val coreCol = Color4(0.95f, 0.99f, 1.0f, 0.44f)
+        val warmCol = Color4(1.0f, 0.92f, 0.78f, 0.36f)
+        var seed = 427193u
+        fun rnd(): Float {
+            seed = seed * 1664525u + 1013904223u
+            return ((seed shr 8) and 0xFFFFu).toFloat() / 65535f
+        }
+        val nUp = Vec3(0f, 1f, 0f)
+        for (i in 0 until count) {
+            val side = if (i % 2 == 0) 1f else -1f
+            // Keep the center 2.2m clear around the car so streaks whip cleanly past fenders & screen edges!
+            val rx = side * (2.3f + rnd() * 9.8f)
+            val ry = 0.14f + rnd() * 3.8f
+            val rz = rnd() * spanZ
+            val len = 3.2f + rnd() * 5.8f
+            val w = 0.018f + rnd() * 0.022f
+            val cMid = if (i % 4 == 0) warmCol else coreCol
+            // Horizontal flat ribbon + slight vertical tilt so visible from both low chase & angled cameras
+            val f0 = Vec3(rx - w, ry, rz)
+            val f1 = Vec3(rx + w, ry, rz)
+            val b0 = Vec3(rx - w, ry + 0.02f, rz - len)
+            val b1 = Vec3(rx + w, ry + 0.02f, rz - len)
+            addVertex(f0, nUp, cMid, mat)
+            addVertex(f1, nUp, cMid, mat)
+            addVertex(b1, nUp, tailCol, mat)
+            addVertex(f0, nUp, cMid, mat)
+            addVertex(b1, nUp, tailCol, mat)
+            addVertex(b0, nUp, tailCol, mat)
+        }
+    }.build()
+
+    private fun drawSpeedStreaks() {
+        val buf = speedStreaksBuffer ?: return
+        val speedMs = physics.speedMs
+        val intensity = (((speedMs - 30f) / 68f).coerceIn(0f, 1.0f) + if (physics.nitroActive) 0.48f else 0f).coerceIn(0f, 1.35f)
+        if (intensity <= 0.04f) return
+        val spanZ = 42f
+        val phaseZ = ((speedStreakDist % spanZ) + spanZ) % spanZ
+        val yawDeg = physics.renderYawDeg
+        val pPos = physics.renderPosition
+
+        GLES20.glDepthMask(false)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glUniform1f(shader.uFogDensity, 0.022f)
+        val stretchZ = (0.72f + intensity * 0.85f).coerceIn(0.72f, 2.0f)
+
+        // Two seamlessly wrapped longitudinal corridors traveling right past the car (2 zero-GC draw calls)
+        for (layer in 0..1) {
+            val zOff = -phaseZ + layer * spanZ - spanZ * 0.35f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, pPos.x, pPos.y, pPos.z)
+            Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.translateM(modelMatrix, 0, 0f, 0f, zOff)
+            Matrix.scaleM(modelMatrix, 0, 1.0f, 1.0f, stretchZ)
             uploadMatrices(modelMatrix, uploadNormals = false)
             buf.draw(shader)
         }
