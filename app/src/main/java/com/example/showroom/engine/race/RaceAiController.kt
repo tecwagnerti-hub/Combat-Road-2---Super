@@ -324,7 +324,7 @@ class RaceAiController(
 
             val isSteepBank = abs(ms.bankingRad) > 0.16f && !ms.isLoop
             if (isSteepBank) {
-                if (InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)) {
+                if (ms.isHalfBowl) {
                     // Half-banked bowl: bots pick cleanly between the flat right lane and mid-lower curved left bowl!
                     val grooveTarget = ((p?.lineOffsetBias ?: 0f) * usableHalfW * 0.55f) + usableHalfW * 0.08f
                     desiredLane = desiredLane * 0.35f + grooveTarget * 0.65f
@@ -802,7 +802,7 @@ class RaceAiController(
             val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
             val flatRightX = -ms.fwdZ / fLenWall
             val flatRightZ = ms.fwdX / fLenWall
-            val isMsHalfBowl = InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)
+            val isMsHalfBowl = ms.isHalfBowl
             val wallCosInv = if (isSteepBank && !isMsHalfBowl) (1f / cos(ms.bankingRad).coerceAtLeast(0.75f)) else 1f
             val centerLat = ((nextX - ms.posX) * flatRightX + (nextZ - ms.posZ) * flatRightZ) * wallCosInv
             var maxPen = 0f
@@ -880,7 +880,10 @@ class RaceAiController(
                 rival.flipPitchDeg *= exp(-dt * 8.0).toFloat()
             }
 
-            rival.position = Vec3(nextX, proj.groundY + 0.03f + rival.airY, nextZ)
+            val rivalFlipLift = if (abs(rival.flipPitchDeg) > 6f || abs(rival.flipRollDeg) > 6f) {
+                RacePhysicsEngine.rolloverGroundLift(rival.flipPitchDeg, rival.flipRollDeg)
+            } else 0f
+            rival.position = Vec3(nextX, proj.groundY + 0.03f + rival.airY + rivalFlipLift, nextZ)
             rival.yawDeg = rival.headingYawDeg + rival.spinAngleDeg
             rival.roadPitchDeg = -asin(ms.fwdY.coerceIn(-0.45f, 0.45f)) * RAD_TO_DEG
             val localBankRad = if (isMsHalfBowl) {

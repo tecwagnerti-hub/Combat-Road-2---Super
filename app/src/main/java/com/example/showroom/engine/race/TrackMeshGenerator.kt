@@ -189,8 +189,8 @@ object TrackMeshGenerator {
             val d0 = s0.distance
             val d1 = if (s1.distance < s0.distance) track.totalLength else s1.distance
 
-            val isHalfBowl0 = InterlagosTrack.isHalfBankedBowl(s0.bankingRad, s0.isLoop)
-            val isHalfBowl1 = InterlagosTrack.isHalfBankedBowl(s1.bankingRad, s1.isLoop)
+            val isHalfBowl0 = s0.isHalfBowl
+            val isHalfBowl1 = s1.isHalfBowl
             val isHalfBowl = isHalfBowl0 || isHalfBowl1
             val isBankedBowl = !isHalfBowl && (abs(s0.bankingRad) > 0.16f || abs(s1.bankingRad) > 0.16f)
 
@@ -199,16 +199,8 @@ object TrackMeshGenerator {
             val edgeLineCol = if (biome == TrackBiome.SILVERSTONE_METRO) accentCol else asphaltLine
 
             if (isHalfBowl) {
-                // Asymmetric Blur LA Docks half-banked bowl:
-                // LEFT half (-hw..0): smooth uniform dark concrete curving UP (~37 deg) with clean longitudinal lane lines (no floor squares!)
-                // RIGHT half (0..+hw): FLAT lighter-grey level asphalt lane (y = s.position.y)!
-                val bowlDark = Color4.fromHex(0x282E37)
-                val flatLightCol = Color4.fromHex(0x757E88)
-                val bowlMat = VertexMaterial(0f, 0.90f, emissive = 0f, clearCoat = 0.06f)
-                val flatMat = VertexMaterial(0f, 0.86f, emissive = 0f, clearCoat = 0.08f)
-                val gridLineCol = Color4.fromHex(0xEEF2F6)
-                val gridMat = VertexMaterial(0f, 0.72f, emissive = 0.04f, clearCoat = 0f)
-
+                // Asymmetric half-banked bowl with uniform asphalt matching the rest of the road
+                // (full wet Fresnel reflections, puddles, headlights, brake light spills, and shadows — zero stripes!)
                 fun bowlPt(s: TrackSample, isH: Boolean, lat: Float, lift: Float = 0f): Vec3 {
                     val rise = if (isH) InterlagosTrack.halfBowlRise(lat, s.halfWidth, s.bankingRad) else 0f
                     return Vec3(
@@ -230,42 +222,34 @@ object TrackMeshGenerator {
                     val b0 = bowlPt(s0, isHalfBowl0, lat0B)
                     val a1 = bowlPt(s1, isHalfBowl1, lat1A)
                     val b1 = bowlPt(s1, isHalfBowl1, lat1B)
-                    mbAsphalt.addQuadUv(a0, a1, b1, b0, lat0A, d0, lat1A, d1, lat1B, d1, lat0B, d0, bowlDark, bowlMat)
+                    val segCol = if (k >= subL - 2) grooveCol else baseCol
+                    mbAsphalt.addQuadUv(a0, a1, b1, b0, lat0A, d0, lat1A, d1, lat1B, d1, lat0B, d0, segCol, roadMat)
                 }
 
-                // Clean continuous white longitudinal lane guide lines along the curved left wall
-                val longFracs = floatArrayOf(0.96f, 0.66f, 0.34f)
-                val gHalfW = 0.13f
-                for (uf in longFracs) {
-                    val l0a = bowlPt(s0, isHalfBowl0, -hw0 * uf - gHalfW, 0.032f)
-                    val l0b = bowlPt(s0, isHalfBowl0, -hw0 * uf + gHalfW, 0.032f)
-                    val l1a = bowlPt(s1, isHalfBowl1, -hw1 * uf - gHalfW, 0.032f)
-                    val l1b = bowlPt(s1, isHalfBowl1, -hw1 * uf + gHalfW, 0.032f)
-                    mbDetails.addDoubleSidedQuad(l0a, l1a, l1b, l0b, gridLineCol, gridMat)
-                }
-
-                // RIGHT HALF (0..+hw): flat lighter-grey level asphalt lane (0 degrees!)
+                // RIGHT HALF (0..+hw): flat level asphalt lane using identical reflective roadMat
                 val c0 = bowlPt(s0, isHalfBowl0, 0f)
                 val c1 = bowlPt(s1, isHalfBowl1, 0f)
                 val rr0 = bowlPt(s0, isHalfBowl0, hw0)
                 val rr1 = bowlPt(s1, isHalfBowl1, hw1)
-                mbAsphalt.addQuadUv(c0, c1, rr1, rr0, 0f, d0, 0f, d1, hw1, d1, hw0, d0, flatLightCol, flatMat)
+                val rMid0 = bowlPt(s0, isHalfBowl0, inner0)
+                val rMid1 = bowlPt(s1, isHalfBowl1, inner1)
+                mbAsphalt.addQuadUv(c0, c1, rMid1, rMid0, 0f, d0, 0f, d1, inner1, d1, inner0, d0, grooveCol, roadMat)
+                mbAsphalt.addQuadUv(rMid0, rMid1, rr1, rr0, inner0, d0, inner1, d1, hw1, d1, hw0, d0, baseCol, roadMat)
 
-                // Crisp center seam line separating dark curved bowl & flat light lane
-                mbDetails.addDoubleSidedQuad(
-                    bowlPt(s0, isHalfBowl0, -0.18f, 0.024f),
-                    bowlPt(s1, isHalfBowl1, -0.18f, 0.024f),
-                    bowlPt(s1, isHalfBowl1, 0.18f, 0.024f),
-                    bowlPt(s0, isHalfBowl0, 0.18f, 0.024f),
-                    gridLineCol, kerbMat
+                // Clean outer edge lines only (matching normal road sections; zero longitudinal stripes on slope!)
+                mbDetails.addQuad(
+                    bowlPt(s0, isHalfBowl0, -hw0, 0.020f),
+                    bowlPt(s1, isHalfBowl1, -hw1, 0.020f),
+                    bowlPt(s1, isHalfBowl1, -hw1 + lineW, 0.020f),
+                    bowlPt(s0, isHalfBowl0, -hw0 + lineW, 0.020f),
+                    edgeLineCol, kerbMat
                 )
-                // Right white edge line along the flat lane
                 mbDetails.addQuad(
                     bowlPt(s0, isHalfBowl0, hw0 - lineW, 0.020f),
                     bowlPt(s1, isHalfBowl1, hw1 - lineW, 0.020f),
                     bowlPt(s1, isHalfBowl1, hw1, 0.020f),
                     bowlPt(s0, isHalfBowl0, hw0, 0.020f),
-                    asphaltLine, kerbMat
+                    edgeLineCol, kerbMat
                 )
             } else {
                 // Standard road quad (symmetric flat or loop/bridge)

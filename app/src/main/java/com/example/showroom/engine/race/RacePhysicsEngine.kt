@@ -185,6 +185,8 @@ data class RaceHudSnapshot(
     val bagAnchorX: Float = 0.5f,
     val bagAnchorY: Float = 0.72f,
     val bagAnchorVisible: Boolean = false,
+    val bagScale: Float = 1f,
+    val bagRollDeg: Float = 0f,
     val raceCompletionPct: Int = 0,
     val leaderboard: List<LeaderboardEntry> = emptyList(),
     // Post-race technical telemetry
@@ -1211,7 +1213,7 @@ class RacePhysicsEngine(
 
         // Slope gravity along car forward & right (exact local slope on asymmetric half-banked bowls!)
         val slopeSin = ms.fwdY.coerceIn(-0.22f, 0.22f)
-        val isHalfBowl = InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)
+        val isHalfBowl = ms.isHalfBowl
         val localBankRad = if (isHalfBowl) {
             InterlagosTrack.halfBowlSlopeRad(playerProj.lateralOffset, ms.halfWidth, ms.bankingRad)
         } else ms.bankingRad
@@ -1443,7 +1445,7 @@ class RacePhysicsEngine(
         currentSectorName = ms.sectorName
 
         val isMsBankedBowl = abs(ms.bankingRad) > 0.16f && !ms.isLoop
-        val isMsHalfBowl = InterlagosTrack.isHalfBankedBowl(ms.bankingRad, ms.isLoop)
+        val isMsHalfBowl = ms.isHalfBowl
         val wallFaceDist = barrierWallFaceDist(ms.halfWidth, ms.isBridge, track.theme.biome, isMsBankedBowl)
         val fLenWall = sqrt(ms.fwdX * ms.fwdX + ms.fwdZ * ms.fwdZ).coerceAtLeast(1e-4f)
         val sampleRX = -ms.fwdZ / fLenWall
@@ -1882,7 +1884,10 @@ class RacePhysicsEngine(
             airSpinYawDeg *= exp(-dt * 9.0).toFloat()
         }
 
-        position = Vec3(position.x, groundY + 0.03f + suspY + airY, position.z)
+        val tumbleLift = if (abs(airSpinPitchDeg) > 6f || abs(airSpinRollDeg) > 6f) {
+            rolloverGroundLift(airSpinPitchDeg, airSpinRollDeg)
+        } else 0f
+        position = Vec3(position.x, groundY + 0.03f + suspY + airY + tumbleLift, position.z)
         pitchDeg = roadPitchDeg + suspPitchDeg + airSpinPitchDeg
         rollDeg = roadBankDeg + suspRollDeg + airSpinRollDeg
 
@@ -2138,9 +2143,9 @@ class RacePhysicsEngine(
             }
         }
 
-        // Asphalt chassis/roof bounce with sparks, smoke & metallic slam!
+        // Asphalt chassis/roof bounce with angle-aware CG clearance so flipped cars never sink underground!
         var finalY = nextY
-        val chassisFloor = groundY + 0.42f
+        val chassisFloor = groundY + 0.05f + rolloverGroundLift(pitchDeg, rollDeg)
         if (finalY < chassisFloor) {
             finalY = chassisFloor
             if (crashVelY < -2.4f) {
@@ -2472,7 +2477,9 @@ class RacePhysicsEngine(
         cameraMode: RaceCameraMode,
         bagAnchorX: Float = 0.5f,
         bagAnchorY: Float = 0.72f,
-        bagAnchorVisible: Boolean = false
+        bagAnchorVisible: Boolean = false,
+        bagScale: Float = 1f,
+        bagRollDeg: Float = 0f
     ): RaceHudSnapshot {
         val dots = ArrayList<MinimapCarDot>(rivals.size + 1)
         val rawBoard = ArrayList<LeaderboardEntry>(rivals.size + 1)
@@ -2557,6 +2564,8 @@ class RacePhysicsEngine(
             bagAnchorX = bagAnchorX,
             bagAnchorY = bagAnchorY,
             bagAnchorVisible = bagAnchorVisible && isCombatMode,
+            bagScale = bagScale,
+            bagRollDeg = bagRollDeg,
             raceCompletionPct = completionPct,
             leaderboard = sortedBoard,
             totalRaceTimeMs = totalRaceTimeMs,
@@ -2572,6 +2581,24 @@ class RacePhysicsEngine(
     internal companion object {
         const val DEG_TO_RAD = (PI / 180.0).toFloat()
         const val RAD_TO_DEG = (180.0 / PI).toFloat()
+        const val CAR_CG_Y = 0.58f
+
+        /**
+         * Extra vertical lift above groundY so a car pivoted around CAR_CG_Y stays resting
+         * flush on its roof, side, or bumper during flips and rollovers instead of sinking underground.
+         */
+        fun rolloverGroundLift(pitchDeg: Float, rollDeg: Float): Float {
+            val pr = pitchDeg * DEG_TO_RAD
+            val rr = rollDeg * DEG_TO_RAD
+            val cp = cos(pr)
+            val sp = abs(sin(pr))
+            val cr = cos(rr)
+            val sr = abs(sin(rr))
+            val vertAxis = cp * cr
+            val vertHalf = if (vertAxis < 0f) 0.70f else CAR_CG_Y
+            val halfVert = abs(vertAxis) * vertHalf + abs(cp) * sr * 0.94f + sp * 1.42f
+            return (halfVert - CAR_CG_Y).coerceAtLeast(0f)
+        }
 
         /** Single source of truth for the physical fence/guardrail lateral distance (shared by player & AI). */
         fun barrierWallFaceDist(

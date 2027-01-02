@@ -479,12 +479,12 @@ internal object TrackDefinitionsB {
             // Fast West Oceanfront sweeping S-bends overlooking the open sea & cargo vessels
             cp(-380f, 3.6f, 108f, 13.2f, "CURVA DO MAR", bank = -0.08f),
             cp(-358f, 3.6f, 28f, 13.2f, "CURVA DO MAR", bank = 0.05f),
-            cp(-392f, 3.8f, -48f, 13.4f, "RETA DO CANAL", bank = -0.05f),
+            cp(-392f, 3.8f, -48f, 13.4f, "RETA DO CANAL", bank = 0f),
             // Sweeping climb into the steep banked concrete bowl ("BACIA DAS DOCAS")
-            cp(-382f, 4.0f, -125f, 13.8f, "ENTRADA DA BACIA", bank = -0.22f),
+            cp(-382f, 4.0f, -125f, 13.8f, "ENTRADA DA BACIA", bank = -0.24f),
             cp(-338f, 4.6f, -188f, 14.2f, "BACIA DAS DOCAS", bank = -0.48f),
             // Iconic bold RED steel overpass gantry bridge spanning right across the banked bowl exit!
-            cp(-286f, 4.1f, -208f, 13.8f, "PONTE VERMELHA", bank = -0.30f)
+            cp(-286f, 4.1f, -208f, 13.8f, "PONTE VERMELHA", bank = -0.28f)
         )
     )
 }

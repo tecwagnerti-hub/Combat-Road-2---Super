@@ -1,8 +1,14 @@
 package com.example.showroom.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -919,6 +925,11 @@ fun RaceHudOverlay(
                             rawX.coerceIn(12f, maxX).roundToInt(),
                             rawY.coerceIn(52f, maxY).roundToInt()
                         )
+                    }
+                    .graphicsLayer {
+                        scaleX = hud.bagScale
+                        scaleY = hud.bagScale
+                        rotationZ = hud.bagRollDeg
                     }
             )
         }
@@ -2042,38 +2053,135 @@ private fun SpeedMotionBlurOverlay(
     modifier: Modifier = Modifier
 ) {
     val speedFactor = ((speedKmh - 120f) / 180f).coerceIn(0f, 1.0f)
-    val targetIntensity = if (nitroActive) maxOf(speedFactor, 0.90f) else speedFactor
+    val targetIntensity = if (nitroActive) maxOf(speedFactor, 1.0f) else speedFactor
     if (targetIntensity <= 0.03f && !nitroActive) return
 
+    val warpPhase = if (nitroActive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "nitro_warp")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 360, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "nitro_warp_phase"
+        )
+        anim
+    } else 0f
+
     val qIntensity = ((targetIntensity * 12f).toInt() / 12f).coerceIn(0f, 1f)
-    val vigAlpha = (0.08f + qIntensity * 0.24f).coerceAtMost(0.34f)
-    val edgeAlpha = (qIntensity * 0.09f + if (nitroActive) 0.14f else 0f).coerceAtMost(0.24f)
+    val vigAlpha = if (nitroActive) 0.42f else (0.08f + qIntensity * 0.24f).coerceAtMost(0.34f)
+    val edgeAlpha = (qIntensity * 0.09f + if (nitroActive) 0.24f else 0f).coerceAtMost(0.32f)
     val edgeTint = if (nitroActive) SignalCyan else RaceAmber
-    val streakAlpha = (qIntensity * 0.14f + if (nitroActive) 0.10f else 0f).coerceAtMost(0.24f)
+    val streakAlpha = (qIntensity * 0.14f + if (nitroActive) 0.56f else 0f).coerceAtMost(0.75f)
     val streakTint = if (nitroActive) Color(0xFF93E5FF) else Color(0xFFFFE4B5)
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val cx = w * 0.5f
-        val cy = h * 0.52f
-        val maxR = maxOf(w, h) * 0.80f
+        val cy = if (nitroActive) h * 0.46f else h * 0.52f
+        val maxR = maxOf(w, h) * 0.84f
 
+        // Hyperspace blue-cyan tunnel vignette during nitro, dark speed vignette otherwise
         drawRect(
             brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to Color.Transparent,
-                    0.54f to Color.Transparent,
-                    0.85f to AsphaltObsidian.copy(alpha = vigAlpha * 0.52f),
-                    1.0f to AsphaltObsidian.copy(alpha = vigAlpha)
-                ),
+                colorStops = if (nitroActive) {
+                    arrayOf(
+                        0.0f to Color.Transparent,
+                        0.32f to Color.Transparent,
+                        0.68f to Color(0xFF0A4D8C).copy(alpha = 0.26f),
+                        0.88f to Color(0xFF032347).copy(alpha = vigAlpha * 0.85f),
+                        1.0f to Color(0xFF00142E).copy(alpha = vigAlpha)
+                    )
+                } else {
+                    arrayOf(
+                        0.0f to Color.Transparent,
+                        0.54f to Color.Transparent,
+                        0.85f to AsphaltObsidian.copy(alpha = vigAlpha * 0.52f),
+                        1.0f to AsphaltObsidian.copy(alpha = vigAlpha)
+                    )
+                },
                 center = Offset(cx, cy),
                 radius = maxR
             ),
             size = size
         )
 
-        if (streakAlpha > 0.03f) {
+        if (nitroActive) {
+            // 36 animated radial hyperspace warp streaks shooting outward from the focal point
+            val warpCount = 36
+            val cyanCore = Color(0xFF38BDF8)
+            val whiteHot = Color(0xFFEFFBFF)
+            val starBlue = Color(0xFF7BE8FF)
+            for (i in 0 until warpCount) {
+                val baseAngle = (i * 2.0 * PI / warpCount).toFloat()
+                val jitter = ((i * 73) % 19 - 9) * 0.0085f
+                val angle = baseAngle + jitter
+                val dirX = cos(angle)
+                val dirY = sin(angle)
+
+                val phaseOffset = ((i * 0.6180339f) % 1f)
+                val p = (warpPhase + phaseOffset) % 1f
+                // Quadratic radial surge so streaks accelerate sharply past the camera like warp drive
+                val rInnerFrac = 0.14f + p * p * 0.58f
+                val streakLenFrac = 0.10f + p * 0.34f + (i % 3) * 0.045f
+                val rOuterFrac = rInnerFrac + streakLenFrac
+
+                val rxScale = w * 0.68f
+                val ryScale = h * 0.72f
+                val sx = cx + dirX * rxScale * rInnerFrac
+                val sy = cy + dirY * ryScale * rInnerFrac
+                val ex = cx + dirX * rxScale * rOuterFrac
+                val ey = cy + dirY * ryScale * rOuterFrac
+
+                val fadeIn = (p / 0.18f).coerceIn(0f, 1f)
+                val fadeOut = ((1f - p) / 0.22f).coerceIn(0f, 1f)
+                val lineAlpha = (0.28f + p * 0.62f) * fadeIn * fadeOut
+                if (lineAlpha <= 0.02f) continue
+
+                val isWhite = (i % 4 == 0)
+                val tint = when {
+                    isWhite -> whiteHot
+                    i % 2 == 0 -> starBlue
+                    else -> cyanCore
+                }
+                val sw = (1.8f + (i % 3) * 1.15f) + p * 5.2f
+
+                drawLine(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            tint.copy(alpha = lineAlpha * 0.72f),
+                            whiteHot.copy(alpha = lineAlpha),
+                            Color.Transparent
+                        ),
+                        start = Offset(sx, sy),
+                        end = Offset(ex, ey)
+                    ),
+                    start = Offset(sx, sy),
+                    end = Offset(ex, ey),
+                    strokeWidth = sw,
+                    cap = StrokeCap.Round
+                )
+            }
+            // Subtle central warp energy halo right past the horizon vanishing point
+            val pulse = 0.78f + 0.22f * sin(warpPhase * 2f * PI.toFloat())
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFFB5F4FF).copy(alpha = 0.10f * pulse),
+                        0.38f to cyanCore.copy(alpha = 0.08f * pulse),
+                        1.0f to Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = minOf(w, h) * 0.42f
+                ),
+                radius = minOf(w, h) * 0.42f,
+                center = Offset(cx, cy)
+            )
+        } else if (streakAlpha > 0.03f) {
             val sideAngles = floatArrayOf(0.24f, 0.36f, 0.49f, 0.62f, 0.78f)
             for (i in sideAngles.indices) {
                 val frac = sideAngles[i]
@@ -2109,7 +2217,7 @@ private fun SpeedMotionBlurOverlay(
         }
 
         if (edgeAlpha > 0.02f) {
-            val bandW = w * 0.14f
+            val bandW = w * (if (nitroActive) 0.18f else 0.14f)
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(edgeTint.copy(alpha = edgeAlpha), Color.Transparent),
@@ -2118,7 +2226,7 @@ private fun SpeedMotionBlurOverlay(
                 ),
                 size = Size(bandW, h)
             )
-                drawRect(
+            drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Transparent, edgeTint.copy(alpha = edgeAlpha)),
                     startX = w - bandW,

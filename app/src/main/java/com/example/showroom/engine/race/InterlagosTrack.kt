@@ -30,7 +30,8 @@ data class TrackSample(
     val isBridge: Boolean = false,
     val isTunnel: Boolean = false,
     val isLoop: Boolean = false,
-    val loopAngleRad: Float = 0f
+    val loopAngleRad: Float = 0f,
+    val isHalfBowl: Boolean = false
 )
 
 data class TrackProjection(
@@ -59,6 +60,7 @@ class MutableTrackSample {
     var isTunnel = false
     var isLoop = false
     var loopAngleRad = 0f
+    var isHalfBowl = false
 }
 
 class MutableTrackProjection {
@@ -360,9 +362,43 @@ class InterlagosTrack(val trackId: String = "austin") {
                     isBridge = curr.isBridge,
                     isTunnel = curr.isTunnel,
                     isLoop = curr.isLoop,
-                    loopAngleRad = curr.loopAngleRad
+                    loopAngleRad = curr.loopAngleRad,
+                    isHalfBowl = false
                 )
             )
+        }
+
+        // Propagate isHalfBowl smoothly across every contiguous negative-bank ramp reaching <= -0.16f
+        // so entry and exit transition seamlessly from 0.00m rise (flat!) with ZERO cliff/hill step!
+        val nBuilt = builtSamples.size
+        val halfBowlMask = BooleanArray(nBuilt)
+        for (i in 0 until nBuilt) {
+            val s = builtSamples[i]
+            if (!s.isLoop && s.bankingRad <= -0.16f) {
+                halfBowlMask[i] = true
+                var b = (i - 1 + nBuilt) % nBuilt
+                var steps = 0
+                while (steps < 80 && !builtSamples[b].isLoop && builtSamples[b].bankingRad < -0.001f) {
+                    halfBowlMask[b] = true
+                    b = (b - 1 + nBuilt) % nBuilt
+                    steps++
+                }
+                var f = (i + 1) % nBuilt
+                steps = 0
+                while (steps < 80 && !builtSamples[f].isLoop && builtSamples[f].bankingRad < -0.001f) {
+                    halfBowlMask[f] = true
+                    f = (f + 1) % nBuilt
+                    steps++
+                }
+            }
+        }
+        for (i in 0 until nBuilt) {
+            if (halfBowlMask[i]) {
+                val s = builtSamples[i]
+                val fLen = sqrt(s.forward.x * s.forward.x + s.forward.z * s.forward.z).coerceAtLeast(1e-4f)
+                val flatRight = Vec3(-s.forward.z / fLen, 0f, s.forward.x / fLen)
+                builtSamples[i] = s.copy(right = flatRight, up = Vec3.UP, isHalfBowl = true)
+            }
         }
 
         val closingDist = (rawNodes.first().pos - rawNodes.last().pos).length()
@@ -565,7 +601,7 @@ class InterlagosTrack(val trackId: String = "austin") {
             val flatRightX = -interp.forward.z / fLen
             val flatRightZ = interp.forward.x / fLen
             val horizLat = delta.x * flatRightX + delta.z * flatRightZ
-            if (isHalfBankedBowl(interp.bankingRad, false)) {
+            if (interp.isHalfBowl) {
                 lateral = horizLat
                 groundY = interp.position.y + halfBowlRise(horizLat, interp.halfWidth, interp.bankingRad)
                 groundPoint = Vec3(interp.position.x + flatRightX * horizLat, groundY, interp.position.z + flatRightZ * horizLat)
@@ -695,7 +731,7 @@ class InterlagosTrack(val trackId: String = "austin") {
             val flatRightX = -ms.fwdZ / fLen
             val flatRightZ = ms.fwdX / fLen
             val horizLat = (posX - ms.posX) * flatRightX + (posZ - ms.posZ) * flatRightZ
-            if (isHalfBankedBowl(ms.bankingRad, false)) {
+            if (ms.isHalfBowl) {
                 lateral = horizLat
                 groundY = ms.posY + halfBowlRise(horizLat, ms.halfWidth, ms.bankingRad)
             } else {
@@ -751,6 +787,7 @@ class InterlagosTrack(val trackId: String = "austin") {
         out.isTunnel = if (t < 0.5f) a.isTunnel else b.isTunnel
         val exitingLoop = a.isLoop && !b.isLoop
         out.isLoop = if (exitingLoop) (t < 0.995f) else if (t < 0.5f) a.isLoop else b.isLoop
+        out.isHalfBowl = a.isHalfBowl || b.isHalfBowl
         out.loopAngleRad = if (exitingLoop) {
             a.loopAngleRad + ((2f * PI.toFloat()) - a.loopAngleRad) * t
         } else {
@@ -786,7 +823,8 @@ class InterlagosTrack(val trackId: String = "austin") {
             isBridge = if (t < 0.5f) a.isBridge else b.isBridge,
             isTunnel = if (t < 0.5f) a.isTunnel else b.isTunnel,
             isLoop = loopFlag,
-            loopAngleRad = loopAng
+            loopAngleRad = loopAng,
+            isHalfBowl = a.isHalfBowl || b.isHalfBowl
         )
     }
 
@@ -826,11 +864,13 @@ class InterlagosTrack(val trackId: String = "austin") {
             !isLoop && bankingRad <= -0.16f
 
         private fun halfBowlMaxRise(halfWidth: Float, bankingRad: Float): Float {
-            val ramp = ((abs(bankingRad) - 0.16f) / 0.10f).coerceIn(0f, 1f)
-            if (ramp <= 0f || halfWidth <= 0.1f) return 0f
-            val smooth = ramp * ramp * (3f - 2f * ramp)
-            val fullRise = (halfWidth * tan(abs(bankingRad).coerceAtMost(0.56f)) * 0.72f).coerceIn(2.0f, 8.8f)
-            return fullRise * smooth
+            val mag = abs(bankingRad)
+            if (mag <= 0.001f || halfWidth <= 0.1f) return 0f
+            // Smooth C1 ramp from 0.00m at bankingRad = 0 up to full ~37 deg bowl wall at bankingRad = -0.48f!
+            val t = (mag / 0.48f).coerceIn(0f, 1f)
+            val smooth = t * t * (3f - 2f * t)
+            val peakRise = (halfWidth * tan(0.48f) * 0.72f).coerceIn(2.0f, 8.8f)
+            return peakRise * smooth
         }
 
         /** Exact vertical rise above centerline Y for the asymmetric half-banked bowl. Right half stays flat at 0m! */

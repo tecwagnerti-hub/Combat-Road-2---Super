@@ -344,7 +344,7 @@ class CombatEffects3D(playerPaintHex: Long) {
                         val pulse = 0.97f + 0.04f * sin(elapsedTime * 4.0f + p.id * 0.67f)
                         setVfxParams(vfxShader, 0f, (p.id * 0.67f) % 10f, 0.34f * pulse, 0f)
                         setVfxColors(vfxShader, col.r, col.g, col.b, 0.58f, 1f, 1f, 1f, 1f)
-                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.bankDeg, 0f, false, 2.00f * pulse, 2.00f * pulse)
+                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.pitchDeg, p.bankDeg, 0f, false, 2.00f * pulse, 2.00f * pulse)
                     }
                 }
 
@@ -365,6 +365,7 @@ class CombatEffects3D(playerPaintHex: Long) {
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
                     Matrix.rotateM(modelMatrix, 0, p.yawDeg, 0f, 1f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, p.pitchDeg, 1f, 0f, 0f)
                     Matrix.rotateM(modelMatrix, 0, p.bankDeg, 0f, 0f, 1f)
                     Matrix.scaleM(modelMatrix, 0, s, s, s)
                     upload(sceneShader, vpMatrix)
@@ -393,9 +394,9 @@ class CombatEffects3D(playerPaintHex: Long) {
                         setVfxColors(vfxShader, col.r, col.g, col.b, 1f, 1f, 1f, 1f, 1f)
                         setVfxParams(vfxShader, 0f, 0f, 0.94f, 0f)
                         // Front face (+Z)
-                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.bankDeg, zHalf, false, cardW, cardW)
+                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.pitchDeg, p.bankDeg, zHalf, false, cardW, cardW)
                         // Back face (-Z rotated 180 deg around Y so icon is never mirrored!)
-                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.bankDeg, -zHalf, true, cardW, cardW)
+                        drawStaticPickupQuad(vfxShader, vpMatrix, bbQuad, p.position.x, py, p.position.z, p.yawDeg, p.pitchDeg, p.bankDeg, -zHalf, true, cardW, cardW)
                     } else {
                         val glyph = pickupGlyphBuffers[p.type]
                         if (glyph != null) {
@@ -403,6 +404,7 @@ class CombatEffects3D(playerPaintHex: Long) {
                             Matrix.setIdentityM(modelMatrix, 0)
                             Matrix.translateM(modelMatrix, 0, p.position.x, py, p.position.z)
                             Matrix.rotateM(modelMatrix, 0, p.yawDeg, 0f, 1f, 0f)
+                            Matrix.rotateM(modelMatrix, 0, p.pitchDeg, 1f, 0f, 0f)
                             Matrix.rotateM(modelMatrix, 0, p.bankDeg, 0f, 0f, 1f)
                             Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
                             upload(sceneShader, vpMatrix)
@@ -942,6 +944,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         py: Float,
         pz: Float,
         yawDeg: Float,
+        pitchDeg: Float,
         bankDeg: Float,
         zOffset: Float,
         flipY180: Boolean,
@@ -951,6 +954,7 @@ class CombatEffects3D(playerPaintHex: Long) {
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, px, py, pz)
         Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
         Matrix.rotateM(modelMatrix, 0, bankDeg, 0f, 0f, 1f)
         if (zOffset != 0f) {
             Matrix.translateM(modelMatrix, 0, 0f, 0f, zOffset)
